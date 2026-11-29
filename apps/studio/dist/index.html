@@ -405,19 +405,48 @@
               }
               break;
             }
-            case 10: { // Image / Texture
+            case 10: { // Image / Texture (single 0..1 quad or repeating UV tile pattern)
               const texId = memDV.getUint32(off, true); off += 4;
               const x0 = memDV.getFloat32(off, true); off += 4;
               const y0 = memDV.getFloat32(off, true); off += 4;
               const x1 = memDV.getFloat32(off, true); off += 4;
               const y1 = memDV.getFloat32(off, true); off += 4;
-              off += 16; // uv
+              const u0 = memDV.getFloat32(off, true); off += 4;
+              const v0 = memDV.getFloat32(off, true); off += 4;
+              const u1 = memDV.getFloat32(off, true); off += 4;
+              const v1 = memDV.getFloat32(off, true); off += 4;
               const tr = memU8[off++], tg = memU8[off++], tb = memU8[off++], ta = memU8[off++];
               const tex = textures.get(texId);
-              if (tex && x1 > x0 && y1 > y0 && ta > 0) {
+              const w = x1 - x0, h = y1 - y0;
+              if (tex && w > 0 && h > 0 && ta > 0) {
                 const prevAlpha = ctx.globalAlpha;
-                ctx.globalAlpha = ta / 255;
-                ctx.drawImage(tex.canvas, x0, y0, x1 - x0, y1 - y0);
+                ctx.globalAlpha = prevAlpha * (ta / 255);
+                const spanU = u1 - u0, spanV = v1 - v0;
+                const isTiled = Math.abs(spanU - 1) > 0.01 || Math.abs(spanV - 1) > 0.01 || Math.abs(u0) > 0.01 || Math.abs(v0) > 0.01;
+                if (isTiled && spanU > 0.001 && spanV > 0.001) {
+                  const tileW = w / spanU;
+                  const tileH = h / spanV;
+                  if (!tex.pattern) tex.pattern = ctx.createPattern(tex.canvas, "repeat");
+                  if (tex.pattern && tileW > 2 && tileH > 2) {
+                    const scaleX = tileW / tex.w;
+                    const scaleY = tileH / tex.h;
+                    const u0Mod = ((u0 % 1) + 1) % 1;
+                    const v0Mod = ((v0 % 1) + 1) % 1;
+                    const ox = x0 - u0Mod * tileW;
+                    const oy = y0 - v0Mod * tileH;
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.rect(x0, y0, w, h);
+                    ctx.clip();
+                    ctx.translate(ox, oy);
+                    ctx.scale(scaleX, scaleY);
+                    ctx.fillStyle = tex.pattern;
+                    ctx.fillRect((x0 - ox) / scaleX, (y0 - oy) / scaleY, w / scaleX + 2, h / scaleY + 2);
+                    ctx.restore();
+                  }
+                } else {
+                  ctx.drawImage(tex.canvas, x0, y0, w, h);
+                }
                 ctx.globalAlpha = prevAlpha;
               }
               break;
@@ -827,7 +856,7 @@
       };
 
       syncViewport(true);
-      const wasmFetch = fetch("/bohat_draw_wasm.wasm", { cache: "no-cache" });
+      const wasmFetch = fetch("/bohat_draw_wasm.wasm?v=2", { cache: "no-cache" });
       (WebAssembly.instantiateStreaming
         ? WebAssembly.instantiateStreaming(wasmFetch, { env: env })
         : wasmFetch.then(function(r) { return r.arrayBuffer(); }).then(function(ab) { return WebAssembly.instantiate(ab, { env: env }); })

@@ -63,7 +63,10 @@ fn ensure_bg_tile_texture(
 ) -> Option<egui::TextureId> {
     let style = app.bg_style;
     let mode = app.theme_mode;
-    if matches!(style, CanvasBgStyle::None | CanvasBgStyle::Isometric) {
+    if matches!(
+        style,
+        CanvasBgStyle::None | CanvasBgStyle::Grid | CanvasBgStyle::Isometric
+    ) {
         return None;
     }
     let needs_rebuild = app
@@ -71,43 +74,48 @@ fn ensure_bg_tile_texture(
         .as_ref()
         .is_none_or(|(s, m, _)| *s != style || *m != mode);
     if needs_rebuild {
-        let (dot_col, minor_col, major_col) = match mode {
+        let (dot_rgb, dot_alpha, cross_col) = match mode {
             rustflow_core::ThemeMode::Dark => (
-                Color32::from_rgba_unmultiplied(150, 165, 195, 68),
-                Color32::from_rgba_unmultiplied(120, 135, 165, 36),
-                Color32::from_rgba_unmultiplied(150, 165, 200, 68),
+                [150u8, 165, 195],
+                108f32,
+                Color32::from_rgba_unmultiplied(150, 165, 200, 76),
             ),
             _ => (
-                Color32::from_rgba_unmultiplied(92, 104, 134, 88),
-                Color32::from_rgba_unmultiplied(130, 142, 168, 52),
-                Color32::from_rgba_unmultiplied(100, 114, 146, 86),
+                [92u8, 104, 134],
+                128f32,
+                Color32::from_rgba_unmultiplied(100, 114, 146, 96),
             ),
         };
-        let sz: usize = 32;
+        let sz: usize = 64;
         let mut pixels = vec![Color32::TRANSPARENT; sz * sz];
         match style {
             CanvasBgStyle::Dots => {
-                for dy in 0..3 {
-                    for dx in 0..3 {
-                        pixels[dy * sz + dx] = dot_col;
+                let r_max = 3.2f32;
+                for dy in -4i32..=4 {
+                    for dx in -4i32..=4 {
+                        let dist = ((dx * dx + dy * dy) as f32).sqrt();
+                        if dist <= r_max {
+                            let cov = (r_max - dist).clamp(0.0, 1.0);
+                            let a = (dot_alpha * cov).round() as u8;
+                            let px = (dx.rem_euclid(sz as i32)) as usize;
+                            let py = (dy.rem_euclid(sz as i32)) as usize;
+                            pixels[py * sz + px] = Color32::from_rgba_unmultiplied(
+                                dot_rgb[0], dot_rgb[1], dot_rgb[2], a,
+                            );
+                        }
                     }
                 }
             }
-            CanvasBgStyle::Grid => {
-                for i in 0..sz {
-                    pixels[i] = minor_col;
-                    pixels[i * sz] = minor_col;
-                }
-                pixels[0] = major_col;
-            }
             CanvasBgStyle::Crosshair => {
-                let c = 16usize;
-                for d in (c - 4)..=(c + 4) {
-                    pixels[c * sz + d] = major_col;
-                    pixels[d * sz + c] = major_col;
+                let c = sz / 2;
+                for d in (c - 8)..=(c + 8) {
+                    for t in 0..=1 {
+                        pixels[(c + t) * sz + d] = cross_col;
+                        pixels[d * sz + (c + t)] = cross_col;
+                    }
                 }
             }
-            CanvasBgStyle::None | CanvasBgStyle::Isometric => {}
+            CanvasBgStyle::None | CanvasBgStyle::Grid | CanvasBgStyle::Isometric => {}
         }
         let img = egui::ColorImage {
             size: [sz, sz],
@@ -138,6 +146,62 @@ pub(super) fn draw_canvas_background(
     }
     step = step.min(80.0);
     let pan = vp.pan;
+
+    if matches!(app.bg_style, CanvasBgStyle::Grid) {
+        let (minor_col, major_col) = match app.theme_mode {
+            rustflow_core::ThemeMode::Dark => (
+                Color32::from_rgba_unmultiplied(120, 135, 165, 34),
+                Color32::from_rgba_unmultiplied(150, 165, 200, 64),
+            ),
+            _ => (
+                Color32::from_rgba_unmultiplied(130, 142, 168, 46),
+                Color32::from_rgba_unmultiplied(100, 114, 146, 82),
+            ),
+        };
+        let minor_stroke = Stroke::new(1.0_f32, minor_col);
+        let major_stroke = Stroke::new(1.0_f32, major_col);
+
+        let mut kx = (-pan.x / step).floor() as i64;
+        loop {
+            let sx = canvas_rect.min.x + pan.x + (kx as f32) * step;
+            if sx > canvas_rect.max.x {
+                break;
+            }
+            if sx >= canvas_rect.min.x {
+                let st = if kx.rem_euclid(5) == 0 {
+                    major_stroke
+                } else {
+                    minor_stroke
+                };
+                painter.line_segment(
+                    [Pos2::new(sx, canvas_rect.min.y), Pos2::new(sx, canvas_rect.max.y)],
+                    st,
+                );
+            }
+            kx += 1;
+        }
+
+        let mut ky = (-pan.y / step).floor() as i64;
+        loop {
+            let sy = canvas_rect.min.y + pan.y + (ky as f32) * step;
+            if sy > canvas_rect.max.y {
+                break;
+            }
+            if sy >= canvas_rect.min.y {
+                let st = if ky.rem_euclid(5) == 0 {
+                    major_stroke
+                } else {
+                    minor_stroke
+                };
+                painter.line_segment(
+                    [Pos2::new(canvas_rect.min.x, sy), Pos2::new(canvas_rect.max.x, sy)],
+                    st,
+                );
+            }
+            ky += 1;
+        }
+        return;
+    }
 
     if let Some(tex_id) = ensure_bg_tile_texture(app, ctx) {
         let u0 = -pan.x / step;

@@ -3052,6 +3052,7 @@ pub struct Area {
     id_salt: Id,
     order: Order,
     fixed_pos: Option<Pos2>,
+    anchor: Option<(Align2, Vec2)>,
 }
 
 impl Area {
@@ -3060,6 +3061,7 @@ impl Area {
             id_salt: Id::new(id_salt),
             order: Order::Foreground,
             fixed_pos: None,
+            anchor: None,
         }
     }
     pub fn order(mut self, order: Order) -> Self {
@@ -3076,7 +3078,8 @@ impl Area {
         }
         self
     }
-    pub fn anchor(self, _align: Align2, _offset: impl Into<Vec2>) -> Self {
+    pub fn anchor(mut self, align: Align2, offset: impl Into<Vec2>) -> Self {
+        self.anchor = Some((align, offset.into()));
         self
     }
     pub fn interactable(self, _interactable: bool) -> Self {
@@ -3085,7 +3088,23 @@ impl Area {
 
     pub fn show<R>(self, ctx: &Context, add_contents: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
         let screen = ctx.screen_rect();
-        let pos = self.fixed_pos.unwrap_or(Pos2::new(40.0, 40.0));
+        let pos = if let Some(fp) = self.fixed_pos {
+            fp
+        } else if let Some((al, off)) = self.anchor {
+            let x = match al.horiz {
+                Align::Min => screen.min.x + off.x,
+                Align::Center => screen.center().x - 160.0 + off.x,
+                Align::Max => screen.max.x - 320.0 + off.x,
+            };
+            let y = match al.vert {
+                Align::Min => screen.min.y + off.y,
+                Align::Center => screen.center().y - 120.0 + off.y,
+                Align::Max => screen.max.y - 240.0 + off.y,
+            };
+            Pos2::new(x.max(4.0), y.max(4.0))
+        } else {
+            Pos2::new(40.0, 40.0)
+        };
         let rect = Rect::from_min_max(pos, screen.max);
         let mut ui = Ui::new_root(
             ctx.clone(),
