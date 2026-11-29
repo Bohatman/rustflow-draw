@@ -679,16 +679,20 @@ pub(super) fn handle_canvas_input(
 }
 
 pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Response, canvas_rect: EguiRect) {
+    let just_opened = response.secondary_clicked();
     response.context_menu(|ui| {
-        if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
-            let wp = screen_to_world(canvas_rect, app, pos);
-            if app.bridge.selection.selected_nodes.is_empty()
-                && app.bridge.selection.selected_edges.is_empty()
-            {
+        if just_opened {
+            if let Some(pos) = ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos())) {
+                let wp = screen_to_world(canvas_rect, app, pos);
                 if let Some(nid) = app.bridge.scene.hit_test_node(wp) {
-                    app.bridge.selection.select_node(nid, false);
+                    if !app.bridge.selection.selected_nodes.contains(&nid) {
+                        app.bridge.selection.select_node(nid, false);
+                    }
                 } else if let Some(eid) = hit_test_edge(app, wp, 10.0 / app.bridge.viewport.zoom) {
-                    app.bridge.selection.selected_edges.push(eid);
+                    if !app.bridge.selection.selected_edges.contains(&eid) {
+                        app.bridge.selection.clear();
+                        app.bridge.selection.selected_edges.push(eid);
+                    }
                 }
             }
         }

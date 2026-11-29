@@ -856,7 +856,7 @@
       };
 
       syncViewport(true);
-      const wasmFetch = fetch("/bohat_draw_wasm.wasm?v=2", { cache: "no-cache" });
+      const wasmFetch = fetch("/bohat_draw_wasm.wasm?v=3", { cache: "no-cache" });
       (WebAssembly.instantiateStreaming
         ? WebAssembly.instantiateStreaming(wasmFetch, { env: env })
         : wasmFetch.then(function(r) { return r.arrayBuffer(); }).then(function(ab) { return WebAssembly.instantiate(ab, { env: env }); })

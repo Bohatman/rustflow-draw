@@ -136,23 +136,32 @@ pub struct Memory {
     pub open_popup: Option<Id>,
     pub popup_anchor_pos: Option<Pos2>,
     pub popup_last_rect: Option<Rect>,
+    pub popup_trigger_rect: Option<Rect>,
     pub popup_opened_this_frame: bool,
+    pub open_submenu: Option<Id>,
+    pub submenu_last_rect: Option<Rect>,
+    pub submenu_trigger_rect: Option<Rect>,
+    pub submenu_opened_this_frame: bool,
+    pub popup_sizes: HashMap<Id, Vec2>,
     pub focused: Option<Id>,
     pub prev_focused: Option<Id>,
     pub scroll_offsets: HashMap<Id, Vec2>,
     pub content_sizes: HashMap<Id, Vec2>,
     pub window_rects: HashMap<Id, Rect>,
+    pub potential_drag_id: Option<Id>,
     pub dragging_id: Option<Id>,
 }
 
 impl Memory {
     pub fn toggle_popup(&mut self, id: Id) {
         if self.open_popup == Some(id) {
-            self.open_popup = None;
-            self.popup_last_rect = None;
+            self.close_popup();
         } else {
             self.open_popup = Some(id);
             self.popup_opened_this_frame = true;
+            self.open_submenu = None;
+            self.submenu_last_rect = None;
+            self.submenu_trigger_rect = None;
         }
     }
     pub fn is_popup_open(&self, id: Id) -> bool {
@@ -161,6 +170,10 @@ impl Memory {
     pub fn close_popup(&mut self) {
         self.open_popup = None;
         self.popup_last_rect = None;
+        self.popup_trigger_rect = None;
+        self.open_submenu = None;
+        self.submenu_last_rect = None;
+        self.submenu_trigger_rect = None;
     }
 }
 
@@ -183,6 +196,7 @@ pub struct ContextInner {
     pub bottom_inset: f32,
     pub tooltip_text: Option<(Pos2, String)>,
     pub foreground_active_rects: Vec<Rect>,
+    pub prev_foreground_rects: Vec<Rect>,
 }
 
 #[derive(Clone)]
@@ -224,29 +238,49 @@ impl Context {
                 bottom_inset: 0.0,
                 tooltip_text: None,
                 foreground_active_rects: Vec::new(),
+                prev_foreground_rects: Vec::new(),
             })),
         }
     }
 
     pub fn begin_frame(&self, screen_rect: Rect, input: InputState) {
         let mut inner = self.inner.borrow_mut();
-        // Close popup if primary pressed outside last popup rect
+        // Close popup if primary pressed outside active popup, submenu, and trigger button
         if input.pointer.primary_pressed {
-            if let (Some(pos), Some(prect)) =
-                (input.pointer.interact_pos, inner.memory.popup_last_rect)
-            {
-                if !prect.expand(4.0).contains(pos) {
-                    inner.memory.open_popup = None;
-                    inner.memory.popup_last_rect = None;
+            if let Some(pos) = input.pointer.interact_pos {
+                let in_popup = inner
+                    .memory
+                    .popup_last_rect
+                    .is_some_and(|r| r.expand(4.0).contains(pos));
+                let in_sub = inner
+                    .memory
+                    .submenu_last_rect
+                    .is_some_and(|r| r.expand(4.0).contains(pos));
+                let in_trigger = inner
+                    .memory
+                    .popup_trigger_rect
+                    .is_some_and(|r| r.expand(2.0).contains(pos));
+                if inner.memory.open_popup.is_some() && !in_popup && !in_sub && !in_trigger {
+                    inner.memory.close_popup();
                 }
             }
         }
-        if input.key_pressed(Key::Escape) && inner.memory.open_popup.is_some() {
-            inner.memory.open_popup = None;
-            inner.memory.popup_last_rect = None;
+        if input.key_pressed(Key::Escape) {
+            if inner.memory.open_submenu.is_some() {
+                inner.memory.open_submenu = None;
+                inner.memory.submenu_last_rect = None;
+                inner.memory.submenu_trigger_rect = None;
+            } else if inner.memory.open_popup.is_some() {
+                inner.memory.close_popup();
+            }
+        }
+        if !input.pointer.primary_down && !input.pointer.primary_released {
+            inner.memory.potential_drag_id = None;
+            inner.memory.dragging_id = None;
         }
         inner.memory.prev_focused = inner.memory.focused;
         inner.memory.popup_opened_this_frame = false;
+        inner.memory.submenu_opened_this_frame = false;
         inner.screen_rect = screen_rect;
         inner.input = input;
         inner.draw_list.clear();
@@ -261,35 +295,39 @@ impl Context {
     }
 
     pub fn end_frame(&self) -> Vec<u8> {
-        // Render tooltip if any
+        // Render tooltip if any (skip while popup menu is open so tooltips don't overlap menus)
+        let has_menu = self.inner.borrow().memory.open_popup.is_some();
         let tooltip = self.inner.borrow_mut().tooltip_text.take();
-        if let Some((pos, text)) = tooltip {
-            if !text.is_empty() {
-                let screen = self.screen_rect();
-                let font = FontId::proportional(11.5);
-                let sz = measure_text_advance(&text, &font, false) + Vec2::new(14.0, 8.0);
-                let tx = (pos.x + 12.0).clamp(4.0, (screen.max.x - sz.x - 4.0).max(4.0));
-                let ty = (pos.y + 18.0).clamp(4.0, (screen.max.y - sz.y - 4.0).max(4.0));
-                let r = Rect::from_min_size(Pos2::new(tx, ty), sz);
-                let p = Painter::new(self.clone(), LayerId::new(Order::Tooltip, Id(0xFFFF_FFFE)));
-                p.rect_filled(r, 5, Color32::from_rgba_unmultiplied(24, 28, 38, 240));
-                p.rect_stroke(
-                    r,
-                    5,
-                    Stroke::new(1.0, Color32::from_rgb(80, 90, 112)),
-                    StrokeKind::Inside,
-                );
-                p.text(
-                    Pos2::new(r.min.x + 7.0, r.center().y),
-                    Align2::LEFT_CENTER,
-                    text,
-                    font,
-                    Color32::WHITE,
-                );
+        if !has_menu {
+            if let Some((pos, text)) = tooltip {
+                if !text.is_empty() {
+                    let screen = self.screen_rect();
+                    let font = FontId::proportional(11.5);
+                    let sz = measure_text_advance(&text, &font, false) + Vec2::new(14.0, 8.0);
+                    let tx = (pos.x + 12.0).clamp(4.0, (screen.max.x - sz.x - 4.0).max(4.0));
+                    let ty = (pos.y + 18.0).clamp(4.0, (screen.max.y - sz.y - 4.0).max(4.0));
+                    let r = Rect::from_min_size(Pos2::new(tx, ty), sz);
+                    let p = Painter::new(self.clone(), LayerId::new(Order::Debug, Id(0xFFFF_FFFE)));
+                    p.rect_filled(r, 5, Color32::from_rgba_unmultiplied(24, 28, 38, 240));
+                    p.rect_stroke(
+                        r,
+                        5,
+                        Stroke::new(1.0, Color32::from_rgb(80, 90, 112)),
+                        StrokeKind::Inside,
+                    );
+                    p.text(
+                        Pos2::new(r.min.x + 7.0, r.center().y),
+                        Align2::LEFT_CENTER,
+                        text,
+                        font,
+                        Color32::WHITE,
+                    );
+                }
             }
         }
 
         let mut inner = self.inner.borrow_mut();
+        inner.prev_foreground_rects = inner.foreground_active_rects.clone();
         inner.draw_list.commands.sort_by_key(|cmd| match cmd.order {
             Order::Background => 0u8,
             Order::PanelResizeLine => 1,
@@ -467,10 +505,15 @@ impl Response {
                 .input
                 .pointer
                 .interact_pos
+                .or(inner.input.pointer.hover_pos)
                 .unwrap_or_else(|| self.rect.left_bottom());
             inner.memory.open_popup = Some(menu_id);
             inner.memory.popup_anchor_pos = Some(pos);
+            inner.memory.popup_trigger_rect = None;
             inner.memory.popup_opened_this_frame = true;
+            inner.memory.open_submenu = None;
+            inner.memory.submenu_last_rect = None;
+            inner.memory.submenu_trigger_rect = None;
         }
         let anchor = {
             let inner = self.ctx.inner.borrow();
@@ -486,7 +529,7 @@ impl Response {
             }
         };
         if let Some(pos) = anchor {
-            render_popup_panel(&self.ctx, menu_id, pos, 185.0, add_contents);
+            render_popup_panel(&self.ctx, menu_id, pos, 192.0, add_contents);
         }
     }
 }
@@ -519,13 +562,18 @@ impl Ui {
         let style = ctx.inner.borrow().style.clone();
         let mut painter_field = Painter::new(ctx.clone(), LayerId::new(layer, id_seed));
         painter_field.set_clip_rect(clip_rect);
+        let init_row_h = if layout.is_horizontal() && !layout.main_wrap {
+            22.0
+        } else {
+            0.0
+        };
         Self {
             max_rect: rect,
             min_rect: Rect::from_min_size(rect.min, Vec2::ZERO),
             cursor: rect.min,
             right_cursor_x: rect.max.x,
             layout,
-            row_height: 0.0,
+            row_height: init_row_h,
             clip_rect,
             layer,
             id_seed,
@@ -678,16 +726,31 @@ impl Ui {
                     self.cursor.y += self.row_height.max(desired.y) + sp.y;
                     self.row_height = 0.0;
                 }
-                let r = Rect::from_min_size(self.cursor, desired);
+                let target_h = self.row_height.max(desired.y);
+                let y = if !self.layout.main_wrap
+                    && matches!(self.layout.cross_align, Align::Center)
+                    && desired.y < target_h
+                {
+                    self.cursor.y + (target_h - desired.y) * 0.5
+                } else {
+                    self.cursor.y
+                };
+                let r = Rect::from_min_size(Pos2::new(self.cursor.x, y), desired);
                 self.cursor.x += desired.x + sp.x;
-                self.row_height = self.row_height.max(desired.y);
+                self.row_height = target_h;
                 r
             }
             Direction::RightToLeft => {
                 let x0 = self.right_cursor_x - desired.x;
-                let r = Rect::from_min_size(Pos2::new(x0, self.cursor.y), desired);
+                let target_h = self.row_height.max(desired.y);
+                let y = if matches!(self.layout.cross_align, Align::Center) && desired.y < target_h {
+                    self.cursor.y + (target_h - desired.y) * 0.5
+                } else {
+                    self.cursor.y
+                };
+                let r = Rect::from_min_size(Pos2::new(x0, y), desired);
                 self.right_cursor_x = x0 - sp.x;
-                self.row_height = self.row_height.max(desired.y);
+                self.row_height = target_h;
                 r
             }
             _ => {
@@ -705,7 +768,15 @@ impl Ui {
         let id = self.make_persistent_id(self.next_auto_idx);
         self.next_auto_idx += 1;
         let response = self.interact(rect, id, sense);
-        self.min_rect = self.min_rect.union(rect);
+        let row_bound = if self.layout.is_horizontal() && !self.layout.main_wrap {
+            Rect::from_min_size(
+                Pos2::new(rect.min.x, self.cursor.y),
+                Vec2::new(rect.width(), self.row_height),
+            )
+        } else {
+            rect
+        };
+        self.min_rect = self.min_rect.union(row_bound);
         (rect, response)
     }
 
@@ -735,24 +806,44 @@ impl Ui {
             let inner = self.ctx.inner.borrow();
             let p = &inner.input.pointer;
             let hpos = p.hover_pos;
-            let blocked = matches!(self.layer, Order::Background | Order::Middle)
-                && hpos.is_some_and(|hp| {
-                    inner
-                        .foreground_active_rects
-                        .iter()
-                        .any(|fr| fr.contains(hp))
-                        || inner
-                            .memory
-                            .popup_last_rect
-                            .is_some_and(|pr| pr.contains(hp))
-                });
-            let pblock = !matches!(self.layer, Order::Tooltip)
-                && inner.memory.open_popup.is_some()
-                && !inner.memory.popup_opened_this_frame
-                && inner
+            let in_any_popup = hpos.is_some_and(|hp| {
+                inner
                     .memory
                     .popup_last_rect
-                    .is_some_and(|pr| hpos.is_some_and(|hp| pr.contains(hp)));
+                    .is_some_and(|pr| pr.contains(hp))
+                    || inner
+                        .memory
+                        .submenu_last_rect
+                        .is_some_and(|sr| sr.contains(hp))
+            });
+            let in_sub_only = hpos.is_some_and(|hp| {
+                inner
+                    .memory
+                    .submenu_last_rect
+                    .is_some_and(|sr| sr.contains(hp))
+            });
+            let blocked = match self.layer {
+                Order::Background | Order::Middle | Order::PanelResizeLine => {
+                    in_any_popup
+                        || hpos.is_some_and(|hp| {
+                            inner
+                                .foreground_active_rects
+                                .iter()
+                                .any(|fr| fr.contains(hp))
+                                || inner
+                                    .prev_foreground_rects
+                                    .iter()
+                                    .any(|fr| fr.contains(hp))
+                        })
+                }
+                Order::Foreground => in_any_popup,
+                Order::Tooltip => in_sub_only,
+                Order::Debug => false,
+            };
+            let pblock = !matches!(self.layer, Order::Tooltip | Order::Debug)
+                && inner.memory.open_popup.is_some()
+                && !inner.memory.popup_opened_this_frame
+                && in_any_popup;
             (
                 hpos,
                 p.interact_pos,
@@ -779,6 +870,11 @@ impl Ui {
             self.ctx.set_cursor_icon(CursorIcon::PointingHand);
         }
 
+        let moved_dist = match (press_origin, interact_pos) {
+            (Some(a), Some(b)) => a.distance(b),
+            _ => 0.0,
+        };
+
         let mut inner = self.ctx.inner.borrow_mut();
         let was_focused = inner.memory.prev_focused == Some(id);
         if primary_pressed && sense.focusable {
@@ -791,23 +887,32 @@ impl Ui {
         let has_focus = inner.memory.focused == Some(id);
         let lost_focus = was_focused && !has_focus;
 
+        if sense.drag && hovered && primary_pressed && inner.memory.dragging_id.is_none() {
+            inner.memory.potential_drag_id = Some(id);
+        }
         let was_dragging = inner.memory.dragging_id == Some(id);
         let mut drag_started = false;
-        if sense.drag && hovered && primary_pressed && inner.memory.dragging_id.is_none() {
+        if sense.drag
+            && primary_down
+            && inner.memory.potential_drag_id == Some(id)
+            && inner.memory.dragging_id.is_none()
+            && moved_dist > 3.5
+        {
             inner.memory.dragging_id = Some(id);
             drag_started = true;
         }
         let is_dragging = inner.memory.dragging_id == Some(id);
         let dragged = is_dragging && primary_down && (delta.x != 0.0 || delta.y != 0.0 || was_dragging);
         let drag_stopped = was_dragging && primary_released;
-        if drag_stopped {
-            inner.memory.dragging_id = None;
+        if primary_released {
+            if inner.memory.potential_drag_id == Some(id) {
+                inner.memory.potential_drag_id = None;
+            }
+            if was_dragging {
+                inner.memory.dragging_id = None;
+            }
         }
 
-        let moved_dist = match (press_origin, interact_pos) {
-            (Some(a), Some(b)) => a.distance(b),
-            _ => 0.0,
-        };
         let started_inside = press_origin
             .map(|po| visible_rect.expand(4.0).contains(po))
             .unwrap_or(true);
@@ -816,7 +921,7 @@ impl Ui {
             && hovered
             && primary_released
             && started_inside
-            && (!sense.drag || moved_dist <= max_click_dist * 2.5);
+            && (!sense.drag || !was_dragging && moved_dist <= max_click_dist * 2.5);
         let secondary_clicked = enabled && hovered && secondary_clicked_raw;
         let double_clicked = enabled && hovered && double_clicked_raw;
 
@@ -854,8 +959,7 @@ impl Ui {
     pub fn close_menu(&mut self) {
         self.close_menu_flag.set(true);
         let mut inner = self.ctx.inner.borrow_mut();
-        inner.memory.open_popup = None;
-        inner.memory.popup_last_rect = None;
+        inner.memory.close_popup();
     }
 
     pub fn horizontal<R>(&mut self, add_contents: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
@@ -888,13 +992,18 @@ impl Ui {
         let avail = self.available_rect_before_wrap();
         let child_id = self.make_persistent_id(self.next_auto_idx);
         self.next_auto_idx += 1;
+        let init_row_h = if layout.is_horizontal() && !layout.main_wrap {
+            22.0
+        } else {
+            0.0
+        };
         let mut child_ui = Ui {
             max_rect: avail,
             min_rect: Rect::from_min_size(avail.min, Vec2::ZERO),
             cursor: avail.min,
             right_cursor_x: avail.max.x,
             layout,
-            row_height: 0.0,
+            row_height: init_row_h,
             clip_rect: self.clip_rect,
             layer: self.layer,
             id_seed: child_id,
@@ -965,16 +1074,31 @@ impl Ui {
                     self.cursor.y += self.row_height.max(sz.y) + sp.y;
                     self.row_height = 0.0;
                 }
-                let p = self.cursor;
+                let target_h = self.row_height.max(sz.y);
+                let y = if !self.layout.main_wrap
+                    && matches!(self.layout.cross_align, Align::Center)
+                    && sz.y < target_h
+                {
+                    self.cursor.y + (target_h - sz.y) * 0.5
+                } else {
+                    self.cursor.y
+                };
+                let p = Pos2::new(self.cursor.x, y);
                 self.cursor.x += sz.x + sp.x;
-                self.row_height = self.row_height.max(sz.y);
+                self.row_height = target_h;
                 p
             }
             Direction::RightToLeft => {
                 let x0 = self.right_cursor_x - sz.x;
+                let target_h = self.row_height.max(sz.y);
+                let y = if matches!(self.layout.cross_align, Align::Center) && sz.y < target_h {
+                    self.cursor.y + (target_h - sz.y) * 0.5
+                } else {
+                    self.cursor.y
+                };
                 self.right_cursor_x = x0 - sp.x;
-                self.row_height = self.row_height.max(sz.y);
-                Pos2::new(x0, self.cursor.y)
+                self.row_height = target_h;
+                Pos2::new(x0, y)
             }
             _ => {
                 let x = if matches!(self.layout.cross_align, Align::Center) {
@@ -1185,18 +1309,120 @@ impl Ui {
     ) -> InnerResponse<Option<R>> {
         let rt = title.into();
         let popup_id = self.make_persistent_id(&rt.text).with("menu");
-        let is_open = self.memory(|mem| mem.is_popup_open(popup_id));
-        let resp = self.add(Button::new(rt).selected(is_open));
-        if resp.clicked {
-            self.memory_mut(|mem| mem.toggle_popup(popup_id));
-        }
-        let inner = if self.memory(|mem| mem.is_popup_open(popup_id)) {
-            let pos = if matches!(self.layer, Order::Tooltip) {
-                Pos2::new(resp.rect.max.x + 2.0, resp.rect.min.y)
+        let in_parent_menu = matches!(self.layer, Order::Tooltip | Order::Debug);
+
+        if in_parent_menu {
+            let is_sub_open = self.memory(|mem| mem.open_submenu == Some(popup_id));
+            let label_txt = format!("{}    ", rt.text);
+            let mut btn = Button::new(RichText {
+                text: label_txt,
+                ..rt
+            })
+            .selected(is_sub_open);
+            btn.is_submenu_item = true;
+            let resp = self.add(btn);
+            // Draw right submenu chevron
+            let cx = resp.rect.max.x - 10.0;
+            let cy = resp.rect.center().y;
+            let chev_col = if is_sub_open {
+                Color32::WHITE
             } else {
-                Pos2::new(resp.rect.min.x, resp.rect.max.y + 2.0)
+                self.visuals().text_color()
             };
-            Some(render_popup_panel(&self.ctx, popup_id, pos, 210.0, add_contents))
+            self.painter_field.add(Shape::convex_polygon(
+                vec![
+                    Pos2::new(cx - 2.0, cy - 3.5),
+                    Pos2::new(cx + 2.5, cy),
+                    Pos2::new(cx - 2.0, cy + 3.5),
+                ],
+                chev_col,
+                Stroke::NONE,
+            ));
+
+            if resp.hovered || resp.clicked {
+                self.memory_mut(|mem| {
+                    if mem.open_submenu != Some(popup_id) {
+                        mem.open_submenu = Some(popup_id);
+                        mem.submenu_opened_this_frame = true;
+                    }
+                    mem.submenu_trigger_rect = Some(resp.rect);
+                });
+            }
+
+            let inner = if self.memory(|mem| mem.open_submenu == Some(popup_id)) {
+                let screen = self.ctx.screen_rect();
+                let est_w = self
+                    .memory(|mem| mem.popup_sizes.get(&popup_id).map(|s| s.x))
+                    .unwrap_or(196.0);
+                let pos_x = if resp.rect.max.x + 2.0 + est_w <= screen.max.x - 4.0 {
+                    resp.rect.max.x + 2.0
+                } else {
+                    (resp.rect.min.x - est_w - 2.0).max(4.0)
+                };
+                let pos = Pos2::new(pos_x, resp.rect.min.y);
+                Some(render_popup_panel_layered(
+                    &self.ctx,
+                    popup_id,
+                    pos,
+                    188.0,
+                    Order::Debug,
+                    true,
+                    add_contents,
+                ))
+            } else {
+                None
+            };
+            return InnerResponse {
+                inner,
+                response: resp,
+            };
+        }
+
+        // Top-level / menubar button
+        let is_open = self.memory(|mem| mem.is_popup_open(popup_id));
+        let mut btn = Button::new(rt).selected(is_open);
+        if !is_open {
+            btn = btn.fill(Color32::TRANSPARENT).stroke(Stroke::NONE);
+        }
+        let resp = self.add(btn);
+
+        let any_menubar_open = self.memory(|mem| {
+            mem.open_popup.is_some()
+                && mem
+                    .popup_trigger_rect
+                    .is_some_and(|tr| (tr.center().y - resp.rect.center().y).abs() < 12.0)
+        });
+
+        if resp.clicked {
+            self.memory_mut(|mem| {
+                mem.toggle_popup(popup_id);
+                if mem.open_popup == Some(popup_id) {
+                    mem.popup_trigger_rect = Some(resp.rect);
+                }
+            });
+        } else if any_menubar_open && resp.hovered && !is_open {
+            self.memory_mut(|mem| {
+                mem.open_popup = Some(popup_id);
+                mem.popup_trigger_rect = Some(resp.rect);
+                mem.popup_opened_this_frame = true;
+                mem.open_submenu = None;
+                mem.submenu_last_rect = None;
+                mem.submenu_trigger_rect = None;
+            });
+        }
+
+        let inner = if self.memory(|mem| mem.is_popup_open(popup_id)) {
+            self.memory_mut(|mem| {
+                mem.popup_trigger_rect = Some(resp.rect);
+            });
+            let pos = Pos2::new(resp.rect.min.x, resp.rect.max.y + 2.0);
+            Some(render_popup_panel(
+                &self.ctx,
+                popup_id,
+                pos,
+                214.0,
+                add_contents,
+            ))
         } else {
             None
         };
@@ -1214,13 +1440,38 @@ fn render_popup_panel<R>(
     min_w: f32,
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> R {
-    let screen = ctx.screen_rect();
-    let px = pos.x.clamp(4.0, (screen.max.x - min_w - 8.0).max(4.0));
-    let py = pos.y.clamp(4.0, (screen.max.y - 60.0).max(4.0));
-    let start = Pos2::new(px, py);
-    let max_r = Rect::from_min_max(start, Pos2::new((px + min_w + 80.0).min(screen.max.x - 4.0), screen.max.y - 4.0));
+    render_popup_panel_layered(ctx, popup_id, pos, min_w, Order::Tooltip, false, add_contents)
+}
 
-    let mut p = Painter::new(ctx.clone(), LayerId::new(Order::Tooltip, popup_id));
+fn render_popup_panel_layered<R>(
+    ctx: &Context,
+    popup_id: Id,
+    pos: Pos2,
+    min_w: f32,
+    layer: Order,
+    is_submenu: bool,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let screen = ctx.screen_rect();
+    let cached = ctx
+        .inner
+        .borrow()
+        .memory
+        .popup_sizes
+        .get(&popup_id)
+        .copied();
+    let est_w = cached.map(|s| s.x.max(min_w)).unwrap_or(min_w);
+    let est_h = cached.map(|s| s.y.max(40.0)).unwrap_or(180.0);
+
+    let px = pos.x.clamp(4.0, (screen.max.x - est_w - 6.0).max(4.0));
+    let py = if pos.y + est_h > screen.max.y - 6.0 && pos.y > est_h + 8.0 {
+        (pos.y - est_h).max(4.0)
+    } else {
+        pos.y.clamp(4.0, (screen.max.y - est_h.min(260.0) - 6.0).max(4.0))
+    };
+    let start = Pos2::new(px, py);
+
+    let mut p = Painter::new(ctx.clone(), LayerId::new(layer, popup_id));
     p.set_clip_rect(screen);
     let shadow_slot = p.reserve_slot();
     let bg_slot = p.reserve_slot();
@@ -1230,15 +1481,22 @@ fn render_popup_panel<R>(
     let style = ctx.inner.borrow().style.clone();
     let pad = 6.0;
     let inner_start = start + Vec2::splat(pad);
+    let target_inner_w = (est_w - pad * 2.0).max(120.0);
     let mut menu_ui = Ui {
-        max_rect: Rect::from_min_max(inner_start, max_r.max - Vec2::splat(pad)),
-        min_rect: Rect::from_min_size(inner_start, Vec2::new(min_w - pad * 2.0, 0.0)),
+        max_rect: Rect::from_min_max(
+            inner_start,
+            Pos2::new(
+                (screen.max.x - pad - 4.0).max(inner_start.x + target_inner_w),
+                (screen.max.y - pad - 4.0).max(inner_start.y + 40.0),
+            ),
+        ),
+        min_rect: Rect::from_min_size(inner_start, Vec2::new(target_inner_w, 0.0)),
         cursor: inner_start,
-        right_cursor_x: inner_start.x + min_w - pad * 2.0,
+        right_cursor_x: inner_start.x + target_inner_w,
         layout: Layout::vertical(),
         row_height: 22.0,
         clip_rect: screen,
-        layer: Order::Tooltip,
+        layer,
         id_seed: popup_id,
         next_auto_idx: 0,
         style: style.clone(),
@@ -1247,6 +1505,7 @@ fn render_popup_panel<R>(
         painter_field: p.clone(),
         ctx: ctx.clone(),
     };
+    menu_ui.style.spacing.item_spacing = Vec2::new(4.0, 2.0);
     let out = add_contents(&mut menu_ui);
     let box_rect = menu_ui.min_rect.expand(pad);
     p.set_slot(
@@ -1275,10 +1534,14 @@ fn render_popup_panel<R>(
     );
     {
         let mut inner = ctx.inner.borrow_mut();
-        inner.memory.popup_last_rect = Some(box_rect);
+        inner.memory.popup_sizes.insert(popup_id, box_rect.size());
+        if is_submenu {
+            inner.memory.submenu_last_rect = Some(box_rect);
+        } else {
+            inner.memory.popup_last_rect = Some(box_rect);
+        }
         if close_flag.get() {
-            inner.memory.open_popup = None;
-            inner.memory.popup_last_rect = None;
+            inner.memory.close_popup();
         }
     }
     out
@@ -1297,6 +1560,7 @@ pub struct Button {
     min_size: Vec2,
     small: bool,
     selected: bool,
+    is_submenu_item: bool,
 }
 
 impl Button {
@@ -1309,6 +1573,7 @@ impl Button {
             min_size: Vec2::new(18.0, 20.0),
             small: false,
             selected: false,
+            is_submenu_item: false,
         }
     }
     pub fn fill(mut self, fill: Color32) -> Self {
@@ -1354,16 +1619,29 @@ impl Widget for Button {
             ui.spacing().button_padding
         };
         let tsz = measure_text_advance(&self.text.text, &font, self.text.strong);
-        let in_menu = matches!(ui.layer, Order::Tooltip) && !ui.layout.is_horizontal();
-        let mut desired = Vec2::new(tsz.x + pad.x * 2.0 + 4.0, (tsz.y + pad.y * 2.0).max(if self.small { 18.0 } else { 22.0 }));
+        let in_menu = matches!(ui.layer, Order::Tooltip | Order::Debug) && !ui.layout.is_horizontal();
+        let mut desired = Vec2::new(
+            tsz.x + pad.x * 2.0 + 6.0,
+            (tsz.y + pad.y * 2.0).max(if self.small { 18.0 } else { 22.0 }),
+        );
         desired = desired.max(self.min_size);
         if in_menu {
-            desired.x = desired.x.max(ui.available_width());
+            let row_w = (ui.right_cursor_x - ui.cursor.x).max(0.0);
+            desired.x = desired.x.max(row_w);
         } else if ui.max_rect.width() < 600.0 && ui.min_rect == ui.max_rect {
             desired = desired.max(ui.max_rect.size());
         }
 
         let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
+
+        // Hovering a regular item inside the root popup closes any open sibling submenu
+        if matches!(ui.layer, Order::Tooltip) && in_menu && !self.is_submenu_item && resp.hovered {
+            ui.memory_mut(|mem| {
+                mem.open_submenu = None;
+                mem.submenu_last_rect = None;
+                mem.submenu_trigger_rect = None;
+            });
+        }
         let cr = self
             .corner_radius
             .unwrap_or(ui.visuals().widgets.inactive.corner_radius);
@@ -1503,7 +1781,14 @@ impl<'a> Widget for TextEdit<'a> {
         } else {
             (self.desired_rows as f32) * 16.5 + 10.0
         };
-        let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+        let (rect, mut resp) = ui.allocate_exact_size(
+            Vec2::new(width, height),
+            Sense {
+                click: true,
+                drag: false,
+                focusable: true,
+            },
+        );
         if resp.hovered {
             ui.ctx.set_cursor_icon(CursorIcon::Text);
         }
@@ -2034,9 +2319,15 @@ impl ComboBox {
             }
         }
         if resp.clicked {
-            ui.memory_mut(|mem| mem.toggle_popup(popup_id));
+            ui.memory_mut(|mem| {
+                mem.toggle_popup(popup_id);
+                if mem.open_popup == Some(popup_id) {
+                    mem.popup_trigger_rect = Some(rect);
+                }
+            });
         }
-        let bg = if resp.hovered {
+        let is_open = ui.memory(|mem| mem.is_popup_open(popup_id));
+        let bg = if is_open || resp.hovered {
             ui.visuals().widgets.hovered.bg_fill
         } else {
             ui.visuals().extreme_bg_color
@@ -2045,7 +2336,11 @@ impl ComboBox {
         ui.painter_field.rect_stroke(
             rect,
             3,
-            ui.visuals().widgets.inactive.bg_stroke,
+            if is_open {
+                ui.visuals().widgets.hovered.bg_stroke
+            } else {
+                ui.visuals().widgets.inactive.bg_stroke
+            },
             StrokeKind::Inside,
         );
         ui.painter_field.text(
@@ -2067,15 +2362,25 @@ impl ComboBox {
             Stroke::NONE,
         ));
 
-        let inner = if ui.memory(|mem| mem.is_popup_open(popup_id)) {
+        let inner = if is_open {
             Some(render_popup_panel(
                 &ui.ctx,
                 popup_id,
                 Pos2::new(rect.min.x, rect.max.y + 2.0),
-                w.max(120.0),
+                w.max(126.0),
                 |pui| {
                     let r = add_contents(pui);
-                    if pui.ctx.inner.borrow().input.pointer.primary_released {
+                    let should_close = {
+                        let inner = pui.ctx.inner.borrow();
+                        inner.input.pointer.primary_released
+                            && !inner.memory.popup_opened_this_frame
+                            && inner
+                                .input
+                                .pointer
+                                .interact_pos
+                                .is_some_and(|ip| !rect.contains(ip))
+                    };
+                    if should_close {
                         pui.close_menu();
                     }
                     r
@@ -2394,20 +2699,59 @@ impl ScrollArea {
             // Single-row horizontal scroll wrapper (e.g. menubar / toolbar)
             let avail = ui.available_rect_before_wrap();
             let w = self.max_width.map(|mw| mw.min(avail.width())).unwrap_or(avail.width());
-            let clip = ui.clip_rect.intersect(Rect::from_min_size(avail.min, Vec2::new(w, avail.height().max(36.0))));
+            let row_cap_h = 26.0;
+            let view_rect = Rect::from_min_size(avail.min, Vec2::new(w, row_cap_h));
+            let clip = ui.clip_rect.intersect(view_rect);
+
+            let (mut offset, prev_content_sz) = ui.memory(|mem| {
+                (
+                    mem.scroll_offsets.get(&id).copied().unwrap_or(Vec2::ZERO),
+                    mem.content_sizes
+                        .get(&id)
+                        .copied()
+                        .unwrap_or(Vec2::new(w, row_cap_h)),
+                )
+            });
+            let max_scroll_x = (prev_content_sz.x - w).max(0.0);
+            if max_scroll_x > 1.0 && ui.input(|i| i.pointer.hover_pos.is_some_and(|hp| clip.contains(hp))) {
+                let dx = ui.input(|i| {
+                    let td = if i.any_touches() && i.pointer.primary_down {
+                        i.pointer.delta.x
+                    } else {
+                        0.0
+                    };
+                    let wh = if i.smooth_scroll_delta.x != 0.0 {
+                        i.smooth_scroll_delta.x
+                    } else {
+                        i.smooth_scroll_delta.y
+                    };
+                    wh + td
+                });
+                offset.x = (offset.x - dx).clamp(0.0, max_scroll_x);
+            } else {
+                offset.x = offset.x.clamp(0.0, max_scroll_x);
+            }
+
+            let content_origin = Pos2::new(avail.min.x - offset.x, avail.min.y);
             let mut child_ui = Ui::new_root(
                 ui.ctx.clone(),
-                Rect::from_min_size(avail.min, Vec2::new(w.max(960.0), avail.height())),
+                Rect::from_min_size(content_origin, Vec2::new(w.max(1400.0), row_cap_h)),
                 clip,
                 ui.layer,
                 id,
                 Layout::horizontal(),
             );
-            child_ui.right_cursor_x = avail.min.x + w;
+            child_ui.right_cursor_x = content_origin.x + w.max(prev_content_sz.x);
             child_ui.style = ui.style.clone();
             child_ui.enabled = ui.enabled;
-            let inner = add_contents(&mut child_ui, Rect::from_min_size(Pos2::ZERO, Vec2::new(w, 32.0)));
-            let used = Rect::from_min_size(avail.min, Vec2::new(w, child_ui.min_rect.height().max(24.0)));
+            let inner = add_contents(&mut child_ui, Rect::from_min_size(Pos2::ZERO, Vec2::new(w, row_cap_h)));
+            let content_w = (child_ui.min_rect.max.x - content_origin.x).max(w);
+            let used_h = child_ui.min_rect.height().clamp(22.0, 30.0);
+            ui.memory_mut(|mem| {
+                mem.scroll_offsets.insert(id, Vec2::new(offset.x.clamp(0.0, (content_w - w).max(0.0)), 0.0));
+                mem.content_sizes.insert(id, Vec2::new(content_w, used_h));
+            });
+            let used = Rect::from_min_size(avail.min, Vec2::new(w, used_h));
             ui.cursor.y = used.max.y + ui.spacing().item_spacing.y;
             ui.min_rect = ui.min_rect.union(used);
             let response = ui.interact(used, id, Sense::hover());

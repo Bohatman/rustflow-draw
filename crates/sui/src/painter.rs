@@ -731,21 +731,21 @@ impl Sense {
         Self {
             click: true,
             drag: false,
-            focusable: true,
+            focusable: false,
         }
     }
     pub const fn drag() -> Self {
         Self {
             click: false,
             drag: true,
-            focusable: true,
+            focusable: false,
         }
     }
     pub const fn click_and_drag() -> Self {
         Self {
             click: true,
             drag: true,
-            focusable: true,
+            focusable: false,
         }
     }
     pub const fn hover() -> Self {
