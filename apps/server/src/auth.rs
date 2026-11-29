@@ -1,22 +1,17 @@
-use crate::AppState;
-use axum::{
-    extract::{Query, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
-    response::{Html, IntoResponse, Redirect, Response},
-    Json,
+//! Authentication and Google OAuth store over pure `std` and `rustflow-stdx`.
+
+use rustflow_collab_protocol::UserProfile;
+use rustflow_stdx::{
+    encoding::{base64url_encode_nopad, url_encode},
+    https_client::https_request,
+    json::{parse_json, to_json_string, JsonValue},
 };
-use base64::Engine;
-use rand::RngCore;
-use rustflow_collab_protocol::{AuthMeResponse, UserProfile};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::Arc,
+    sync::RwLock as StdRwLock,
     time::{SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::RwLock;
 
 pub const SESSION_COOKIE: &str = "bohat_session";
 
@@ -34,7 +29,7 @@ impl GoogleOAuthConfig {
         if client_id.is_empty() || client_secret.is_empty() {
             return None;
         }
-        let port = std::env::var("PORT").unwrap_or_else(|_| "6129".to_string());
+        let port = std::env::var("PORT").unwrap_or_else(|_| "6130".to_string());
         let public_base_url = std::env::var("PUBLIC_BASE_URL")
             .ok()
             .map(|s| s.trim().trim_end_matches('/').to_string())
@@ -56,7 +51,7 @@ impl GoogleOAuthConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct StoredSession {
     pub token: String,
     pub user: UserProfile,
@@ -64,8 +59,55 @@ pub struct StoredSession {
     pub refresh_token: Option<String>,
     pub expires_at: u64,
     pub root_folder_id: Option<String>,
-    #[serde(default)]
     pub root_folder_name: Option<String>,
+}
+
+impl StoredSession {
+    pub fn to_json_value(&self) -> JsonValue {
+        let mut obj = JsonValue::obj();
+        obj.insert("token", JsonValue::Str(self.token.clone()));
+        obj.insert("user", self.user.to_json_value());
+        obj.insert("access_token", JsonValue::Str(self.access_token.clone()));
+        if let Some(rt) = &self.refresh_token {
+            obj.insert("refresh_token", JsonValue::Str(rt.clone()));
+        } else {
+            obj.insert("refresh_token", JsonValue::Null);
+        }
+        obj.insert("expires_at", JsonValue::Number(self.expires_at as f64));
+        if let Some(rf) = &self.root_folder_id {
+            obj.insert("root_folder_id", JsonValue::Str(rf.clone()));
+        } else {
+            obj.insert("root_folder_id", JsonValue::Null);
+        }
+        if let Some(rn) = &self.root_folder_name {
+            obj.insert("root_folder_name", JsonValue::Str(rn.clone()));
+        } else {
+            obj.insert("root_folder_name", JsonValue::Null);
+        }
+        obj
+    }
+
+    pub fn from_json_value(v: &JsonValue) -> Result<Self, String> {
+        let token = v.get_str("token").ok_or("StoredSession missing token")?.to_string();
+        let user = match v.get("user") {
+            Some(u) => UserProfile::from_json_value(u)?,
+            None => return Err("StoredSession missing user".into()),
+        };
+        let access_token = v.get_str("access_token").unwrap_or("").to_string();
+        let refresh_token = v.get_str("refresh_token").map(|s| s.to_string());
+        let expires_at = v.get("expires_at").and_then(|x| x.as_u64()).unwrap_or(0);
+        let root_folder_id = v.get_str("root_folder_id").map(|s| s.to_string());
+        let root_folder_name = v.get_str("root_folder_name").map(|s| s.to_string());
+        Ok(Self {
+            token,
+            user,
+            access_token,
+            refresh_token,
+            expires_at,
+            root_folder_id,
+            root_folder_name,
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -77,9 +119,8 @@ pub struct PendingOAuthState {
 
 pub struct AuthStore {
     pub oauth: Option<GoogleOAuthConfig>,
-    pub http: reqwest::Client,
-    pub sessions: RwLock<HashMap<String, StoredSession>>,
-    pub pending: RwLock<HashMap<String, PendingOAuthState>>,
+    pub sessions: StdRwLock<HashMap<String, StoredSession>>,
+    pub pending: StdRwLock<HashMap<String, PendingOAuthState>>,
     pub store_path: PathBuf,
 }
 
@@ -88,32 +129,50 @@ impl AuthStore {
         let store_path = std::env::var("BOHAT_SESSION_FILE")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("data/sessions.json"));
-        let loaded = std::fs::read_to_string(&store_path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<HashMap<String, StoredSession>>(&raw).ok())
-            .unwrap_or_default();
+        
+        let loaded = if let Ok(raw) = std::fs::read_to_string(&store_path) {
+            if let Ok(JsonValue::Object(map)) = parse_json(&raw) {
+                let mut sessions = HashMap::new();
+                for (k, val) in map {
+                    if let Ok(sess) = StoredSession::from_json_value(&val) {
+                        sessions.insert(k, sess);
+                    }
+                }
+                sessions
+            } else {
+                HashMap::new()
+            }
+        } else {
+            HashMap::new()
+        };
+
         Self {
             oauth: GoogleOAuthConfig::from_env(),
-            http: reqwest::Client::new(),
-            sessions: RwLock::new(loaded),
-            pending: RwLock::new(HashMap::new()),
+            sessions: StdRwLock::new(loaded),
+            pending: StdRwLock::new(HashMap::new()),
             store_path,
         }
     }
 
-    pub async fn persist(&self) {
-        let guard = self.sessions.read().await;
+    pub fn persist(&self) {
+        let guard = match self.sessions.read() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
         if let Some(parent) = self.store_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        if let Ok(raw) = serde_json::to_string_pretty(&*guard) {
-            let _ = std::fs::write(&self.store_path, raw);
+        let mut obj = JsonValue::obj();
+        for (k, sess) in &*guard {
+            obj.insert(k, sess.to_json_value());
         }
+        let raw = to_json_string(&obj);
+        let _ = std::fs::write(&self.store_path, raw);
     }
 
-    pub async fn get_valid_session(&self, token: &str) -> Option<StoredSession> {
+    pub fn get_valid_session(&self, token: &str) -> Option<StoredSession> {
         let current = {
-            let guard = self.sessions.read().await;
+            let guard = self.sessions.read().ok()?;
             guard.get(token).cloned()?
         };
         let now = unix_now();
@@ -122,61 +181,74 @@ impl AuthStore {
         }
         let refresh = current.refresh_token.clone()?;
         let cfg = self.oauth.as_ref()?;
-        let refreshed = self.refresh_access_token(cfg, &refresh).await.ok()?;
+        let refreshed = self.refresh_access_token(cfg, &refresh).ok()?;
         let updated = {
-            let mut guard = self.sessions.write().await;
+            let mut guard = self.sessions.write().ok()?;
             let entry = guard.get_mut(token)?;
             entry.access_token = refreshed.access_token;
-            entry.expires_at = unix_now() + refreshed.expires_in.unwrap_or(3500);
+            entry.expires_at = unix_now() + refreshed.expires_in;
             if let Some(rt) = refreshed.refresh_token {
                 entry.refresh_token = Some(rt);
             }
             entry.clone()
         };
-        self.persist().await;
+        self.persist();
         Some(updated)
     }
 
-    pub async fn set_root_folder(
+    pub fn set_root_folder(
         &self,
         token: &str,
         folder_id: Option<String>,
         folder_name: Option<String>,
     ) {
         {
-            let mut guard = self.sessions.write().await;
-            if let Some(sess) = guard.get_mut(token) {
-                sess.root_folder_id = folder_id;
-                sess.root_folder_name = folder_name;
+            if let Ok(mut guard) = self.sessions.write() {
+                if let Some(sess) = guard.get_mut(token) {
+                    sess.root_folder_id = folder_id;
+                    sess.root_folder_name = folder_name;
+                }
             }
         }
-        self.persist().await;
+        self.persist();
     }
 
-    async fn refresh_access_token(
+    fn refresh_access_token(
         &self,
         cfg: &GoogleOAuthConfig,
         refresh_token: &str,
     ) -> Result<GoogleTokenResponse, String> {
-        let resp = self
-            .http
-            .post("https://oauth2.googleapis.com/token")
-            .form(&[
-                ("client_id", cfg.client_id.as_str()),
-                ("client_secret", cfg.client_secret.as_str()),
-                ("refresh_token", refresh_token),
-                ("grant_type", "refresh_token"),
-            ])
-            .send()
-            .await
-            .map_err(|e| format!("token refresh request failed: {e}"))?;
-        if !resp.status().is_success() {
-            return Err(format!("token refresh status {}", resp.status()));
+        let body_str = format!(
+            "client_id={}&client_secret={}&refresh_token={}&grant_type=refresh_token",
+            url_encode(&cfg.client_id),
+            url_encode(&cfg.client_secret),
+            url_encode(refresh_token)
+        );
+        let resp = https_request(
+            "POST",
+            "https://oauth2.googleapis.com/token",
+            &[("content-type", "application/x-www-form-urlencoded")],
+            Some(body_str.as_bytes()),
+        )?;
+        if resp.status != 200 {
+            return Err(format!("token refresh status {}: {}", resp.status, resp.text()));
         }
-        resp.json::<GoogleTokenResponse>()
-            .await
-            .map_err(|e| format!("token refresh decode failed: {e}"))
+        let json_val = parse_json(&resp.text())?;
+        let access_token = json_val.get_str("access_token").ok_or("Missing access_token")?.to_string();
+        let expires_in = json_val.get("expires_in").and_then(|x| x.as_u64()).unwrap_or(3500);
+        let refresh_token = json_val.get_str("refresh_token").map(|s| s.to_string());
+        Ok(GoogleTokenResponse {
+            access_token,
+            expires_in,
+            refresh_token,
+        })
     }
+}
+
+pub struct GoogleTokenResponse {
+    pub access_token: String,
+    pub expires_in: u64,
+    pub refresh_token: Option<String>,
 }
 
 pub fn unix_now() -> u64 {
@@ -187,294 +259,35 @@ pub fn unix_now() -> u64 {
 }
 
 pub fn random_token_b64(num_bytes: usize) -> String {
-    let mut bytes = vec![0u8; num_bytes];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&bytes)
+    rustflow_stdx::crypto::random_token_b64(num_bytes)
 }
 
 pub fn pkce_code_challenge(verifier: &str) -> String {
-    let digest = Sha256::digest(verifier.as_bytes());
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
+    let digest = rustflow_stdx::crypto::sha256(verifier.as_bytes());
+    base64url_encode_nopad(&digest)
 }
 
-pub fn extract_session_token(headers: &HeaderMap) -> Option<String> {
-    if let Some(auth) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
-        if let Some(tok) = auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("bearer ")) {
-            let trimmed = tok.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_string());
+pub fn extract_session_token(headers: &[(String, String)]) -> Option<String> {
+    for (k, v) in headers {
+        if k.to_ascii_lowercase() == "cookie" {
+            for cookie in v.split(';') {
+                let cookie = cookie.trim();
+                if cookie.starts_with(&format!("{}=", SESSION_COOKIE)) {
+                    let token = cookie[SESSION_COOKIE.len() + 1..].trim().to_string();
+                    if !token.is_empty() {
+                        return Some(token);
+                    }
+                }
             }
         }
-    }
-    let cookie_hdr = headers.get(header::COOKIE)?.to_str().ok()?;
-    for part in cookie_hdr.split(';') {
-        let kv = part.trim();
-        if let Some(val) = kv.strip_prefix(&format!("{SESSION_COOKIE}=")) {
-            let trimmed = val.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_string());
+        if k.to_ascii_lowercase() == "authorization" {
+            if v.starts_with("Bearer ") || v.starts_with("bearer ") {
+                let token = v[7..].trim().to_string();
+                if !token.is_empty() {
+                    return Some(token);
+                }
             }
         }
     }
     None
-}
-
-#[derive(Deserialize)]
-pub struct LoginQuery {
-    pub native_port: Option<u16>,
-}
-
-pub async fn google_login(
-    State(state): State<Arc<AppState>>,
-    Query(query): Query<LoginQuery>,
-) -> Response {
-    let Some(cfg) = state.auth.oauth.as_ref() else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Html(
-                "<html><body style='font-family:sans-serif;padding:24px'>\
-                 <h2>Google Sign-In Not Configured Yet</h2>\
-                 <p>Set <code>GOOGLE_CLIENT_ID</code>, <code>GOOGLE_CLIENT_SECRET</code>, and <code>PUBLIC_BASE_URL</code> in <code>.env</code> and restart <code>bohat-drawio</code>.</p>\
-                 <p><a href='/'>Return to Bohat Draw.io (Guest Mode)</a></p>\
-                 </body></html>",
-            ),
-        )
-            .into_response();
-    };
-
-    let state_tok = random_token_b64(24);
-    let verifier = random_token_b64(32);
-    let challenge = pkce_code_challenge(&verifier);
-
-    {
-        let mut pending = state.auth.pending.write().await;
-        let cutoff = unix_now().saturating_sub(600);
-        pending.retain(|_, v| v.created_at >= cutoff);
-        pending.insert(
-            state_tok.clone(),
-            PendingOAuthState {
-                code_verifier: verifier,
-                native_port: query.native_port,
-                created_at: unix_now(),
-            },
-        );
-    }
-
-    let scope = "openid email profile https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.metadata.readonly";
-    let auth_url = format!(
-        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent&state={}&code_challenge={}&code_challenge_method=S256",
-        urlencoding::encode(&cfg.client_id),
-        urlencoding::encode(&cfg.redirect_uri()),
-        urlencoding::encode(scope),
-        urlencoding::encode(&state_tok),
-        urlencoding::encode(&challenge),
-    );
-    Redirect::temporary(&auth_url).into_response()
-}
-
-#[derive(Deserialize)]
-pub struct CallbackQuery {
-    pub code: Option<String>,
-    pub state: Option<String>,
-    pub error: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct GoogleTokenResponse {
-    access_token: String,
-    #[serde(default)]
-    refresh_token: Option<String>,
-    #[serde(default)]
-    expires_in: Option<u64>,
-}
-
-#[derive(Deserialize)]
-struct GoogleUserInfo {
-    sub: String,
-    #[serde(default)]
-    email: String,
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    picture: Option<String>,
-}
-
-pub async fn google_callback(
-    State(state): State<Arc<AppState>>,
-    Query(query): Query<CallbackQuery>,
-) -> Response {
-    if let Some(err) = query.error {
-        return (
-            StatusCode::BAD_REQUEST,
-            Html(format!(
-                "<html><body style='font-family:sans-serif;padding:24px'><h2>Google Sign-In Cancelled</h2><p>{err}</p><p><a href='/'>Return to Bohat Draw.io</a></p></body></html>"
-            )),
-        )
-            .into_response();
-    }
-    let Some(cfg) = state.auth.oauth.as_ref() else {
-        return (StatusCode::SERVICE_UNAVAILABLE, "Google OAuth not configured").into_response();
-    };
-    let (Some(code), Some(state_tok)) = (query.code, query.state) else {
-        return (StatusCode::BAD_REQUEST, "Missing code or state").into_response();
-    };
-    let Some(pending) = state.auth.pending.write().await.remove(&state_tok) else {
-        return (StatusCode::BAD_REQUEST, "Invalid or expired OAuth state").into_response();
-    };
-
-    let redirect_uri = cfg.redirect_uri();
-    let tok_resp = match state
-        .auth
-        .http
-        .post("https://oauth2.googleapis.com/token")
-        .form(&[
-            ("client_id", cfg.client_id.as_str()),
-            ("client_secret", cfg.client_secret.as_str()),
-            ("code", code.as_str()),
-            ("code_verifier", pending.code_verifier.as_str()),
-            ("grant_type", "authorization_code"),
-            ("redirect_uri", redirect_uri.as_str()),
-        ])
-        .send()
-        .await
-    {
-        Ok(r) if r.status().is_success() => match r.json::<GoogleTokenResponse>().await {
-            Ok(parsed) => parsed,
-            Err(e) => {
-                return (StatusCode::BAD_GATEWAY, format!("Token decode error: {e}")).into_response()
-            }
-        },
-        Ok(r) => {
-            let status = r.status();
-            let txt = r.text().await.unwrap_or_default();
-            return (
-                StatusCode::BAD_GATEWAY,
-                format!("Google token exchange failed ({status}): {txt}"),
-            )
-                .into_response();
-        }
-        Err(e) => {
-            return (StatusCode::BAD_GATEWAY, format!("Google token request error: {e}"))
-                .into_response()
-        }
-    };
-
-    let user_info = match state
-        .auth
-        .http
-        .get("https://openidconnect.googleapis.com/v1/userinfo")
-        .bearer_auth(&tok_resp.access_token)
-        .send()
-        .await
-    {
-        Ok(r) if r.status().is_success() => match r.json::<GoogleUserInfo>().await {
-            Ok(u) => u,
-            Err(e) => {
-                return (StatusCode::BAD_GATEWAY, format!("Userinfo decode error: {e}"))
-                    .into_response()
-            }
-        },
-        Ok(r) => {
-            return (
-                StatusCode::BAD_GATEWAY,
-                format!("Google userinfo failed ({})", r.status()),
-            )
-                .into_response()
-        }
-        Err(e) => {
-            return (StatusCode::BAD_GATEWAY, format!("Userinfo request error: {e}"))
-                .into_response()
-        }
-    };
-
-    let display_name = if !user_info.name.trim().is_empty() {
-        user_info.name.trim().to_string()
-    } else if !user_info.email.is_empty() {
-        user_info.email.clone()
-    } else {
-        "Google User".to_string()
-    };
-
-    let session_token = random_token_b64(32);
-    let sess = StoredSession {
-        token: session_token.clone(),
-        user: UserProfile {
-            id: user_info.sub,
-            email: user_info.email,
-            name: display_name,
-            avatar_url: user_info.picture,
-        },
-        access_token: tok_resp.access_token,
-        refresh_token: tok_resp.refresh_token,
-        expires_at: unix_now() + tok_resp.expires_in.unwrap_or(3500),
-        root_folder_id: None,
-        root_folder_name: None,
-    };
-
-    state
-        .auth
-        .sessions
-        .write()
-        .await
-        .insert(session_token.clone(), sess);
-    state.auth.persist().await;
-
-    if let Some(native_port) = pending.native_port {
-        let url = format!(
-            "http://127.0.0.1:{native_port}/callback?token={}",
-            urlencoding::encode(&session_token)
-        );
-        return Redirect::temporary(&url).into_response();
-    }
-
-    let secure_flag = if cfg.is_https() { "; Secure" } else { "" };
-    let cookie = format!(
-        "{SESSION_COOKIE}={session_token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000{secure_flag}"
-    );
-    let mut resp = Redirect::temporary("/").into_response();
-    if let Ok(val) = HeaderValue::from_str(&cookie) {
-        resp.headers_mut().insert(header::SET_COOKIE, val);
-    }
-    resp
-}
-
-pub async fn auth_me(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> impl IntoResponse {
-    let google_enabled = state.auth.oauth.is_some();
-    let user = match extract_session_token(&headers) {
-        Some(tok) => state
-            .auth
-            .get_valid_session(&tok)
-            .await
-            .map(|s| s.user),
-        None => None,
-    };
-    let body = AuthMeResponse {
-        authenticated: user.is_some(),
-        google_enabled,
-        user,
-    };
-    (
-        StatusCode::OK,
-        [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
-        Json(body),
-    )
-}
-
-pub async fn auth_logout(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
-    if let Some(tok) = extract_session_token(&headers) {
-        state.auth.sessions.write().await.remove(&tok);
-        state.auth.persist().await;
-    }
-    let cookie = format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
-    let mut resp = (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response();
-    if let Ok(val) = HeaderValue::from_str(&cookie) {
-        resp.headers_mut().insert(header::SET_COOKIE, val);
-    }
-    resp
 }

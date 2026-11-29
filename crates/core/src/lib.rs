@@ -29,7 +29,7 @@ pub use selection::{
 pub use spatial::{RTree, SpatialEntry};
 pub use telemetry::{build_dogfood_architecture_scene, DiagnosticEvent, TelemetryCollector};
 
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Point {
     pub x: f32,
     pub y: f32,
@@ -54,9 +54,22 @@ impl Point {
             y: self.y + (other.y - self.y) * t,
         }
     }
+
+    pub fn to_json(&self) -> rustflow_stdx::json::JsonValue {
+        let mut obj = rustflow_stdx::json::JsonValue::obj();
+        obj.insert("x", rustflow_stdx::json::JsonValue::Number(self.x as f64));
+        obj.insert("y", rustflow_stdx::json::JsonValue::Number(self.y as f64));
+        obj
+    }
+
+    pub fn from_json(v: &rustflow_stdx::json::JsonValue) -> Result<Self, String> {
+        let x = v.get("x").and_then(|val| val.as_f32()).unwrap_or(0.0);
+        let y = v.get("y").and_then(|val| val.as_f32()).unwrap_or(0.0);
+        Ok(Self { x, y })
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
     pub x: f32,
     pub y: f32,
@@ -123,6 +136,23 @@ impl Rect {
 
     pub fn area(&self) -> f32 {
         self.width.max(0.0) * self.height.max(0.0)
+    }
+
+    pub fn to_json(&self) -> rustflow_stdx::json::JsonValue {
+        let mut obj = rustflow_stdx::json::JsonValue::obj();
+        obj.insert("x", rustflow_stdx::json::JsonValue::Number(self.x as f64));
+        obj.insert("y", rustflow_stdx::json::JsonValue::Number(self.y as f64));
+        obj.insert("width", rustflow_stdx::json::JsonValue::Number(self.width as f64));
+        obj.insert("height", rustflow_stdx::json::JsonValue::Number(self.height as f64));
+        obj
+    }
+
+    pub fn from_json(v: &rustflow_stdx::json::JsonValue) -> Result<Self, String> {
+        let x = v.get("x").and_then(|val| val.as_f32()).unwrap_or(0.0);
+        let y = v.get("y").and_then(|val| val.as_f32()).unwrap_or(0.0);
+        let width = v.get("width").and_then(|val| val.as_f32()).unwrap_or(0.0);
+        let height = v.get("height").and_then(|val| val.as_f32()).unwrap_or(0.0);
+        Ok(Self { x, y, width, height })
     }
 }
 

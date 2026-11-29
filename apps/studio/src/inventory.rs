@@ -5,6 +5,10 @@ use rustflow_collab_protocol::{
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use rustflow_stdx::json::{parse_json, JsonValue};
+
+#[cfg(not(target_arch = "wasm32"))]
+use rustflow_stdx::https_client::https_request;
 
 #[derive(Debug, Clone)]
 pub enum InventoryEvent {
@@ -64,7 +68,7 @@ impl InventoryState {
             .ok()
             .map(|s| s.trim().trim_end_matches('/').to_string())
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "http://127.0.0.1:6129".to_string());
+            .unwrap_or_else(|| "http://127.0.0.1:6130".to_string());
 
         Self {
             user: None,
@@ -121,7 +125,7 @@ impl InventoryState {
         let events = Arc::clone(&self.events);
         spawn_http_json("GET", url, None, token, ctx, move |res| {
             let ev = match res {
-                Ok(body) => match serde_json::from_str::<AuthMeResponse>(&body) {
+                Ok(body) => match AuthMeResponse::from_json_str(&body) {
                     Ok(me) => InventoryEvent::AuthLoaded(me),
                     Err(e) => InventoryEvent::Error(format!("Auth parse error: {e}")),
                 },
@@ -143,12 +147,11 @@ impl InventoryState {
         #[cfg(target_arch = "wasm32")]
         {
             let _ = ctx;
-            if let Some(win) = web_sys::window() {
-                let _ = win.location().set_href("/api/auth/google/login");
-            }
+            crate::wasm_host::js_navigate("/api/auth/google/login");
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let _ = ctx;
             let base = self.server_base.clone();
             let events = Arc::clone(&self.events);
             std::thread::spawn(move || {
@@ -158,7 +161,6 @@ impl InventoryState {
                         &events,
                         InventoryEvent::Error("Could not bind local OAuth callback port".into()),
                     );
-                    ctx.request_repaint();
                     return;
                 };
                 let Ok(addr) = listener.local_addr() else { return };
@@ -186,7 +188,6 @@ impl InventoryState {
                     }
                     let html = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body style='font-family:sans-serif;padding:28px'><h2>Signed in to Bohat Draw.io!</h2><p>You can close this tab and return to the desktop app.</p></body></html>";
                     let _ = stream.write_all(html.as_bytes());
-                    ctx.request_repaint();
                 }
             });
         }
@@ -226,7 +227,7 @@ impl InventoryState {
         let events = Arc::clone(&self.events);
         spawn_http_json("GET", url, None, token, ctx, move |res| {
             let ev = match res {
-                Ok(body) => match serde_json::from_str::<DriveListResponse>(&body) {
+                Ok(body) => match DriveListResponse::from_json_str(&body) {
                     Ok(list) => InventoryEvent::ListLoaded(list),
                     Err(e) => InventoryEvent::Error(format!("Drive list parse error: {e}")),
                 },
@@ -248,7 +249,7 @@ impl InventoryState {
         let events = Arc::clone(&self.events);
         spawn_http_json("GET", url, None, token, ctx, move |res| {
             let ev = match res {
-                Ok(body) => match serde_json::from_str::<DriveFolderBrowseResponse>(&body) {
+                Ok(body) => match DriveFolderBrowseResponse::from_json_str(&body) {
                     Ok(parsed) => InventoryEvent::PickerFoldersLoaded(parsed),
                     Err(e) => InventoryEvent::Error(format!("Folder browse parse error: {e}")),
                 },
@@ -273,28 +274,30 @@ impl InventoryState {
             folder_id,
             folder_name,
         };
-        let Ok(body) = serde_json::to_string(&req) else {
-            return;
-        };
+        let body = req.to_json_string();
         let url = format!("{}/api/drive/root", self.server_base);
         let token = self.bearer_token.clone();
         let events = Arc::clone(&self.events);
         spawn_http_json("POST", url, Some(body), token, ctx, move |res| {
             let ev = match res {
-                Ok(txt) => match serde_json::from_str::<serde_json::Value>(&txt) {
-                    Ok(v) => {
-                        let id = v
-                            .get("root_folder_id")
-                            .and_then(|x| x.as_str())
-                            .unwrap_or("root")
-                            .to_string();
-                        let name = v
-                            .get("root_folder_name")
-                            .and_then(|x| x.as_str())
-                            .unwrap_or("Bohat Draw.io")
-                            .to_string();
-                        InventoryEvent::RootFolderChanged(id, name)
+                Ok(txt) => match parse_json(&txt) {
+                    Ok(JsonValue::Object(map)) => {
+                        let mut root_id = "root".to_string();
+                        let mut root_name = "Bohat Draw.io".to_string();
+                        for (k, v) in map {
+                            if k == "root_folder_id" {
+                                if let Some(s) = v.as_str() {
+                                    root_id = s.to_string();
+                                }
+                            } else if k == "root_folder_name" {
+                                if let Some(s) = v.as_str() {
+                                    root_name = s.to_string();
+                                }
+                            }
+                        }
+                        InventoryEvent::RootFolderChanged(root_id, root_name)
                     }
+                    Ok(_) => InventoryEvent::Error("Invalid root response json".into()),
                     Err(e) => InventoryEvent::Error(format!("Set root parse error: {e}")),
                 },
                 Err(err) => InventoryEvent::Error(err),
@@ -314,9 +317,7 @@ impl InventoryState {
             name: trimmed.clone(),
             parent_id: self.current_folder_id(),
         };
-        let Ok(body) = serde_json::to_string(&req) else {
-            return;
-        };
+        let body = req.to_json_string();
         let url = format!("{}/api/drive/folders", self.server_base);
         let token = self.bearer_token.clone();
         let events = Arc::clone(&self.events);
@@ -348,15 +349,13 @@ impl InventoryState {
             name,
             scene_json,
         };
-        let Ok(body) = serde_json::to_string(&req) else {
-            return;
-        };
+        let body = req.to_json_string();
         let url = format!("{}/api/drive/diagrams", self.server_base);
         let token = self.bearer_token.clone();
         let events = Arc::clone(&self.events);
         spawn_http_json("POST", url, Some(body), token, ctx, move |res| {
             let ev = match res {
-                Ok(txt) => match serde_json::from_str::<DriveSaveDiagramResp>(&txt) {
+                Ok(txt) => match DriveSaveDiagramResp::from_json_str(&txt) {
                     Ok(saved) => InventoryEvent::DiagramSaved(saved),
                     Err(e) => InventoryEvent::Error(format!("Save parse error: {e}")),
                 },
@@ -377,7 +376,7 @@ impl InventoryState {
         let events = Arc::clone(&self.events);
         spawn_http_json("GET", url, None, token, ctx, move |res| {
             let ev = match res {
-                Ok(txt) => match serde_json::from_str::<DriveLoadDiagramResp>(&txt) {
+                Ok(txt) => match DriveLoadDiagramResp::from_json_str(&txt) {
                     Ok(loaded) => InventoryEvent::DiagramLoaded(loaded),
                     Err(e) => InventoryEvent::Error(format!("Load parse error: {e}")),
                 },
@@ -399,7 +398,7 @@ impl InventoryState {
         let events = Arc::clone(&self.events);
         spawn_http_json("GET", url, None, token, ctx, move |res| {
             if let Ok(txt) = res {
-                if let Ok(loaded) = serde_json::from_str::<DriveLoadDiagramResp>(&txt) {
+                if let Ok(loaded) = DriveLoadDiagramResp::from_json_str(&txt) {
                     push_event(&events, InventoryEvent::PreviewLoaded(cache_key, loaded.scene_json));
                 }
             }
@@ -418,9 +417,7 @@ impl InventoryState {
             new_parent_id: None,
             old_parent_id: None,
         };
-        let Ok(body) = serde_json::to_string(&req) else {
-            return;
-        };
+        let body = req.to_json_string();
         let url = format!("{}/api/drive/items/{item_id}", self.server_base);
         let token = self.bearer_token.clone();
         let events = Arc::clone(&self.events);
@@ -450,9 +447,7 @@ impl InventoryState {
             new_parent_id: Some(new_parent),
             old_parent_id: Some(old_parent),
         };
-        let Ok(body) = serde_json::to_string(&req) else {
-            return;
-        };
+        let body = req.to_json_string();
         let url = format!("{}/api/drive/items/{item_id}", self.server_base);
         let token = self.bearer_token.clone();
         let events = Arc::clone(&self.events);
@@ -484,10 +479,16 @@ impl InventoryState {
     }
 }
 
-fn format_http_error(status: u16, text: &str) -> String {
-    if let Ok(v) = serde_json::from_str::<serde_json::Value>(text) {
-        if let Some(msg) = v.get("error").and_then(|e| e.as_str()) {
-            return msg.to_string();
+pub(crate) fn format_http_error(status: u16, text: &str) -> String {
+    if let Ok(v) = parse_json(text) {
+        if let Some(JsonValue::Object(map)) = Some(&v) {
+            for (k, val) in map {
+                if k == "error" {
+                    if let Some(msg) = val.as_str() {
+                        return msg.to_string();
+                    }
+                }
+            }
         }
     }
     if text.trim_start().starts_with('<') {
@@ -523,36 +524,33 @@ fn spawn_http_json(
     ctx: egui::Context,
     on_done: impl FnOnce(Result<String, String>) + Send + 'static,
 ) {
+    let _ = ctx;
     std::thread::spawn(move || {
-        let client = reqwest::blocking::Client::new();
-        let mut req = match method {
-            "POST" => client.post(&url),
-            "PATCH" => client.patch(&url),
-            "DELETE" => client.delete(&url),
-            _ => client.get(&url),
-        };
+        let mut owned_headers = Vec::new();
         if let Some(tok) = bearer {
-            req = req.bearer_auth(tok);
+            owned_headers.push(("Authorization", format!("Bearer {tok}")));
         }
-        if let Some(b) = body {
-            req = req
-                .header("Content-Type", "application/json")
-                .body(b);
+        if body.is_some() {
+            owned_headers.push(("Content-Type", "application/json".to_string()));
         }
-        let res = match req.send() {
+        let header_refs: Vec<(&str, &str)> = owned_headers
+            .iter()
+            .map(|(k, v)| (*k, v.as_str()))
+            .collect();
+        let body_bytes = body.map(|b| b.into_bytes());
+
+        let res = match https_request(method, &url, &header_refs, body_bytes.as_deref()) {
             Ok(resp) => {
-                let status = resp.status();
-                let text = resp.text().unwrap_or_default();
-                if status.is_success() {
+                let text = String::from_utf8_lossy(&resp.body).to_string();
+                if (200..300).contains(&resp.status) {
                     Ok(text)
                 } else {
-                    Err(format_http_error(status.as_u16(), &text))
+                    Err(format_http_error(resp.status, &text))
                 }
             }
             Err(e) => Err(format!("Network error: {e}")),
         };
         on_done(res);
-        ctx.request_repaint();
     });
 }
 
@@ -565,45 +563,8 @@ fn spawn_http_json(
     ctx: egui::Context,
     on_done: impl FnOnce(Result<String, String>) + 'static,
 ) {
-    use wasm_bindgen::JsCast;
-    use wasm_bindgen_futures::JsFuture;
-
-    wasm_bindgen_futures::spawn_local(async move {
-        let result = async {
-            let window = web_sys::window().ok_or_else(|| "no window".to_string())?;
-            let opts = web_sys::RequestInit::new();
-            opts.set_method(method);
-            opts.set_credentials(web_sys::RequestCredentials::Include);
-            opts.set_mode(web_sys::RequestMode::SameOrigin);
-            if let Some(b) = body {
-                opts.set_body(&wasm_bindgen::JsValue::from_str(&b));
-                let headers = web_sys::Headers::new().map_err(|_| "headers failed".to_string())?;
-                headers
-                    .set("Content-Type", "application/json")
-                    .map_err(|_| "set header failed".to_string())?;
-                opts.set_headers(&headers);
-            }
-            let request = web_sys::Request::new_with_str_and_init(&url, &opts)
-                .map_err(|_| "request init failed".to_string())?;
-            let resp_val = JsFuture::from(window.fetch_with_request(&request))
-                .await
-                .map_err(|_| "fetch failed".to_string())?;
-            let resp: web_sys::Response = resp_val
-                .dyn_into()
-                .map_err(|_| "response cast failed".to_string())?;
-            let text_promise = resp.text().map_err(|_| "resp.text failed".to_string())?;
-            let text_val = JsFuture::from(text_promise)
-                .await
-                .map_err(|_| "text await failed".to_string())?;
-            let text = text_val.as_string().unwrap_or_default();
-            if resp.ok() {
-                Ok(text)
-            } else {
-                Err(format_http_error(resp.status(), &text))
-            }
-        }
-        .await;
-        on_done(result);
+    crate::wasm_host::js_http_fetch(method, &url, body.as_deref(), move |res| {
+        on_done(res);
         ctx.request_repaint();
     });
 }

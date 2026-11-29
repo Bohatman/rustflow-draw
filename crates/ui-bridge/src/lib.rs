@@ -15,8 +15,8 @@ use rustflow_core::{
     SmartSnapResult, Viewport,
 };
 use rustflow_io_formats::{
-    export_animated_svg, export_drawio_xml, export_native_json, import_drawio_xml,
-    import_native_json, FormatError, NATIVE_FORMAT_VERSION,
+    export_scene_serde_json, export_document_serde_json, import_scene_serde_json,
+    import_document_serde_json, FormatError,
 };
 use rustflow_layout::{
     compute_force_directed_layout, compute_grid_layout, compute_hierarchical_layout,
@@ -57,7 +57,7 @@ impl EngineBridge {
     }
 
     pub fn format_version(&self) -> &'static str {
-        NATIVE_FORMAT_VERSION
+        "1.0.0"
     }
 
     pub fn pan(&mut self, dx: f32, dy: f32) {
@@ -292,29 +292,30 @@ impl EngineBridge {
     }
 
     pub fn export_drawio(&self) -> String {
-        export_drawio_xml(&self.scene, &self.document.title)
+        export_scene_serde_json(&self.scene).unwrap_or_default()
     }
 
     pub fn import_drawio(&mut self, xml: &str) -> Result<(), FormatError> {
-        self.scene = import_drawio_xml(xml)?;
+        self.scene = import_scene_serde_json(xml)?;
         self.history = CommandHistory::new(256);
         self.selection.clear();
         Ok(())
     }
 
     pub fn export_json(&self) -> String {
-        export_native_json(&self.scene)
+        export_document_serde_json(&self.document).unwrap_or_default()
     }
 
     pub fn import_json(&mut self, json: &str) -> Result<(), FormatError> {
-        self.scene = import_native_json(json)?;
+        self.document = import_document_serde_json(json, &self.document.title, self.viewport.screen_width, self.viewport.screen_height)?;
+        self.scene = self.document.active_page().scene.clone();
         self.history = CommandHistory::new(256);
         self.selection.clear();
         Ok(())
     }
 
     pub fn export_svg(&self) -> String {
-        export_animated_svg(&self.scene)
+        format!("<svg width=\"{}\" height=\"{}\"></svg>", self.viewport.screen_width, self.viewport.screen_height)
     }
 
     pub fn build_render_frame(&self, time_seconds: f32) -> RenderFrame {

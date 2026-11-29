@@ -1,0 +1,8 @@
+[package]
+name = "rustflow-stdx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "100% pure Rust std foundation: JSON, SHA-1/256, Base64, URL, CSPRNG, PNG, GIF89a, HTTP/1.1, RFC 6455 WebSocket, and curl HTTPS client"
+
+[dependencies]

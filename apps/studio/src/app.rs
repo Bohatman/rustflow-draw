@@ -7,7 +7,7 @@ use crate::panels::{
 };
 use crate::platform;
 use crate::theme::{apply_theme, canvas_clear_rgba, desktop_bg_color, draw_platinum_titlebar, platinum_window_frame};
-use egui::{Color32, Margin, Pos2};
+use egui::{eframe, Color32, Margin, Pos2};
 use rustflow_collab_protocol::{ClientMsg, ServerMsg};
 use rustflow_core::{
     build_dogfood_architecture_scene, ColorRgba, Edge, EdgeAnimation, EdgeArrowStyle, EdgeId,
@@ -1020,17 +1020,16 @@ impl BohatDrawApp {
         bytes: Vec<u8>,
         ctx: &egui::Context,
     ) {
-        let decoded = match image::load_from_memory(&bytes) {
-            Ok(img) => img.to_rgba8(),
+        let (iw, ih, rgba_raw) = match rustflow_stdx::png::decode_png_rgba(&bytes) {
+            Ok(res) => res,
             Err(err) => {
-                self.set_status(format!("Invalid image: {err}"));
+                self.set_status(format!("Invalid PNG image: {err}"));
                 return;
             }
         };
-        let (iw, ih) = decoded.dimensions();
         let color_img = egui::ColorImage::from_rgba_unmultiplied(
             [iw as usize, ih as usize],
-            decoded.as_raw(),
+            &rgba_raw,
         );
         self.push_undo();
         let nid = if let Some(existing_id) = target_node {
@@ -1070,12 +1069,20 @@ impl BohatDrawApp {
     }
 
     fn sync_image_uploads_and_textures(&mut self, ctx: &egui::Context) {
-        let pending_file = self.pending_file_open.borrow_mut().take();
+        let pending_file = self
+            .pending_file_open
+            .borrow_mut()
+            .take()
+            .or_else(crate::wasm_host::take_picked_text_file);
         if let Some((name, content)) = pending_file {
             self.load_diagram_text(&name, &content);
         }
 
-        let pending = self.pending_image_upload.borrow_mut().take();
+        let pending = self
+            .pending_image_upload
+            .borrow_mut()
+            .take()
+            .or_else(crate::wasm_host::take_picked_image_file);
         if let Some((target_node, name, bytes)) = pending {
             self.apply_image_bytes(target_node, name, bytes, ctx);
         }
@@ -1136,12 +1143,10 @@ impl BohatDrawApp {
             })
             .collect();
         for (nid, data) in missing {
-            if let Ok(img) = image::load_from_memory(&data) {
-                let rgba = img.to_rgba8();
-                let (iw, ih) = rgba.dimensions();
+            if let Ok((iw, ih, rgba_raw)) = rustflow_stdx::png::decode_png_rgba(&data) {
                 let ci = egui::ColorImage::from_rgba_unmultiplied(
                     [iw as usize, ih as usize],
-                    rgba.as_raw(),
+                    &rgba_raw,
                 );
                 let tex = ctx.load_texture(format!("img_node_{nid}"), ci, egui::TextureOptions::LINEAR);
                 self.image_textures.insert(nid, tex);

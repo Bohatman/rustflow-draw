@@ -651,6 +651,8 @@ pub fn compute_fit_viewport(scene: &SceneGraph, width: u32, height: u32, padding
     vp
 }
 
+use rustflow_stdx::json::JsonValue;
+
 pub fn export_png_bytes(
     scene: &SceneGraph,
     width: u32,
@@ -676,19 +678,8 @@ pub fn export_png_bytes_with_bg(
     for px in &fb.pixels {
         raw.extend_from_slice(px);
     }
-    let mut out = Vec::new();
-    {
-        let mut encoder = png::Encoder::new(&mut out, width, height);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder
-            .write_header()
-            .map_err(|e| FormatError::EncodeError(format!("PNG header error: {e}")))?;
-        writer
-            .write_image_data(&raw)
-            .map_err(|e| FormatError::EncodeError(format!("PNG write error: {e}")))?;
-    }
-    Ok(out)
+    rustflow_stdx::png::encode_png_rgba(width, height, &raw)
+        .map_err(|e| FormatError::EncodeError(format!("PNG encode error: {e}")))
 }
 
 pub fn export_animated_gif_bytes(
@@ -723,53 +714,164 @@ pub fn export_animated_gif_bytes_with_bg(
     let fps_clamped = fps.clamp(4, 24);
     let delay_cs = (100u16 / fps_clamped).max(4);
     let vp = compute_fit_viewport(scene, width, height, 36.0);
-    let mut out = Vec::new();
-    {
-        let mut encoder = gif::Encoder::new(&mut out, width as u16, height as u16, &[])
-            .map_err(|e| FormatError::EncodeError(format!("GIF init error: {e}")))?;
-        encoder
-            .set_repeat(gif::Repeat::Infinite)
-            .map_err(|e| FormatError::EncodeError(format!("GIF repeat error: {e}")))?;
-        for f in 0..frame_count {
-            let t = f as f32 / fps_clamped as f32;
-            let mut fb = HeadlessFramebuffer::new(width, height, clear_rgba);
-            fb.render_scene_with_bg(scene, &vp, t, bg_style);
-            let mut rgba = Vec::with_capacity((width * height * 4) as usize);
-            for px in &fb.pixels {
-                rgba.extend_from_slice(px);
-            }
-            let mut frame = gif::Frame::from_rgba_speed(width as u16, height as u16, &mut rgba, 10);
-            frame.delay = delay_cs;
-            encoder
-                .write_frame(&frame)
-                .map_err(|e| FormatError::EncodeError(format!("GIF frame error: {e}")))?;
+    let mut frames_rgba = Vec::with_capacity(frame_count);
+    
+    for f in 0..frame_count {
+        let t = f as f32 / fps_clamped as f32;
+        let mut fb = HeadlessFramebuffer::new(width, height, clear_rgba);
+        fb.render_scene_with_bg(scene, &vp, t, bg_style);
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        for px in &fb.pixels {
+            rgba.extend_from_slice(px);
         }
+        frames_rgba.push(rgba);
     }
-    Ok(out)
+
+    rustflow_stdx::gif::encode_animated_gif_rgba(width as u16, height as u16, &frames_rgba, delay_cs)
+        .map_err(|e| FormatError::EncodeError(format!("GIF encode error: {e}")))
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
 struct SerdeScenePayload {
     version: String,
     nodes: Vec<Node>,
     edges: Vec<Edge>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+impl SerdeScenePayload {
+    fn to_json(&self) -> JsonValue {
+        let mut obj = JsonValue::obj();
+        obj.insert("version", JsonValue::Str(self.version.clone()));
+        
+        let mut nodes_arr = Vec::new();
+        for n in &self.nodes {
+            nodes_arr.push(n.to_json());
+        }
+        obj.insert("nodes", JsonValue::Array(nodes_arr));
+
+        let mut edges_arr = Vec::new();
+        for e in &self.edges {
+            edges_arr.push(e.to_json());
+        }
+        obj.insert("edges", JsonValue::Array(edges_arr));
+
+        obj
+    }
+
+    fn from_json(v: &JsonValue) -> Result<Self, String> {
+        let version = v.get("version").and_then(|x| x.as_str()).unwrap_or("1.0.0").to_string();
+        
+        let mut nodes = Vec::new();
+        if let Some(arr) = v.get("nodes").and_then(|x| x.as_array()) {
+            for nv in arr {
+                if let Ok(node) = Node::from_json(nv) {
+                    nodes.push(node);
+                }
+            }
+        }
+
+        let mut edges = Vec::new();
+        if let Some(arr) = v.get("edges").and_then(|x| x.as_array()) {
+            for ev in arr {
+                if let Ok(edge) = Edge::from_json(ev) {
+                    edges.push(edge);
+                }
+            }
+        }
+
+        Ok(Self { version, nodes, edges })
+    }
+}
+
 struct SerdePagePayload {
     name: String,
     nodes: Vec<Node>,
     edges: Vec<Edge>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+impl SerdePagePayload {
+    fn to_json(&self) -> JsonValue {
+        let mut obj = JsonValue::obj();
+        obj.insert("name", JsonValue::Str(self.name.clone()));
+        
+        let mut nodes_arr = Vec::new();
+        for n in &self.nodes {
+            nodes_arr.push(n.to_json());
+        }
+        obj.insert("nodes", JsonValue::Array(nodes_arr));
+
+        let mut edges_arr = Vec::new();
+        for e in &self.edges {
+            edges_arr.push(e.to_json());
+        }
+        obj.insert("edges", JsonValue::Array(edges_arr));
+
+        obj
+    }
+
+    fn from_json(v: &JsonValue) -> Result<Self, String> {
+        let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("Page").to_string();
+        
+        let mut nodes = Vec::new();
+        if let Some(arr) = v.get("nodes").and_then(|x| x.as_array()) {
+            for nv in arr {
+                if let Ok(node) = Node::from_json(nv) {
+                    nodes.push(node);
+                }
+            }
+        }
+
+        let mut edges = Vec::new();
+        if let Some(arr) = v.get("edges").and_then(|x| x.as_array()) {
+            for ev in arr {
+                if let Ok(edge) = Edge::from_json(ev) {
+                    edges.push(edge);
+                }
+            }
+        }
+
+        Ok(Self { name, nodes, edges })
+    }
+}
+
 struct SerdeDocumentPayload {
     version: String,
-    #[serde(default)]
     title: String,
-    #[serde(default)]
     active_page_index: usize,
     pages: Vec<SerdePagePayload>,
+}
+
+impl SerdeDocumentPayload {
+    fn to_json(&self) -> JsonValue {
+        let mut obj = JsonValue::obj();
+        obj.insert("version", JsonValue::Str(self.version.clone()));
+        obj.insert("title", JsonValue::Str(self.title.clone()));
+        obj.insert("active_page_index", JsonValue::Number(self.active_page_index as f64));
+
+        let mut pages_arr = Vec::new();
+        for p in &self.pages {
+            pages_arr.push(p.to_json());
+        }
+        obj.insert("pages", JsonValue::Array(pages_arr));
+
+        obj
+    }
+
+    fn from_json(v: &JsonValue) -> Result<Self, String> {
+        let version = v.get("version").and_then(|x| x.as_str()).unwrap_or("1.0.0").to_string();
+        let title = v.get("title").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let active_page_index = v.get("active_page_index").and_then(|x| x.as_f64()).unwrap_or(0.0) as usize;
+
+        let mut pages = Vec::new();
+        if let Some(arr) = v.get("pages").and_then(|x| x.as_array()) {
+            for pv in arr {
+                if let Ok(page) = SerdePagePayload::from_json(pv) {
+                    pages.push(page);
+                }
+            }
+        }
+
+        Ok(Self { version, title, active_page_index, pages })
+    }
 }
 
 pub fn export_scene_serde_json(scene: &SceneGraph) -> Result<String, FormatError> {
@@ -778,12 +880,15 @@ pub fn export_scene_serde_json(scene: &SceneGraph) -> Result<String, FormatError
         nodes: scene.nodes().to_vec(),
         edges: scene.edges().to_vec(),
     };
-    serde_json::to_string_pretty(&payload)
-        .map_err(|e| FormatError::EncodeError(format!("JSON serialize error: {e}")))
+    let val = payload.to_json();
+    Ok(rustflow_stdx::json::to_json_pretty(&val))
 }
 
 pub fn import_scene_serde_json(json: &str) -> Result<SceneGraph, FormatError> {
-    if let Ok(doc_payload) = serde_json::from_str::<SerdeDocumentPayload>(json) {
+    let val = rustflow_stdx::json::parse_json(json)
+        .map_err(|e| FormatError::InvalidJson(format!("JSON parse error: {e}")))?;
+
+    if let Ok(doc_payload) = SerdeDocumentPayload::from_json(&val) {
         if !doc_payload.pages.is_empty() {
             let idx = doc_payload
                 .active_page_index
@@ -800,8 +905,9 @@ pub fn import_scene_serde_json(json: &str) -> Result<SceneGraph, FormatError> {
             return Ok(scene);
         }
     }
-    let payload: SerdeScenePayload = serde_json::from_str(json)
-        .map_err(|e| FormatError::EncodeError(format!("JSON parse error: {e}")))?;
+
+    let payload = SerdeScenePayload::from_json(&val)
+        .map_err(|e| FormatError::InvalidJson(format!("Scene payload error: {e}")))?;
     let mut scene = SceneGraph::new();
     for node in payload.nodes {
         scene.insert_node(node);
@@ -835,8 +941,8 @@ pub fn export_document_serde_json(doc: &Document) -> Result<String, FormatError>
         active_page_index,
         pages,
     };
-    serde_json::to_string_pretty(&payload)
-        .map_err(|e| FormatError::EncodeError(format!("Document JSON serialize error: {e}")))
+    let val = payload.to_json();
+    Ok(rustflow_stdx::json::to_json_pretty(&val))
 }
 
 pub fn import_document_serde_json(
@@ -845,49 +951,52 @@ pub fn import_document_serde_json(
     width: f32,
     height: f32,
 ) -> Result<Document, FormatError> {
-    if let Ok(doc_payload) = serde_json::from_str::<SerdeDocumentPayload>(json) {
+    let val = rustflow_stdx::json::parse_json(json)
+        .map_err(|e| FormatError::InvalidJson(format!("JSON parse error: {e}")))?;
+
+    if let Ok(doc_payload) = SerdeDocumentPayload::from_json(&val) {
         if !doc_payload.pages.is_empty() {
             let title = if doc_payload.title.trim().is_empty() {
-                default_title.to_string()
+                default_title
             } else {
-                doc_payload.title
+                &doc_payload.title
             };
             let mut doc = Document::new(title, width, height);
-            let mut page_ids = Vec::with_capacity(doc_payload.pages.len());
-            for (idx, p) in doc_payload.pages.into_iter().enumerate() {
-                let pid = if idx == 0 {
-                    let id = doc.active_page_id();
-                    doc.rename_page(id, p.name);
-                    id
+            // Clear default page
+            let first_page_id = doc.pages()[0].id;
+            
+            for (i, page_payload) in doc_payload.pages.into_iter().enumerate() {
+                let page_id = if i == 0 {
+                    first_page_id
                 } else {
-                    doc.add_page(p.name)
+                    doc.add_page(&page_payload.name)
                 };
-                doc.switch_page(pid);
-                let mut scene = SceneGraph::new();
-                for node in p.nodes {
-                    scene.insert_node(node);
+                if let Some(page) = doc.pages_mut().iter_mut().find(|p| p.id == page_id) {
+                    page.name = page_payload.name;
+                    for node in page_payload.nodes {
+                        page.scene.insert_node(node);
+                    }
+                    for edge in page_payload.edges {
+                        page.scene.insert_edge(edge);
+                    }
+                    page.scene.normalize_layer_order();
                 }
-                for edge in p.edges {
-                    scene.insert_edge(edge);
-                }
-                scene.normalize_layer_order();
-                doc.active_page_mut().scene = scene;
-                page_ids.push(pid);
-            }
-            let target_idx = doc_payload
-                .active_page_index
-                .min(page_ids.len().saturating_sub(1));
-            if let Some(&pid) = page_ids.get(target_idx) {
-                doc.switch_page(pid);
             }
             return Ok(doc);
         }
     }
+
     let scene = import_scene_serde_json(json)?;
     let mut doc = Document::new(default_title, width, height);
-    doc.active_page_mut().scene = scene;
+    let page = doc.active_page_mut();
+    page.scene = scene;
     Ok(doc)
 }
+
+
+
+
+
 
 fn parse_mermaid_node_token(raw: &str) -> Option<(String, Option<String>, ShapeKind)> {
     let s = raw.trim().trim_end_matches(';').trim();

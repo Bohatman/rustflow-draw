@@ -1,93 +1,94 @@
+//! Google Drive integration over pure `std` and `rustflow-stdx`.
+
 use crate::{
     auth::{extract_session_token, StoredSession},
     AppState,
-};
-use axum::{
-    extract::{Path, Query, State},
-    http::{header, HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
-    Json,
 };
 use rustflow_collab_protocol::{
     DriveCreateFolderReq, DriveFolderBrowseResponse, DriveItem, DriveListResponse,
     DriveLoadDiagramResp, DriveSaveDiagramReq, DriveSaveDiagramResp, DriveSetRootReq,
     DriveUpdateItemReq,
 };
-use serde::Deserialize;
-use std::sync::Arc;
+use rustflow_stdx::{
+    encoding::url_encode,
+    http_ws::HttpResponse,
+    https_client::https_request,
+    json::{parse_json, to_json_string, JsonValue},
+};
 
 const FOLDER_MIME: &str = "application/vnd.google-apps.folder";
 const DIAGRAM_MIME: &str = "application/json";
 const ROOT_FOLDER_NAME: &str = "Bohat Draw.io";
 
-fn drive_err_response(status: reqwest::StatusCode, context: &str, body: &str) -> Response {
-    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(serde_json::json!({
-                "error": "Google Drive permission required — please Sign Out and Sign in with Google again."
-            })),
-        )
-            .into_response();
+pub fn drive_err_response(status: u16, context: &str, body: &str) -> HttpResponse {
+    if status == 401 || status == 403 {
+        let mut obj = JsonValue::obj();
+        obj.insert("error", JsonValue::Str("Google Drive permission required — please Sign Out and Sign in with Google again.".into()));
+        return HttpResponse::json(403, to_json_string(&obj));
     }
     let clean: String = body.chars().take(240).collect();
-    (
-        StatusCode::BAD_REQUEST,
-        Json(serde_json::json!({ "error": format!("{context} ({status}): {clean}") })),
-    )
-        .into_response()
+    let mut obj = JsonValue::obj();
+    obj.insert("error", JsonValue::Str(format!("{context} ({status}): {clean}")));
+    HttpResponse::json(400, to_json_string(&obj))
 }
 
-fn drive_net_err_response(msg: String) -> Response {
-    (
-        StatusCode::BAD_REQUEST,
-        Json(serde_json::json!({ "error": msg })),
-    )
-        .into_response()
+pub fn drive_net_err_response(msg: String) -> HttpResponse {
+    let mut obj = JsonValue::obj();
+    obj.insert("error", JsonValue::Str(msg));
+    HttpResponse::json(400, to_json_string(&obj))
 }
 
-async fn require_session(
+pub fn require_session(
     state: &AppState,
-    headers: &HeaderMap,
-) -> Result<(String, StoredSession), Response> {
+    headers: &[(String, String)],
+) -> Result<(String, StoredSession), HttpResponse> {
     let Some(tok) = extract_session_token(headers) else {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({ "error": "Not signed in" })),
-        )
-            .into_response());
+        let mut obj = JsonValue::obj();
+        obj.insert("error", JsonValue::Str("Not signed in".into()));
+        return Err(HttpResponse::json(401, to_json_string(&obj)));
     };
-    let Some(sess) = state.auth.get_valid_session(&tok).await else {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({ "error": "Session expired, please sign in again" })),
-        )
-            .into_response());
+    let Some(sess) = state.auth.get_valid_session(&tok) else {
+        let mut obj = JsonValue::obj();
+        obj.insert("error", JsonValue::Str("Session expired, please sign in again".into()));
+        return Err(HttpResponse::json(401, to_json_string(&obj)));
     };
     Ok((tok, sess))
 }
 
-#[derive(Deserialize)]
-struct DriveFileObj {
-    id: String,
-    name: String,
-    #[serde(rename = "mimeType", default)]
-    mime_type: String,
-    #[serde(default)]
-    parents: Option<Vec<String>>,
-    #[serde(rename = "modifiedTime", default)]
-    modified_time: Option<String>,
-    #[serde(default)]
-    size: Option<String>,
+#[derive(Debug, Clone)]
+pub struct DriveFileObj {
+    pub id: String,
+    pub name: String,
+    pub mime_type: String,
+    pub parents: Option<Vec<String>>,
+    pub modified_time: Option<String>,
+    pub size: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct DriveFilesList {
-    #[serde(default)]
-    files: Vec<DriveFileObj>,
+impl DriveFileObj {
+    pub fn from_json_value(v: &JsonValue) -> Result<Self, String> {
+        let id = v.get_str("id").ok_or("DriveFileObj missing id")?.to_string();
+        let name = v.get_str("name").unwrap_or("").to_string();
+        let mime_type = v.get_str("mimeType").unwrap_or("").to_string();
+        let parents = if let Some(JsonValue::Array(arr)) = v.get("parents") {
+            Some(arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+        } else {
+            None
+        };
+        let modified_time = v.get_str("modifiedTime").map(|s| s.to_string());
+        let size = v.get_str("size").map(|s| s.to_string());
+        Ok(Self {
+            id,
+            name,
+            mime_type,
+            parents,
+            modified_time,
+            size,
+        })
+    }
 }
 
-async fn ensure_root_folder(
+pub fn ensure_root_folder(
     state: &AppState,
     token: &str,
     sess: &StoredSession,
@@ -96,642 +97,582 @@ async fn ensure_root_folder(
         return Ok(fid.clone());
     }
     let q = format!(
-        "name = '{ROOT_FOLDER_NAME}' and mimeType = '{FOLDER_MIME}' and trashed = false"
+        "name = '{}' and mimeType = '{}' and trashed = false",
+        ROOT_FOLDER_NAME, FOLDER_MIME
     );
     let url = format!(
         "https://www.googleapis.com/drive/v3/files?q={}&fields=files(id,name)&pageSize=5",
-        urlencoding::encode(&q)
+        url_encode(&q)
     );
-    let resp = state
-        .auth
-        .http
-        .get(&url)
-        .bearer_auth(&sess.access_token)
-        .send()
-        .await
-        .map_err(|e| format!("Drive query error: {e}"))?;
-    if !resp.status().is_success() {
-        let st = resp.status();
-        let txt = resp.text().await.unwrap_or_default();
-        return Err(format!("Drive list root failed ({st}): {txt}"));
-    }
-    let list = resp
-        .json::<DriveFilesList>()
-        .await
-        .map_err(|e| format!("Drive parse error: {e}"))?;
-    if let Some(existing) = list.files.first() {
-        state
-            .auth
-            .set_root_folder(
-                token,
-                Some(existing.id.clone()),
-                Some(ROOT_FOLDER_NAME.to_string()),
-            )
-            .await;
-        return Ok(existing.id.clone());
+    let resp = https_request(
+        "GET",
+        &url,
+        &[("authorization", &format!("Bearer {}", sess.access_token))],
+        None,
+    ).map_err(|e| format!("Drive query error: {e}"))?;
+
+    if resp.status != 200 {
+        return Err(format!("Drive list root failed ({}): {}", resp.status, resp.text()));
     }
 
-    let create_resp = state
-        .auth
-        .http
-        .post("https://www.googleapis.com/drive/v3/files?fields=id,name")
-        .bearer_auth(&sess.access_token)
-        .json(&serde_json::json!({
-            "name": ROOT_FOLDER_NAME,
-            "mimeType": FOLDER_MIME,
-        }))
-        .send()
-        .await
-        .map_err(|e| format!("Drive create root error: {e}"))?;
-    if !create_resp.status().is_success() {
-        let st = create_resp.status();
-        let txt = create_resp.text().await.unwrap_or_default();
-        return Err(format!("Drive create root failed ({st}): {txt}"));
+    let json_val = parse_json(&resp.text()).map_err(|e| format!("Drive parse error: {e}"))?;
+    if let Some(JsonValue::Array(files)) = json_val.get("files") {
+        if let Some(first) = files.first() {
+            if let Ok(file_obj) = DriveFileObj::from_json_value(first) {
+                state.auth.set_root_folder(
+                    token,
+                    Some(file_obj.id.clone()),
+                    Some(ROOT_FOLDER_NAME.to_string()),
+                );
+                return Ok(file_obj.id);
+            }
+        }
     }
-    let created = create_resp
-        .json::<DriveFileObj>()
-        .await
-        .map_err(|e| format!("Drive root parse error: {e}"))?;
-    state
-        .auth
-        .set_root_folder(
-            token,
-            Some(created.id.clone()),
-            Some(ROOT_FOLDER_NAME.to_string()),
-        )
-        .await;
-    Ok(created.id)
+
+    let mut create_obj = JsonValue::obj();
+    create_obj.insert("name", JsonValue::Str(ROOT_FOLDER_NAME.to_string()));
+    create_obj.insert("mimeType", JsonValue::Str(FOLDER_MIME.to_string()));
+    let create_body = to_json_string(&create_obj);
+
+    let create_resp = https_request(
+        "POST",
+        "https://www.googleapis.com/drive/v3/files?fields=id,name",
+        &[
+            ("authorization", &format!("Bearer {}", sess.access_token)),
+            ("content-type", "application/json"),
+        ],
+        Some(create_body.as_bytes()),
+    ).map_err(|e| format!("Drive create root error: {e}"))?;
+
+    if create_resp.status != 200 && create_resp.status != 201 {
+        return Err(format!("Drive create root failed ({}): {}", create_resp.status, create_resp.text()));
+    }
+
+    let created_json = parse_json(&create_resp.text()).map_err(|e| format!("Drive root parse error: {e}"))?;
+    let created_id = created_json.get_str("id").ok_or("Missing created folder id")?.to_string();
+
+    state.auth.set_root_folder(
+        token,
+        Some(created_id.clone()),
+        Some(ROOT_FOLDER_NAME.to_string()),
+    );
+    Ok(created_id)
 }
 
-#[derive(Deserialize)]
-pub struct ListQuery {
-    pub folder_id: Option<String>,
-}
-
-pub async fn drive_list(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Query(query): Query<ListQuery>,
-) -> Response {
-    let (tok, sess) = match require_session(&state, &headers).await {
+// 1. GET /api/drive/list
+pub fn handle_drive_list(req: &rustflow_stdx::http_ws::HttpRequest, state: &AppState) -> HttpResponse {
+    let (token, sess) = match require_session(state, &req.headers) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let root_id = match ensure_root_folder(&state, &tok, &sess).await {
+    let root_id = match ensure_root_folder(state, &token, &sess) {
         Ok(id) => id,
-        Err(err) => return drive_net_err_response(err),
+        Err(e) => return drive_net_err_response(e),
     };
-    let current_id = query
-        .folder_id
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| root_id.clone());
-    let safe_id = current_id.replace('\'', "");
-    let q = format!("'{safe_id}' in parents and trashed = false");
+
+    let folder_id = req.query_param("folder_id").filter(|s| !s.trim().is_empty()).unwrap_or(root_id.clone());
+    let safe_id = folder_id.replace('\'', "");
+
+    let q = format!(
+        "'{}' in parents and trashed = false",
+        safe_id
+    );
     let url = format!(
         "https://www.googleapis.com/drive/v3/files?q={}&orderBy=folder,name&fields=files(id,name,mimeType,parents,modifiedTime,size)&pageSize=200",
-        urlencoding::encode(&q)
+        url_encode(&q)
     );
-    let resp = match state
-        .auth
-        .http
-        .get(&url)
-        .bearer_auth(&sess.access_token)
-        .send()
-        .await
-    {
-        Ok(r) if r.status().is_success() => r,
-        Ok(r) => {
-            let st = r.status();
-            let txt = r.text().await.unwrap_or_default();
-            return drive_err_response(st, "Drive list failed", &txt);
+    let resp = match https_request(
+        "GET",
+        &url,
+        &[("authorization", &format!("Bearer {}", sess.access_token))],
+        None,
+    ) {
+        Ok(r) => r,
+        Err(e) => return drive_net_err_response(e),
+    };
+
+    if resp.status != 200 {
+        return drive_err_response(resp.status, "Drive list files failed", &resp.text());
+    }
+
+    let json_val = match parse_json(&resp.text()) {
+        Ok(v) => v,
+        Err(e) => return drive_net_err_response(format!("Parse error: {e}")),
+    };
+
+    let mut items = Vec::new();
+    if let Some(JsonValue::Array(files)) = json_val.get("files") {
+        for f in files {
+            if let Ok(fo) = DriveFileObj::from_json_value(f) {
+                let size_bytes = fo.size.and_then(|s| s.parse::<u64>().ok());
+                items.push(DriveItem {
+                    id: fo.id,
+                    name: fo.name,
+                    is_folder: fo.mime_type == FOLDER_MIME,
+                    parent_id: Some(folder_id.clone()),
+                    modified_time: fo.modified_time,
+                    size_bytes,
+                });
+            }
         }
-        Err(e) => return drive_net_err_response(format!("Drive list error: {e}")),
-    };
-    let parsed = match resp.json::<DriveFilesList>().await {
-        Ok(l) => l,
-        Err(e) => return drive_net_err_response(format!("Drive parse error: {e}")),
-    };
+    }
 
-    let items: Vec<DriveItem> = parsed
-        .files
-        .into_iter()
-        .map(|f| DriveItem {
-            id: f.id,
-            name: f.name,
-            is_folder: f.mime_type == FOLDER_MIME,
-            parent_id: f.parents.and_then(|p| p.into_iter().next()),
-            modified_time: f.modified_time,
-            size_bytes: f.size.and_then(|s| s.parse::<u64>().ok()),
-        })
-        .collect();
-
-    let root_name = sess
-        .root_folder_name
-        .clone()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| ROOT_FOLDER_NAME.to_string());
-
-    Json(DriveListResponse {
+    let list_resp = DriveListResponse {
         root_folder_id: root_id,
-        root_folder_name: root_name,
-        current_folder_id: current_id,
+        root_folder_name: sess.root_folder_name.clone().unwrap_or(ROOT_FOLDER_NAME.to_string()),
+        current_folder_id: folder_id,
         items,
-    })
-    .into_response()
+    };
+    HttpResponse::json(200, to_json_string(&list_resp.to_json_value()))
 }
 
-#[derive(Deserialize)]
-pub struct BrowseFoldersQuery {
-    pub parent_id: Option<String>,
-}
-
-pub async fn drive_browse_folders(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Query(query): Query<BrowseFoldersQuery>,
-) -> Response {
-    let (_, sess) = match require_session(&state, &headers).await {
+// 2. GET /api/drive/browse-folders
+pub fn handle_drive_browse_folders(req: &rustflow_stdx::http_ws::HttpRequest, state: &AppState) -> HttpResponse {
+    let (_, sess) = match require_session(state, &req.headers) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let parent_id = query
-        .parent_id
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "root".to_string());
-    let safe_id = parent_id.replace('\'', "");
-    let q = format!("'{safe_id}' in parents and mimeType = '{FOLDER_MIME}' and trashed = false");
+
+    let parent_id = req.query_param("parent_id").unwrap_or_default();
+    let q = if parent_id.is_empty() {
+        format!("mimeType = '{}' and trashed = false", FOLDER_MIME)
+    } else {
+        format!("'{}' in parents and mimeType = '{}' and trashed = false", parent_id, FOLDER_MIME)
+    };
+
     let url = format!(
-        "https://www.googleapis.com/drive/v3/files?q={}&orderBy=name&fields=files(id,name,mimeType,parents,modifiedTime)&pageSize=200",
-        urlencoding::encode(&q)
+        "https://www.googleapis.com/drive/v3/files?q={}&fields=files(id,name,parents,modifiedTime)&pageSize=100",
+        url_encode(&q)
     );
-    let resp = match state
-        .auth
-        .http
-        .get(&url)
-        .bearer_auth(&sess.access_token)
-        .send()
-        .await
-    {
-        Ok(r) if r.status().is_success() => r,
-        Ok(r) => {
-            let st = r.status();
-            let txt = r.text().await.unwrap_or_default();
-            return drive_err_response(st, "Browse folders failed", &txt);
+    let resp = match https_request(
+        "GET",
+        &url,
+        &[("authorization", &format!("Bearer {}", sess.access_token))],
+        None,
+    ) {
+        Ok(r) => r,
+        Err(e) => return drive_net_err_response(e),
+    };
+
+    if resp.status != 200 {
+        return drive_err_response(resp.status, "Browse folders failed", &resp.text());
+    }
+
+    let json_val = match parse_json(&resp.text()) {
+        Ok(v) => v,
+        Err(e) => return drive_net_err_response(format!("Parse error: {e}")),
+    };
+
+    let mut folders = Vec::new();
+    if let Some(JsonValue::Array(files)) = json_val.get("files") {
+        for f in files {
+            if let Ok(fo) = DriveFileObj::from_json_value(f) {
+                folders.push(DriveItem {
+                    id: fo.id,
+                    name: fo.name,
+                    is_folder: true,
+                    parent_id: fo.parents.and_then(|p| p.into_iter().next()),
+                    modified_time: fo.modified_time,
+                    size_bytes: None,
+                });
+            }
         }
-        Err(e) => return drive_net_err_response(format!("Browse folders error: {e}")),
-    };
-    let parsed = match resp.json::<DriveFilesList>().await {
-        Ok(l) => l,
-        Err(e) => return drive_net_err_response(format!("Browse parse error: {e}")),
-    };
-    let folders: Vec<DriveItem> = parsed
-        .files
-        .into_iter()
-        .map(|f| DriveItem {
-            id: f.id,
-            name: f.name,
-            is_folder: true,
-            parent_id: f.parents.and_then(|p| p.into_iter().next()),
-            modified_time: f.modified_time,
-            size_bytes: None,
-        })
-        .collect();
-    Json(DriveFolderBrowseResponse {
+    }
+
+    let browse_resp = DriveFolderBrowseResponse {
         current_folder_id: parent_id,
         folders,
-    })
-    .into_response()
+    };
+    HttpResponse::json(200, to_json_string(&browse_resp.to_json_value()))
 }
 
-pub async fn drive_set_root(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Json(req): Json<DriveSetRootReq>,
-) -> Response {
-    let (tok, sess) = match require_session(&state, &headers).await {
+// 3. POST /api/drive/root
+pub fn handle_drive_root(req: &rustflow_stdx::http_ws::HttpRequest, state: &AppState) -> HttpResponse {
+    let (token, _sess) = match require_session(state, &req.headers) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let folder_id = req.folder_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    let folder_name = req
-        .folder_name
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
 
-    if let Some(fid) = folder_id {
-        let fname = folder_name.unwrap_or_else(|| "Selected Folder".to_string());
-        state
-            .auth
-            .set_root_folder(&tok, Some(fid.clone()), Some(fname.clone()))
-            .await;
-        return Json(serde_json::json!({
-            "ok": true,
-            "root_folder_id": fid,
-            "root_folder_name": fname,
-        }))
-        .into_response();
-    }
-
-    state.auth.set_root_folder(&tok, None, None).await;
-    let mut cleared_sess = sess;
-    cleared_sess.root_folder_id = None;
-    cleared_sess.root_folder_name = None;
-    match ensure_root_folder(&state, &tok, &cleared_sess).await {
-        Ok(default_id) => Json(serde_json::json!({
-            "ok": true,
-            "root_folder_id": default_id,
-            "root_folder_name": ROOT_FOLDER_NAME,
-        }))
-        .into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-pub async fn drive_create_folder(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Json(req): Json<DriveCreateFolderReq>,
-) -> Response {
-    let (tok, sess) = match require_session(&state, &headers).await {
-        Ok(v) => v,
-        Err(resp) => return resp,
-    };
-    let name = req.name.trim();
-    if name.is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": "Folder name required" })),
-        )
-            .into_response();
-    }
-    let parent_id = match req.parent_id.filter(|s| !s.trim().is_empty()) {
-        Some(pid) => pid,
-        None => match ensure_root_folder(&state, &tok, &sess).await {
-            Ok(id) => id,
-            Err(err) => {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(serde_json::json!({ "error": err })),
-                )
-                    .into_response()
-            }
-        },
-    };
-    let resp = match state
-        .auth
-        .http
-        .post("https://www.googleapis.com/drive/v3/files?fields=id,name,mimeType,parents,modifiedTime")
-        .bearer_auth(&sess.access_token)
-        .json(&serde_json::json!({
-            "name": name,
-            "mimeType": FOLDER_MIME,
-            "parents": [parent_id],
-        }))
-        .send()
-        .await
+    let set_root_req = match parse_json(&String::from_utf8_lossy(&req.body))
+        .ok()
+        .and_then(|v| DriveSetRootReq::from_json_value(&v).ok())
     {
-        Ok(r) if r.status().is_success() => r,
-        Ok(r) => {
-            let st = r.status();
-            let txt = r.text().await.unwrap_or_default();
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Create folder failed ({st}): {txt}") })),
-            )
-                .into_response();
-        }
-        Err(e) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Create folder error: {e}") })),
-            )
-                .into_response()
+        Some(r) => r,
+        None => {
+            let mut obj = JsonValue::obj();
+            obj.insert("error", JsonValue::Str("Invalid request body".into()));
+            return HttpResponse::json(400, to_json_string(&obj));
         }
     };
-    match resp.json::<DriveFileObj>().await {
-        Ok(f) => Json(DriveItem {
-            id: f.id,
-            name: f.name,
+
+    if let Some(fid) = set_root_req.folder_id {
+        state.auth.set_root_folder(&token, Some(fid), set_root_req.folder_name);
+    }
+    let mut obj = JsonValue::obj();
+    obj.insert("ok", JsonValue::Bool(true));
+    HttpResponse::json(200, to_json_string(&obj))
+}
+
+// 4. POST /api/drive/folders
+pub fn handle_drive_create_folder(req: &rustflow_stdx::http_ws::HttpRequest, state: &AppState) -> HttpResponse {
+    let (token, sess) = match require_session(state, &req.headers) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let root_id = match ensure_root_folder(state, &token, &sess) {
+        Ok(id) => id,
+        Err(e) => return drive_net_err_response(e),
+    };
+
+    let create_req = match parse_json(&String::from_utf8_lossy(&req.body))
+        .ok()
+        .and_then(|v| DriveCreateFolderReq::from_json_value(&v).ok())
+    {
+        Some(r) => r,
+        None => {
+            let mut obj = JsonValue::obj();
+            obj.insert("error", JsonValue::Str("Invalid request body".into()));
+            return HttpResponse::json(400, to_json_string(&obj));
+        }
+    };
+
+    let parent = create_req.parent_id.unwrap_or(root_id);
+    let mut folder_obj = JsonValue::obj();
+    folder_obj.insert("name", JsonValue::Str(create_req.name));
+    folder_obj.insert("mimeType", JsonValue::Str(FOLDER_MIME.into()));
+    let mut parents_arr = Vec::new();
+    parents_arr.push(JsonValue::Str(parent));
+    folder_obj.insert("parents", JsonValue::Array(parents_arr));
+
+    let body_str = to_json_string(&folder_obj);
+    let resp = match https_request(
+        "POST",
+        "https://www.googleapis.com/drive/v3/files?fields=id,name,mimeType,parents,modifiedTime",
+        &[
+            ("authorization", &format!("Bearer {}", sess.access_token)),
+            ("content-type", "application/json"),
+        ],
+        Some(body_str.as_bytes()),
+    ) {
+        Ok(r) => r,
+        Err(e) => return drive_net_err_response(e),
+    };
+
+    if resp.status != 200 && resp.status != 201 {
+        return drive_err_response(resp.status, "Create folder failed", &resp.text());
+    }
+
+    let json_val = match parse_json(&resp.text()) {
+        Ok(v) => v,
+        Err(e) => return drive_net_err_response(format!("Parse error: {e}")),
+    };
+
+    if let Ok(fo) = DriveFileObj::from_json_value(&json_val) {
+        let item = DriveItem {
+            id: fo.id,
+            name: fo.name,
             is_folder: true,
-            parent_id: f.parents.and_then(|p| p.into_iter().next()),
-            modified_time: f.modified_time,
+            parent_id: fo.parents.and_then(|p| p.into_iter().next()),
+            modified_time: fo.modified_time,
             size_bytes: None,
-        })
-        .into_response(),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": format!("Parse folder error: {e}") })),
-        )
-            .into_response(),
+        };
+        return HttpResponse::json(200, to_json_string(&item.to_json_value()));
     }
+
+    drive_net_err_response("Failed to parse created folder response".into())
 }
 
-pub async fn drive_save_diagram(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Json(req): Json<DriveSaveDiagramReq>,
-) -> Response {
-    let (tok, sess) = match require_session(&state, &headers).await {
+// 5. POST /api/drive/diagrams
+pub fn handle_drive_save_diagram(req: &rustflow_stdx::http_ws::HttpRequest, state: &AppState) -> HttpResponse {
+    let (token, sess) = match require_session(state, &req.headers) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let raw_name = req.name.trim();
-    if raw_name.is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": "Diagram name required" })),
-        )
-            .into_response();
-    }
-    let file_name = if raw_name.ends_with(".bohat.json") {
-        raw_name.to_string()
-    } else {
-        format!("{raw_name}.bohat.json")
-    };
-    let parent_id = match req.parent_folder_id.filter(|s| !s.trim().is_empty()) {
-        Some(pid) => pid,
-        None => match ensure_root_folder(&state, &tok, &sess).await {
-            Ok(id) => id,
-            Err(err) => {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(serde_json::json!({ "error": err })),
-                )
-                    .into_response()
-            }
-        },
+    let root_id = match ensure_root_folder(state, &token, &sess) {
+        Ok(id) => id,
+        Err(e) => return drive_net_err_response(e),
     };
 
-    let boundary = "bohat_drive_multipart_7e3a91c";
-    let metadata = if req.file_id.is_some() {
-        serde_json::json!({ "name": file_name })
-    } else {
-        serde_json::json!({
-            "name": file_name,
-            "mimeType": DIAGRAM_MIME,
-            "parents": [parent_id],
-        })
+    let save_req = match parse_json(&String::from_utf8_lossy(&req.body))
+        .ok()
+        .and_then(|v| DriveSaveDiagramReq::from_json_value(&v).ok())
+    {
+        Some(r) => r,
+        None => {
+            let mut obj = JsonValue::obj();
+            obj.insert("error", JsonValue::Str("Invalid request body".into()));
+            return HttpResponse::json(400, to_json_string(&obj));
+        }
     };
-    let body = format!(
-        "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{}\r\n--{boundary}\r\nContent-Type: {DIAGRAM_MIME}\r\n\r\n{}\r\n--{boundary}--",
-        metadata, req.scene_json
-    );
-    let content_type = format!("multipart/related; boundary={boundary}");
 
-    let request = if let Some(fid) = req.file_id.filter(|s| !s.trim().is_empty()) {
-        let url = format!(
-            "https://www.googleapis.com/upload/drive/v3/files/{}?uploadType=multipart&fields=id,name,parents",
-            urlencoding::encode(&fid)
+    let parent = save_req.parent_folder_id.clone().unwrap_or(root_id);
+
+    if let Some(file_id) = &save_req.file_id {
+        let meta_url = format!(
+            "https://www.googleapis.com/drive/v3/files/{}?fields=id,name,parents,modifiedTime",
+            url_encode(file_id)
         );
-        state.auth.http.patch(&url)
+        let mut meta_obj = JsonValue::obj();
+        meta_obj.insert("name", JsonValue::Str(save_req.name.clone()));
+        let _ = https_request(
+            "PATCH",
+            &meta_url,
+            &[
+                ("authorization", &format!("Bearer {}", sess.access_token)),
+                ("content-type", "application/json"),
+            ],
+            Some(to_json_string(&meta_obj).as_bytes()),
+        );
+
+        let upload_url = format!(
+            "https://www.googleapis.com/upload/drive/v3/files/{}?uploadType=media",
+            url_encode(file_id)
+        );
+        let upload_resp = match https_request(
+            "PATCH",
+            &upload_url,
+            &[
+                ("authorization", &format!("Bearer {}", sess.access_token)),
+                ("content-type", DIAGRAM_MIME),
+            ],
+            Some(save_req.scene_json.as_bytes()),
+        ) {
+            Ok(r) => r,
+            Err(e) => return drive_net_err_response(e),
+        };
+
+        if upload_resp.status != 200 {
+            return drive_err_response(upload_resp.status, "Update diagram media failed", &upload_resp.text());
+        }
+
+        let resp = DriveSaveDiagramResp {
+            id: file_id.clone(),
+            name: save_req.name,
+            parent_folder_id: parent,
+        };
+        return HttpResponse::json(200, to_json_string(&resp.to_json_value()));
     } else {
-        state.auth.http.post(
-            "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,parents",
-        )
-    };
+        let boundary = "-------314159265358979323846";
+        let mut meta_obj = JsonValue::obj();
+        meta_obj.insert("name", JsonValue::Str(save_req.name.clone()));
+        meta_obj.insert("mimeType", JsonValue::Str(DIAGRAM_MIME.into()));
+        let mut parents = Vec::new();
+        parents.push(JsonValue::Str(parent.clone()));
+        meta_obj.insert("parents", JsonValue::Array(parents));
 
-    let resp = match request
-        .bearer_auth(&sess.access_token)
-        .header(header::CONTENT_TYPE, content_type)
-        .body(body)
-        .send()
-        .await
-    {
-        Ok(r) if r.status().is_success() => r,
-        Ok(r) => {
-            let st = r.status();
-            let txt = r.text().await.unwrap_or_default();
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Save diagram failed ({st}): {txt}") })),
-            )
-                .into_response();
-        }
-        Err(e) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Save diagram error: {e}") })),
-            )
-                .into_response()
-        }
-    };
+        let meta_str = to_json_string(&meta_obj);
+        let mut full_bytes = format!(
+            "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta_str}\r\n--{boundary}\r\nContent-Type: {DIAGRAM_MIME}\r\n\r\n",
+        ).into_bytes();
+        full_bytes.extend_from_slice(save_req.scene_json.as_bytes());
+        full_bytes.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
 
-    match resp.json::<DriveFileObj>().await {
-        Ok(f) => Json(DriveSaveDiagramResp {
-            id: f.id,
-            name: f.name,
-            parent_folder_id: f
-                .parents
-                .and_then(|p| p.into_iter().next())
-                .unwrap_or(parent_id),
-        })
-        .into_response(),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": format!("Parse saved file error: {e}") })),
-        )
-            .into_response(),
+        let upload_url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,parents,modifiedTime";
+        let resp = match https_request(
+            "POST",
+            upload_url,
+            &[
+                ("authorization", &format!("Bearer {}", sess.access_token)),
+                ("content-type", &format!("multipart/related; boundary={boundary}")),
+            ],
+            Some(&full_bytes),
+        ) {
+            Ok(r) => r,
+            Err(e) => return drive_net_err_response(e),
+        };
+
+        if resp.status != 200 && resp.status != 201 {
+            return drive_err_response(resp.status, "Create diagram failed", &resp.text());
+        }
+
+        let resp_json = match parse_json(&resp.text()) {
+            Ok(v) => v,
+            Err(e) => return drive_net_err_response(format!("Parse error: {e}")),
+        };
+
+        let created_id = resp_json.get_str("id").unwrap_or("").to_string();
+
+        let resp = DriveSaveDiagramResp {
+            id: created_id,
+            name: save_req.name,
+            parent_folder_id: parent,
+        };
+        HttpResponse::json(200, to_json_string(&resp.to_json_value()))
     }
 }
 
-pub async fn drive_load_diagram(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Response {
-    let (_, sess) = match require_session(&state, &headers).await {
+// 6. GET /api/drive/diagrams/{id}
+pub fn handle_drive_load_diagram(id: &str, req: &rustflow_stdx::http_ws::HttpRequest, state: &AppState) -> HttpResponse {
+    let (_, sess) = match require_session(state, &req.headers) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
+
     let meta_url = format!(
-        "https://www.googleapis.com/drive/v3/files/{}?fields=id,name,parents",
-        urlencoding::encode(&id)
+        "https://www.googleapis.com/drive/v3/files/{}?fields=id,name,parents,modifiedTime",
+        url_encode(id)
     );
-    let meta = match state
-        .auth
-        .http
-        .get(&meta_url)
-        .bearer_auth(&sess.access_token)
-        .send()
-        .await
-    {
-        Ok(r) if r.status().is_success() => match r.json::<DriveFileObj>().await {
-            Ok(m) => m,
-            Err(e) => {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(serde_json::json!({ "error": format!("Metadata parse error: {e}") })),
-                )
-                    .into_response()
-            }
-        },
-        Ok(r) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Load metadata failed ({})", r.status()) })),
-            )
-                .into_response()
-        }
-        Err(e) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Load metadata error: {e}") })),
-            )
-                .into_response()
-        }
+    let meta_resp = match https_request(
+        "GET",
+        &meta_url,
+        &[("authorization", &format!("Bearer {}", sess.access_token))],
+        None,
+    ) {
+        Ok(r) => r,
+        Err(e) => return drive_net_err_response(e),
+    };
+
+    if meta_resp.status != 200 {
+        return drive_err_response(meta_resp.status, "Load diagram metadata failed", &meta_resp.text());
+    }
+
+    let meta_json = match parse_json(&meta_resp.text()) {
+        Ok(v) => v,
+        Err(e) => return drive_net_err_response(format!("Parse metadata error: {e}")),
+    };
+
+    let file_name = meta_json.get_str("name").unwrap_or("").to_string();
+    let parents = if let Some(JsonValue::Array(arr)) = meta_json.get("parents") {
+        arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).next()
+    } else {
+        None
     };
 
     let media_url = format!(
         "https://www.googleapis.com/drive/v3/files/{}?alt=media",
-        urlencoding::encode(&id)
+        url_encode(id)
     );
-    let scene_json = match state
-        .auth
-        .http
-        .get(&media_url)
-        .bearer_auth(&sess.access_token)
-        .send()
-        .await
-    {
-        Ok(r) if r.status().is_success() => r.text().await.unwrap_or_default(),
-        Ok(r) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Download failed ({})", r.status()) })),
-            )
-                .into_response()
-        }
-        Err(e) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Download error: {e}") })),
-            )
-                .into_response()
-        }
+    let media_resp = match https_request(
+        "GET",
+        &media_url,
+        &[("authorization", &format!("Bearer {}", sess.access_token))],
+        None,
+    ) {
+        Ok(r) => r,
+        Err(e) => return drive_net_err_response(e),
     };
 
-    Json(DriveLoadDiagramResp {
-        id: meta.id,
-        name: meta.name,
-        parent_folder_id: meta.parents.and_then(|p| p.into_iter().next()),
+    if media_resp.status != 200 {
+        return drive_err_response(media_resp.status, "Download diagram media failed", &media_resp.text());
+    }
+
+    let scene_json = media_resp.text();
+    let load_resp = DriveLoadDiagramResp {
+        id: id.to_string(),
+        name: file_name,
+        parent_folder_id: parents,
         scene_json,
-    })
-    .into_response()
+    };
+    HttpResponse::json(200, to_json_string(&load_resp.to_json_value()))
 }
 
-pub async fn drive_update_item(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Json(req): Json<DriveUpdateItemReq>,
-) -> Response {
-    let (_, sess) = match require_session(&state, &headers).await {
+// 7. PATCH /api/drive/items/{id}
+pub fn handle_drive_update_item(id: &str, req: &rustflow_stdx::http_ws::HttpRequest, state: &AppState) -> HttpResponse {
+    let (_, sess) = match require_session(state, &req.headers) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
+
+    let update_req = match parse_json(&String::from_utf8_lossy(&req.body))
+        .ok()
+        .and_then(|v| DriveUpdateItemReq::from_json_value(&v).ok())
+    {
+        Some(r) => r,
+        None => {
+            let mut obj = JsonValue::obj();
+            obj.insert("error", JsonValue::Str("Invalid request body".into()));
+            return HttpResponse::json(400, to_json_string(&obj));
+        }
+    };
+
     let mut url = format!(
         "https://www.googleapis.com/drive/v3/files/{}?fields=id,name,mimeType,parents,modifiedTime",
-        urlencoding::encode(&id)
+        url_encode(id)
     );
-    if let (Some(new_p), Some(old_p)) = (&req.new_parent_id, &req.old_parent_id) {
+    if let (Some(new_p), Some(old_p)) = (&update_req.new_parent_id, &update_req.old_parent_id) {
         url.push_str(&format!(
             "&addParents={}&removeParents={}",
-            urlencoding::encode(new_p),
-            urlencoding::encode(old_p)
+            url_encode(new_p),
+            url_encode(old_p)
         ));
     }
-    let mut body = serde_json::Map::new();
-    if let Some(name) = req.name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
-        body.insert("name".to_string(), serde_json::Value::String(name));
+
+    let mut body_obj = JsonValue::obj();
+    if let Some(name) = update_req.name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        body_obj.insert("name", JsonValue::Str(name));
     }
-    let resp = match state
-        .auth
-        .http
-        .patch(&url)
-        .bearer_auth(&sess.access_token)
-        .json(&serde_json::Value::Object(body))
-        .send()
-        .await
-    {
-        Ok(r) if r.status().is_success() => r,
-        Ok(r) => {
-            let st = r.status();
-            let txt = r.text().await.unwrap_or_default();
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Update failed ({st}): {txt}") })),
-            )
-                .into_response();
-        }
-        Err(e) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Update error: {e}") })),
-            )
-                .into_response()
-        }
+    let body_str = to_json_string(&body_obj);
+
+    let resp = match https_request(
+        "PATCH",
+        &url,
+        &[
+            ("authorization", &format!("Bearer {}", sess.access_token)),
+            ("content-type", "application/json"),
+        ],
+        Some(body_str.as_bytes()),
+    ) {
+        Ok(r) => r,
+        Err(e) => return drive_net_err_response(e),
     };
-    match resp.json::<DriveFileObj>().await {
-        Ok(f) => Json(DriveItem {
-            id: f.id,
-            name: f.name,
-            is_folder: f.mime_type == FOLDER_MIME,
-            parent_id: f.parents.and_then(|p| p.into_iter().next()),
-            modified_time: f.modified_time,
-            size_bytes: None,
-        })
-        .into_response(),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": format!("Parse update error: {e}") })),
-        )
-            .into_response(),
+
+    if resp.status != 200 {
+        return drive_err_response(resp.status, "Update item failed", &resp.text());
     }
+
+    let json_val = match parse_json(&resp.text()) {
+        Ok(v) => v,
+        Err(e) => return drive_net_err_response(format!("Parse error: {e}")),
+    };
+
+    if let Ok(fo) = DriveFileObj::from_json_value(&json_val) {
+        let item = DriveItem {
+            id: fo.id,
+            name: fo.name,
+            is_folder: fo.mime_type == FOLDER_MIME,
+            parent_id: fo.parents.and_then(|p| p.into_iter().next()),
+            modified_time: fo.modified_time,
+            size_bytes: None,
+        };
+        return HttpResponse::json(200, to_json_string(&item.to_json_value()));
+    }
+
+    drive_net_err_response("Failed to parse updated item response".into())
 }
 
-pub async fn drive_delete_item(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Response {
-    let (_, sess) = match require_session(&state, &headers).await {
+// 8. DELETE /api/drive/items/{id}
+pub fn handle_drive_delete_item(id: &str, req: &rustflow_stdx::http_ws::HttpRequest, state: &AppState) -> HttpResponse {
+    let (_, sess) = match require_session(state, &req.headers) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
+
     let url = format!(
         "https://www.googleapis.com/drive/v3/files/{}",
-        urlencoding::encode(&id)
+        url_encode(id)
     );
-    match state
-        .auth
-        .http
-        .patch(&url)
-        .bearer_auth(&sess.access_token)
-        .json(&serde_json::json!({ "trashed": true }))
-        .send()
-        .await
-    {
-        Ok(r) if r.status().is_success() => {
-            (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response()
-        }
-        Ok(r) => {
-            let st = r.status();
-            let txt = r.text().await.unwrap_or_default();
-            (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Delete failed ({st}): {txt}") })),
-            )
-                .into_response()
-        }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": format!("Delete error: {e}") })),
-        )
-            .into_response(),
+    let mut trash_obj = JsonValue::obj();
+    trash_obj.insert("trashed", JsonValue::Bool(true));
+    let body_str = to_json_string(&trash_obj);
+
+    let resp = match https_request(
+        "PATCH",
+        &url,
+        &[
+            ("authorization", &format!("Bearer {}", sess.access_token)),
+            ("content-type", "application/json"),
+        ],
+        Some(body_str.as_bytes()),
+    ) {
+        Ok(r) => r,
+        Err(e) => return drive_net_err_response(e),
+    };
+
+    if resp.status != 200 {
+        return drive_err_response(resp.status, "Delete item failed", &resp.text());
     }
+
+    let mut obj = JsonValue::obj();
+    obj.insert("ok", JsonValue::Bool(true));
+    HttpResponse::json(200, to_json_string(&obj))
 }

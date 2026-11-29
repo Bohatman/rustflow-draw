@@ -1,11 +1,10 @@
 use crate::{
     compute_visible_grid_dots, sample_polyline_at, tessellate_edge_path, HeadlessFramebuffer,
 };
-use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
+
 use rustflow_core::{
     BorderStyle, EdgeAnimation, EdgeArrowStyle, Node, Point, SceneGraph, ShapeKind, Viewport,
 };
-use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ExportBgStyle {
@@ -17,11 +16,7 @@ pub enum ExportBgStyle {
     None,
 }
 
-fn ui_font() -> Option<&'static FontRef<'static>> {
-    static FONT: OnceLock<Option<FontRef<'static>>> = OnceLock::new();
-    FONT.get_or_init(|| FontRef::try_from_slice(epaint_default_fonts::UBUNTU_LIGHT).ok())
-        .as_ref()
-}
+
 
 fn rgba_u8(r: f32, g: f32, b: f32, a: f32) -> [u8; 4] {
     [
@@ -1139,14 +1134,13 @@ impl HeadlessFramebuffer {
         }
     }
 
+
     fn measure_text_width(&self, text: &str, font_px: f32) -> f32 {
-        let Some(font) = ui_font() else {
-            return text.len() as f32 * font_px * 0.55;
-        };
-        let scaled = font.as_scaled(PxScale::from(font_px));
+        let scale = font_px / 12.0;
         let mut w = 0.0_f32;
         for ch in text.chars() {
-            w += scaled.h_advance(scaled.glyph_id(ch));
+            let outline = crate::font::get_glyph_outline(ch);
+            w += outline.advance * scale;
         }
         w
     }
@@ -1160,35 +1154,25 @@ impl HeadlessFramebuffer {
         color: [u8; 4],
         centered: bool,
     ) {
-        let Some(font) = ui_font() else {
-            return;
-        };
-        let scale = PxScale::from(font_px);
-        let scaled = font.as_scaled(scale);
+        let scale = font_px / 12.0;
         let total_w = self.measure_text_width(text, font_px);
         let mut cursor_x = if centered {
             anchor_x - total_w * 0.5
         } else {
             anchor_x
         };
-        let baseline_y = anchor_y + (scaled.ascent() + scaled.descent()) * 0.5;
+        let baseline_y = anchor_y - font_px * 0.35;
         for ch in text.chars() {
-            let gid = scaled.glyph_id(ch);
-            let glyph = gid.with_scale_and_position(scale, ab_glyph::point(cursor_x, baseline_y));
-            if let Some(outlined) = font.outline_glyph(glyph) {
-                let bb = outlined.px_bounds();
-                outlined.draw(|gx, gy, cov| {
-                    let alpha = (cov.clamp(0.0, 1.0) * color[3] as f32).round() as u8;
-                    if alpha > 0 {
-                        self.blend_pixel(
-                            bb.min.x as i32 + gx as i32,
-                            bb.min.y as i32 + gy as i32,
-                            [color[0], color[1], color[2], alpha],
-                        );
-                    }
-                });
+            let outline = crate::font::get_glyph_outline(ch);
+            for path in &outline.paths {
+                if path.len() < 2 { continue; }
+                for w_pts in path.windows(2) {
+                    let p0 = Point::new(cursor_x + w_pts[0].0 * scale, baseline_y + w_pts[0].1 * scale);
+                    let p1 = Point::new(cursor_x + w_pts[1].0 * scale, baseline_y + w_pts[1].1 * scale);
+                    self.draw_thick_line_aa(p0, p1, color, (scale * 1.5).round().clamp(1.0, 4.0) as i32);
+                }
             }
-            cursor_x += scaled.h_advance(gid);
+            cursor_x += outline.advance * scale;
         }
     }
 
@@ -1204,9 +1188,6 @@ impl HeadlessFramebuffer {
         bg_color: [u8; 4],
         show_bg: bool,
     ) {
-        let Some(font) = ui_font() else {
-            return;
-        };
         if screen_pts.len() < 2 || text.is_empty() {
             return;
         }
@@ -1243,8 +1224,7 @@ impl HeadlessFramebuffer {
             (p1, (p1.y - p0.y).atan2(p1.x - p0.x))
         };
 
-        let scale = PxScale::from(font_px);
-        let scaled = font.as_scaled(scale);
+        let scale = font_px / 12.0;
         let total_w = self.measure_text_width(text, font_px);
         let start_dist =
             (eff_t * total_len - total_w * 0.5).clamp(6.0, (total_len - total_w - 6.0).max(0.0));
@@ -1265,33 +1245,36 @@ impl HeadlessFramebuffer {
             }
         }
 
-        let baseline_y = (scaled.ascent() + scaled.descent()) * 0.5;
         let mut cursor = 0.0_f32;
         for ch in text.chars() {
-            let gid = scaled.glyph_id(ch);
-            let adv = scaled.h_advance(gid);
+            let outline = crate::font::get_glyph_outline(ch);
+            let adv = outline.advance * scale;
             let d = (start_dist + cursor + adv * 0.5).clamp(0.0, total_len);
             let (p, ang) = sample_at(d);
             let cx = p.x + ang.sin() * lift;
             let cy = p.y - ang.cos() * lift;
             let (sin_a, cos_a) = ang.sin_cos();
-            let glyph = gid.with_scale_and_position(scale, ab_glyph::point(-adv * 0.5, baseline_y));
-            if let Some(outlined) = font.outline_glyph(glyph) {
-                let bb = outlined.px_bounds();
-                outlined.draw(|gx, gy, cov| {
-                    let alpha = (cov.clamp(0.0, 1.0) * color[3] as f32).round() as u8;
-                    if alpha > 0 {
-                        let lx = bb.min.x + gx as f32;
-                        let ly = bb.min.y + gy as f32;
-                        let rx = cx + lx * cos_a - ly * sin_a;
-                        let ry = cy + lx * sin_a + ly * cos_a;
-                        self.blend_pixel(
-                            rx.round() as i32,
-                            ry.round() as i32,
-                            [color[0], color[1], color[2], alpha],
-                        );
-                    }
-                });
+
+            for path_strokes in &outline.paths {
+                if path_strokes.len() < 2 { continue; }
+                for w_pts in path_strokes.windows(2) {
+                    let lx0 = (w_pts[0].0 - outline.advance * 0.5) * scale;
+                    let ly0 = (w_pts[0].1 - 6.0) * scale;
+                    let lx1 = (w_pts[1].0 - outline.advance * 0.5) * scale;
+                    let ly1 = (w_pts[1].1 - 6.0) * scale;
+
+                    let rx0 = cx + lx0 * cos_a - ly0 * sin_a;
+                    let ry0 = cy + lx0 * sin_a + ly0 * cos_a;
+                    let rx1 = cx + lx1 * cos_a - ly1 * sin_a;
+                    let ry1 = cy + lx1 * sin_a + ly1 * cos_a;
+
+                    self.draw_thick_line_aa(
+                        Point::new(rx0, ry0),
+                        Point::new(rx1, ry1),
+                        color,
+                        (scale * 1.5).round().clamp(1.0, 4.0) as i32,
+                    );
+                }
             }
             cursor += adv;
         }

@@ -2,7 +2,6 @@
 
 use crate::spatial::{RTree, SpatialEntry};
 use crate::{Point, Rect};
-use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 pub type NodeId = u64;
@@ -11,7 +10,7 @@ pub type PortId = u64;
 pub type GroupId = u64;
 pub type PageId = u64;
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColorRgba {
     pub r: f32,
     pub g: f32,
@@ -41,14 +40,14 @@ impl ColorRgba {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeMode {
     Light,
     Dark,
     HighContrast,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BorderStyle {
     #[default]
     Solid,
@@ -59,14 +58,14 @@ pub enum BorderStyle {
     None,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PortDensity {
     #[default]
     Auto,
     Fixed(u8),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SymbolLayer {
     pub shape: ShapeKind,
     pub x: f32,
@@ -77,7 +76,7 @@ pub struct SymbolLayer {
     pub stroke: ColorRgba,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FolderTreeItem {
     pub label: String,
     pub depth: u8,
@@ -91,7 +90,7 @@ pub struct LayerRow {
     pub depth: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SymbolIcon {
     // AWS Compute & Containers
     AwsEc2,
@@ -246,7 +245,7 @@ pub enum SymbolIcon {
     AiModel,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ShapeKind {
     ReactFlowCard,
     Rectangle,
@@ -285,14 +284,14 @@ pub enum ShapeKind {
     CustomSvg { view_box: Rect, path_data: String },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PortDirection {
     Input,
     Output,
     Bidirectional,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PortSide {
     Top,
     Right,
@@ -300,7 +299,7 @@ pub enum PortSide {
     Left,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Port {
     pub id: PortId,
     pub name: String,
@@ -341,7 +340,7 @@ impl Port {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NodeStyle {
     pub fill: ColorRgba,
     pub gradient_to: Option<ColorRgba>,
@@ -352,9 +351,7 @@ pub struct NodeStyle {
     pub shadow_blur: f32,
     pub shadow_elevation: f32,
     pub header_fill: Option<ColorRgba>,
-    #[serde(default)]
     pub border_style: BorderStyle,
-    #[serde(default)]
     pub border_anim: bool,
 }
 
@@ -376,14 +373,17 @@ impl Default for NodeStyle {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default)]
 pub enum TextAlign {
+    #[default]
+    
     Left,
     Center,
     Right,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TextStyle {
     pub font_family: String,
     pub font_weight: u16,
@@ -406,11 +406,8 @@ impl Default for TextStyle {
     }
 }
 
-fn default_true() -> bool {
-    true
-}
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Node {
     pub id: NodeId,
     pub title: String,
@@ -425,21 +422,13 @@ pub struct Node {
     pub locked: bool,
     pub group_id: Option<GroupId>,
     pub parent_id: Option<NodeId>,
-    #[serde(default = "default_true")]
     pub visible: bool,
-    #[serde(default)]
     pub is_section: bool,
-    #[serde(default)]
     pub port_density: PortDensity,
-    #[serde(default)]
     pub collapsed: bool,
-    #[serde(default)]
     pub tree_items: Vec<FolderTreeItem>,
-    #[serde(default)]
     pub image_data: Option<Vec<u8>>,
-    #[serde(default)]
     pub custom_layers: Vec<SymbolLayer>,
-    #[serde(default)]
     pub icon: Option<SymbolIcon>,
 }
 
@@ -558,7 +547,7 @@ impl Node {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EdgeKind {
     Bezier,
     SmoothStep,
@@ -566,7 +555,7 @@ pub enum EdgeKind {
     Orthogonal,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum EdgeAnimation {
     None,
     MarchingAnts {
@@ -583,7 +572,7 @@ pub enum EdgeAnimation {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EdgeArrowStyle {
     #[default]
     OneWay,
@@ -593,7 +582,7 @@ pub enum EdgeArrowStyle {
     Diamond,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EdgeLabelPlacement {
     Center,
     Above,
@@ -602,7 +591,7 @@ pub enum EdgeLabelPlacement {
     AlongPath,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct EdgeLabelStyle {
     pub font_size: f32,
     pub text_color: ColorRgba,
@@ -610,7 +599,6 @@ pub struct EdgeLabelStyle {
     pub show_bg: bool,
     pub position: f32,
     pub offset_y: f32,
-    #[serde(default)]
     pub placement: EdgeLabelPlacement,
 }
 
@@ -628,7 +616,7 @@ impl Default for EdgeLabelStyle {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Edge {
     pub id: EdgeId,
     pub source_node: NodeId,
@@ -637,10 +625,8 @@ pub struct Edge {
     pub target_port: Option<PortId>,
     pub waypoints: Vec<Point>,
     pub kind: EdgeKind,
-    #[serde(default)]
     pub arrow: EdgeArrowStyle,
     pub label: String,
-    #[serde(default)]
     pub label_style: EdgeLabelStyle,
     pub stroke: ColorRgba,
     pub stroke_width: f32,
@@ -1458,3 +1444,6 @@ mod tests {
         );
     }
 }
+
+#[path = "scene_json.rs"]
+pub mod scene_json;

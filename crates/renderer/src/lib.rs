@@ -1157,3 +1157,5 @@ mod tests {
         assert!(EDGE_BEZIER_SHADER_WGSL.contains("fs_edge"));
     }
 }
+
+pub mod font;

@@ -5,183 +5,841 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-visual" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <title>Bohat Draw.io — 100% Rust</title>
-  <link data-trunk rel="rust" data-bin="bohat-draw" data-wasm-opt="0" />
+  <title>Bohat Draw.io — 100% Built-In Rust (Zero Dependencies)</title>
   <style>
-    :root {
-      --vvh: 100dvh;
-      --vv-top: 0px;
-    }
+    :root { --vvh: 100dvh; }
     html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      overscroll-behavior: none;
-      background: #c8c8cc;
-      touch-action: none;
-      -webkit-user-select: none;
-      user-select: none;
-      -webkit-touch-callout: none;
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; overscroll-behavior: none;
+      background: #9a9aa0; touch-action: none;
+      -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
     #app_shell {
-      position: fixed;
-      left: 0;
-      right: 0;
-      top: var(--vv-top, 0px);
-      width: 100vw;
-      height: var(--vvh, 100dvh);
+      position: fixed; left: 0; right: 0; top: 0;
+      width: 100vw; height: var(--vvh, 100dvh);
       box-sizing: border-box;
-      padding-top: env(safe-area-inset-top, 0px);
-      padding-right: env(safe-area-inset-right, 0px);
-      padding-bottom: env(safe-area-inset-bottom, 0px);
-      padding-left: env(safe-area-inset-left, 0px);
-      overflow: hidden;
-      background: #c8c8cc;
+      padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+      overflow: hidden; background: #9a9aa0;
     }
     canvas#bohat_canvas {
-      display: block;
-      width: 100% !important;
-      height: 100% !important;
-      touch-action: none;
-      outline: none;
+      display: block; width: 100%; height: 100%;
+      touch-action: none; outline: none;
+    }
+    input#bohat_ime {
+      position: fixed; left: 0; top: 0; width: 1px; height: 1px;
+      opacity: 0; border: 0; padding: 0; margin: 0;
+      pointer-events: none; z-index: -1; font-size: 16px;
     }
     #bohat_splash {
-      position: fixed;
-      inset: 0;
-      z-index: 9999;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 14px;
-      background: #eceef3;
-      color: #1c2233;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      transition: opacity 0.25s ease;
+      position: fixed; inset: 0; z-index: 9999;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 14px; background: #eceef3; color: #1c2233;
+      transition: opacity 0.22s ease;
     }
-    #bohat_splash.hidden {
-      opacity: 0;
-      pointer-events: none;
-    }
+    #bohat_splash.hidden { opacity: 0; pointer-events: none; }
     .bohat-splash-logo {
-      width: 44px;
-      height: 44px;
-      border-radius: 11px;
+      width: 46px; height: 46px; border-radius: 12px;
       background: linear-gradient(135deg, #2563eb, #60a5fa);
       box-shadow: 0 8px 24px rgba(37, 99, 235, 0.28);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: #fff;
-      font-weight: 700;
-      font-size: 20px;
-      letter-spacing: -0.5px;
+      display: flex; align-items: center; justify-content: center;
+      color: #fff; font-weight: 700; font-size: 21px;
     }
-    .bohat-splash-title {
-      font-size: 16px;
-      font-weight: 600;
-      letter-spacing: -0.2px;
-    }
-    .bohat-splash-bar {
-      width: 180px;
-      height: 4px;
-      border-radius: 999px;
-      background: #d5dae5;
-      overflow: hidden;
-    }
+    .bohat-splash-title { font-size: 16px; font-weight: 600; letter-spacing: -0.2px; }
+    .bohat-splash-sub { font-size: 11.5px; color: #64748b; }
+    .bohat-splash-bar { width: 180px; height: 4px; border-radius: 999px; background: #d5dae5; overflow: hidden; }
     .bohat-splash-bar::after {
-      content: "";
-      display: block;
-      width: 48%;
-      height: 100%;
-      border-radius: 999px;
-      background: #2563eb;
-      animation: bohat-indet 1.1s ease-in-out infinite;
+      content: ""; display: block; width: 48%; height: 100%;
+      border-radius: 999px; background: #2563eb;
+      animation: bohat-indet 1.0s ease-in-out infinite;
     }
-    @keyframes bohat-indet {
-      0% { transform: translateX(-100%); }
-      100% { transform: translateX(260%); }
-    }
+    @keyframes bohat-indet { 0% { transform: translateX(-100%); } 100% { transform: translateX(260%); } }
   </style>
-  <script>
-    (function() {
-      window.__bohatDirty = false;
-      var lastAppliedH = 0;
-      var rafPending = false;
-      function isTextInputActive() {
-        var el = document.activeElement;
-        if (!el) return false;
-        var tag = el.tagName;
-        return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable;
-      }
-      function applyViewportNow(force) {
-        rafPending = false;
-        if (!force && isTextInputActive()) {
-          return;
-        }
-        var h = window.innerHeight;
-        if (!isTextInputActive() && window.visualViewport) {
-          var vvh = window.visualViewport.height;
-          if (vvh > 0 && Math.abs(vvh - h) < 120) {
-            h = vvh;
-          }
-        }
-        var floored = Math.floor(h);
-        if (force || Math.abs(floored - lastAppliedH) >= 2) {
-          lastAppliedH = floored;
-          document.documentElement.style.setProperty('--vvh', floored + 'px');
-          document.documentElement.style.setProperty('--vv-top', '0px');
-        }
-      }
-      function syncViewport() {
-        if (isTextInputActive() || rafPending) return;
-        rafPending = true;
-        requestAnimationFrame(function() { applyViewportNow(false); });
-      }
-      window.addEventListener('resize', syncViewport, { passive: true });
-      window.addEventListener('orientationchange', function() {
-        setTimeout(function() { applyViewportNow(true); }, 120);
-        setTimeout(function() { applyViewportNow(true); }, 320);
-      }, { passive: true });
-      window.addEventListener('focusout', function() {
-        setTimeout(function() { applyViewportNow(false); }, 180);
-      }, { passive: true });
-      if (window.visualViewport) {
-        window.visualViewport.addEventListener('resize', syncViewport, { passive: true });
-      }
-      window.addEventListener('keydown', function(e) {
-        if ((e.ctrlKey || e.metaKey) && e.key && e.key.toLowerCase() === 's') {
-          e.preventDefault();
-        }
-      }, true);
-      window.addEventListener('beforeunload', function(e) {
-        if (window.__bohatDirty) {
-          e.preventDefault();
-          e.returnValue = '';
-        }
-      });
-      window.__bohatHideSplash = function() {
-        var el = document.getElementById('bohat_splash');
-        if (el && !el.classList.contains('hidden')) {
-          el.classList.add('hidden');
-          setTimeout(function() { if (el.parentNode) el.parentNode.removeChild(el); }, 300);
-        }
-      };
-      document.addEventListener('DOMContentLoaded', syncViewport);
-      syncViewport();
-    })();
-  </script>
 </head>
 <body>
   <div id="bohat_splash">
     <div class="bohat-splash-logo">B</div>
     <div class="bohat-splash-title">Bohat Draw.io</div>
+    <div class="bohat-splash-sub">100% Built-In Rust std • Zero External Crates</div>
     <div class="bohat-splash-bar"></div>
   </div>
+  <input id="bohat_ime" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" />
   <div id="app_shell">
     <canvas id="bohat_canvas"></canvas>
   </div>
+  <script>
+    (function() {
+      "use strict";
+      window.__bohatDirty = false;
+      const shell = document.getElementById("app_shell");
+      const canvas = document.getElementById("bohat_canvas");
+      const ime = document.getElementById("bohat_ime");
+      const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
+      const dec = new TextDecoder("utf-8");
+      const enc = new TextEncoder();
+
+      let wasm = null;
+      let memBuf = null;
+      let memU8 = null;
+      let memDV = null;
+      let cssW = window.innerWidth;
+      let cssH = window.innerHeight;
+      let dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      let rafScheduled = false;
+      let lastFrameMs = performance.now();
+      const textures = new Map();
+      const sockets = new Map();
+
+      const CURSORS = [
+        "default", "pointer", "grab", "grabbing", "crosshair",
+        "text", "ew-resize", "ns-resize", "nwse-resize", "nesw-resize", "move", "none"
+      ];
+
+      function refreshViews() {
+        if (!wasm) return;
+        const b = wasm.memory.buffer;
+        if (b !== memBuf) {
+          memBuf = b;
+          memU8 = new Uint8Array(b);
+          memDV = new DataView(b);
+        }
+      }
+
+      function readStr(ptr, len) {
+        if (!len) return "";
+        refreshViews();
+        return dec.decode(memU8.subarray(ptr, ptr + len));
+      }
+
+      function allocBytes(u8) {
+        const len = u8.byteLength;
+        if (!len) return { ptr: 0, len: 0 };
+        const ptr = wasm.bohat_wasm_alloc(len);
+        refreshViews();
+        memU8.set(u8, ptr);
+        return { ptr, len };
+      }
+
+      function allocStr(s) {
+        return allocBytes(enc.encode(s || ""));
+      }
+
+      function scheduleFrame() {
+        if (!rafScheduled && wasm) {
+          rafScheduled = true;
+          requestAnimationFrame(runFrame);
+        }
+      }
+
+      let lastAppliedH = 0;
+      function syncViewport(force) {
+        if (!force && document.activeElement === ime) return;
+        let h = window.innerHeight;
+        if (document.activeElement !== ime && window.visualViewport) {
+          const vvh = window.visualViewport.height;
+          if (vvh > 0 && Math.abs(vvh - h) < 120) h = vvh;
+        }
+        const fl = Math.floor(h);
+        if (force || Math.abs(fl - lastAppliedH) >= 2) {
+          lastAppliedH = fl;
+          document.documentElement.style.setProperty("--vvh", fl + "px");
+        }
+        const r = shell.getBoundingClientRect();
+        cssW = Math.max(1, r.width);
+        cssH = Math.max(1, r.height);
+        dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        const pw = Math.round(cssW * dpr);
+        const ph = Math.round(cssH * dpr);
+        if (canvas.width !== pw || canvas.height !== ph) {
+          canvas.width = pw;
+          canvas.height = ph;
+        }
+        scheduleFrame();
+      }
+
+      window.addEventListener("resize", function() { syncViewport(false); }, { passive: true });
+      window.addEventListener("orientationchange", function() {
+        setTimeout(function() { syncViewport(true); }, 120);
+        setTimeout(function() { syncViewport(true); }, 320);
+      }, { passive: true });
+      window.addEventListener("beforeunload", function(e) {
+        if (window.__bohatDirty) { e.preventDefault(); e.returnValue = ""; }
+      });
+
+      function rgbaCss(r, g, b, a) {
+        return a === 255 ? "rgb(" + r + "," + g + "," + b + ")" : "rgba(" + r + "," + g + "," + b + "," + (a / 255).toFixed(3) + ")";
+      }
+
+      function roundedRectPath(x0, y0, w, h, cr) {
+        ctx.beginPath();
+        if (cr <= 0.5) {
+          ctx.rect(x0, y0, w, h);
+        } else {
+          const r = Math.min(cr, w * 0.5, h * 0.5);
+          if (ctx.roundRect) {
+            ctx.roundRect(x0, y0, w, h, r);
+          } else {
+            ctx.moveTo(x0 + r, y0);
+            ctx.arcTo(x0 + w, y0, x0 + w, y0 + h, r);
+            ctx.arcTo(x0 + w, y0 + h, x0, y0 + h, r);
+            ctx.arcTo(x0, y0 + h, x0, y0, r);
+            ctx.arcTo(x0, y0, x0 + w, y0, r);
+            ctx.closePath();
+          }
+        }
+      }
+
+      function renderBinaryCommands(ptr, len, clearRgba) {
+        refreshViews();
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const cr = (clearRgba >>> 24) & 255;
+        const cg = (clearRgba >>> 16) & 255;
+        const cb = (clearRgba >>> 8) & 255;
+        ctx.fillStyle = "rgb(" + cr + "," + cg + "," + cb + ")";
+        ctx.fillRect(0, 0, cssW, cssH);
+
+        let clipOpen = false;
+        let off = ptr;
+        const end = ptr + len;
+
+        while (off < end) {
+          const op = memU8[off++];
+          switch (op) {
+            case 1: { // SetClip
+              if (clipOpen) { ctx.restore(); clipOpen = false; }
+              const x0 = memDV.getFloat32(off, true); off += 4;
+              const y0 = memDV.getFloat32(off, true); off += 4;
+              const x1 = memDV.getFloat32(off, true); off += 4;
+              const y1 = memDV.getFloat32(off, true); off += 4;
+              ctx.save();
+              ctx.beginPath();
+              ctx.rect(x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0));
+              ctx.clip();
+              clipOpen = true;
+              break;
+            }
+            case 2: { // RectFilled
+              const x0 = memDV.getFloat32(off, true); off += 4;
+              const y0 = memDV.getFloat32(off, true); off += 4;
+              const x1 = memDV.getFloat32(off, true); off += 4;
+              const y1 = memDV.getFloat32(off, true); off += 4;
+              const rad = memDV.getFloat32(off, true); off += 4;
+              const r = memU8[off++], g = memU8[off++], b = memU8[off++], a = memU8[off++];
+              const w = x1 - x0, h = y1 - y0;
+              if (w > 0 && h > 0 && a > 0) {
+                ctx.fillStyle = rgbaCss(r, g, b, a);
+                if (rad <= 0.5) ctx.fillRect(x0, y0, w, h);
+                else { roundedRectPath(x0, y0, w, h, rad); ctx.fill(); }
+              }
+              break;
+            }
+            case 3: { // RectStroke
+              const x0 = memDV.getFloat32(off, true); off += 4;
+              const y0 = memDV.getFloat32(off, true); off += 4;
+              const x1 = memDV.getFloat32(off, true); off += 4;
+              const y1 = memDV.getFloat32(off, true); off += 4;
+              const rad = memDV.getFloat32(off, true); off += 4;
+              const sw = memDV.getFloat32(off, true); off += 4;
+              const r = memU8[off++], g = memU8[off++], b = memU8[off++], a = memU8[off++];
+              const w = x1 - x0, h = y1 - y0;
+              if (w > 0 && h > 0 && sw > 0 && a > 0) {
+                ctx.strokeStyle = rgbaCss(r, g, b, a);
+                ctx.lineWidth = sw;
+                roundedRectPath(x0, y0, w, h, rad);
+                ctx.stroke();
+              }
+              break;
+            }
+            case 4: { // CircleFilled
+              const cx = memDV.getFloat32(off, true); off += 4;
+              const cy = memDV.getFloat32(off, true); off += 4;
+              const rad = memDV.getFloat32(off, true); off += 4;
+              const r = memU8[off++], g = memU8[off++], b = memU8[off++], a = memU8[off++];
+              if (rad > 0 && a > 0) {
+                ctx.fillStyle = rgbaCss(r, g, b, a);
+                ctx.beginPath();
+                ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              break;
+            }
+            case 5: { // CircleStroke
+              const cx = memDV.getFloat32(off, true); off += 4;
+              const cy = memDV.getFloat32(off, true); off += 4;
+              const rad = memDV.getFloat32(off, true); off += 4;
+              const sw = memDV.getFloat32(off, true); off += 4;
+              const r = memU8[off++], g = memU8[off++], b = memU8[off++], a = memU8[off++];
+              if (rad > 0 && sw > 0 && a > 0) {
+                ctx.strokeStyle = rgbaCss(r, g, b, a);
+                ctx.lineWidth = sw;
+                ctx.beginPath();
+                ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+                ctx.stroke();
+              }
+              break;
+            }
+            case 6: { // LineSegment
+              const x0 = memDV.getFloat32(off, true); off += 4;
+              const y0 = memDV.getFloat32(off, true); off += 4;
+              const x1 = memDV.getFloat32(off, true); off += 4;
+              const y1 = memDV.getFloat32(off, true); off += 4;
+              const sw = memDV.getFloat32(off, true); off += 4;
+              const r = memU8[off++], g = memU8[off++], b = memU8[off++], a = memU8[off++];
+              if (sw > 0 && a > 0) {
+                ctx.strokeStyle = rgbaCss(r, g, b, a);
+                ctx.lineWidth = sw;
+                ctx.lineCap = "round";
+                ctx.beginPath();
+                ctx.moveTo(x0, y0);
+                ctx.lineTo(x1, y1);
+                ctx.stroke();
+              }
+              break;
+            }
+            case 7: { // Path (polyline or filled/stroked polygon)
+              const closed = memU8[off++] !== 0;
+              const count = memDV.getUint32(off, true); off += 4;
+              ctx.beginPath();
+              for (let i = 0; i < count; i++) {
+                const px = memDV.getFloat32(off, true); off += 4;
+                const py = memDV.getFloat32(off, true); off += 4;
+                if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+              }
+              if (closed) ctx.closePath();
+              const fr = memU8[off++], fg = memU8[off++], fb = memU8[off++], fa = memU8[off++];
+              const sw = memDV.getFloat32(off, true); off += 4;
+              const sr = memU8[off++], sg = memU8[off++], sb = memU8[off++], sa = memU8[off++];
+              if (fa > 0) {
+                ctx.fillStyle = rgbaCss(fr, fg, fb, fa);
+                ctx.fill();
+              }
+              if (sw > 0 && sa > 0) {
+                ctx.strokeStyle = rgbaCss(sr, sg, sb, sa);
+                ctx.lineWidth = sw;
+                ctx.lineJoin = "round";
+                ctx.lineCap = "round";
+                ctx.stroke();
+              }
+              break;
+            }
+            case 8: { // Mesh (triangles — e.g. dotted/dashed selection & connector meshes)
+              const texId = memDV.getUint32(off, true); off += 4;
+              const vLen = memDV.getUint32(off, true); off += 4;
+              const vBase = off;
+              off += vLen * 20;
+              const iLen = memDV.getUint32(off, true); off += 4;
+              if (texId !== 0 && textures.has(texId) && vLen === 4 && iLen === 6) {
+                // Tiled background quad mesh!
+                const tex = textures.get(texId);
+                const x0 = memDV.getFloat32(vBase, true);
+                const y0 = memDV.getFloat32(vBase + 4, true);
+                const x1 = memDV.getFloat32(vBase + 40, true);
+                const y1 = memDV.getFloat32(vBase + 44, true);
+                const u0 = memDV.getFloat32(vBase + 8, true);
+                const v0 = memDV.getFloat32(vBase + 12, true);
+                const u1 = memDV.getFloat32(vBase + 48, true);
+                const spanU = Math.max(0.001, u1 - u0);
+                const tileW = (x1 - x0) / spanU;
+                if (!tex.pattern) tex.pattern = ctx.createPattern(tex.canvas, "repeat");
+                if (tex.pattern && tileW > 2) {
+                  ctx.save();
+                  const scale = tileW / tex.w;
+                  ctx.translate(x0 - u0 * tileW, y0 - v0 * tileW);
+                  ctx.scale(scale, scale);
+                  ctx.fillStyle = tex.pattern;
+                  ctx.fillRect((u0 * tileW) / scale, (v0 * tileW) / scale, (x1 - x0) / scale, (y1 - y0) / scale);
+                  ctx.restore();
+                }
+                off += iLen * 4;
+              } else {
+                for (let t = 0; t + 2 < iLen; t += 3) {
+                  const i0 = memDV.getUint32(off + t * 4, true);
+                  const i1 = memDV.getUint32(off + (t + 1) * 4, true);
+                  const i2 = memDV.getUint32(off + (t + 2) * 4, true);
+                  const b0 = vBase + i0 * 20, b1 = vBase + i1 * 20, b2 = vBase + i2 * 20;
+                  const r = memU8[b0 + 16], g = memU8[b0 + 17], b = memU8[b0 + 18], a = memU8[b0 + 19];
+                  if (a > 0) {
+                    ctx.fillStyle = rgbaCss(r, g, b, a);
+                    ctx.beginPath();
+                    ctx.moveTo(memDV.getFloat32(b0, true), memDV.getFloat32(b0 + 4, true));
+                    ctx.lineTo(memDV.getFloat32(b1, true), memDV.getFloat32(b1 + 4, true));
+                    ctx.lineTo(memDV.getFloat32(b2, true), memDV.getFloat32(b2 + 4, true));
+                    ctx.closePath();
+                    ctx.fill();
+                  }
+                }
+                off += iLen * 4;
+              }
+              break;
+            }
+            case 9: { // Text
+              const tx = memDV.getFloat32(off, true); off += 4;
+              const ty = memDV.getFloat32(off, true); off += 4;
+              const fsize = memDV.getFloat32(off, true); off += 4;
+              const angle = memDV.getFloat32(off, true); off += 4;
+              const flags = memU8[off++];
+              const r = memU8[off++], g = memU8[off++], b = memU8[off++], a = memU8[off++];
+              const tLen = memDV.getUint32(off, true); off += 4;
+              const str = dec.decode(memU8.subarray(off, off + tLen));
+              off += tLen;
+              if (tLen > 0 && a > 0) {
+                const hAlign = flags & 3;
+                const vAlign = (flags >>> 2) & 3;
+                const isMono = (flags & 16) !== 0;
+                const isBold = (flags & 32) !== 0;
+                ctx.font = (isBold ? "600 " : "400 ") + fsize.toFixed(1) + "px " + (isMono ? "ui-monospace, SFMono-Regular, Menlo, monospace" : "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif");
+                ctx.fillStyle = rgbaCss(r, g, b, a);
+                ctx.textAlign = hAlign === 1 ? "center" : (hAlign === 2 ? "right" : "left");
+                ctx.textBaseline = vAlign === 1 ? "middle" : (vAlign === 2 ? "bottom" : "top");
+                if (Math.abs(angle) > 0.001) {
+                  ctx.save();
+                  ctx.translate(tx, ty);
+                  ctx.rotate(angle);
+                  ctx.fillText(str, 0, 0);
+                  ctx.restore();
+                } else {
+                  ctx.fillText(str, tx, ty);
+                }
+              }
+              break;
+            }
+            case 10: { // Image / Texture
+              const texId = memDV.getUint32(off, true); off += 4;
+              const x0 = memDV.getFloat32(off, true); off += 4;
+              const y0 = memDV.getFloat32(off, true); off += 4;
+              const x1 = memDV.getFloat32(off, true); off += 4;
+              const y1 = memDV.getFloat32(off, true); off += 4;
+              off += 16; // uv
+              const tr = memU8[off++], tg = memU8[off++], tb = memU8[off++], ta = memU8[off++];
+              const tex = textures.get(texId);
+              if (tex && x1 > x0 && y1 > y0 && ta > 0) {
+                const prevAlpha = ctx.globalAlpha;
+                ctx.globalAlpha = ta / 255;
+                ctx.drawImage(tex.canvas, x0, y0, x1 - x0, y1 - y0);
+                ctx.globalAlpha = prevAlpha;
+              }
+              break;
+            }
+            default:
+              off = end;
+              break;
+          }
+        }
+        if (clipOpen) ctx.restore();
+        ctx.restore();
+      }
+
+      function runFrame(nowMs) {
+        rafScheduled = false;
+        if (!wasm) return;
+        const dt = Math.min(0.1, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
+        lastFrameMs = nowMs;
+        const ptr = wasm.bohat_wasm_frame(cssW, cssH, nowMs / 1000, dt);
+        const len = wasm.bohat_wasm_frame_len();
+        const clear = wasm.bohat_wasm_clear_rgba();
+        renderBinaryCommands(ptr, len, clear);
+
+        const cIdx = wasm.bohat_wasm_cursor_icon();
+        const cStr = CURSORS[cIdx] || "default";
+        if (canvas.style.cursor !== cStr) canvas.style.cursor = cStr;
+
+        const wantsKb = wasm.bohat_wasm_wants_keyboard() !== 0;
+        if (wantsKb && document.activeElement !== ime) {
+          ime.value = "";
+          ime.focus({ preventScroll: true });
+        } else if (!wantsKb && document.activeElement === ime) {
+          ime.blur();
+          setTimeout(function() { syncViewport(false); }, 160);
+        }
+
+        if (wasm.bohat_wasm_needs_repaint() !== 0) {
+          scheduleFrame();
+        }
+      }
+
+      function modBits(e) {
+        return (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
+      }
+
+      function canvasCoords(clientX, clientY) {
+        const r = canvas.getBoundingClientRect();
+        return [clientX - r.left, clientY - r.top];
+      }
+
+      let lastClickMs = 0, lastClickX = -999, lastClickY = -999;
+      canvas.addEventListener("mousedown", function(e) {
+        if (!wasm) return;
+        const [x, y] = canvasCoords(e.clientX, e.clientY);
+        const now = performance.now();
+        const dbl = (e.button === 0 && (now - lastClickMs) < 360 && Math.hypot(x - lastClickX, y - lastClickY) < 12) ? 1 : 0;
+        if (e.button === 0) { lastClickMs = dbl ? 0 : now; lastClickX = x; lastClickY = y; }
+        wasm.bohat_wasm_on_pointer_button(x, y, e.button, 1, dbl, modBits(e));
+        scheduleFrame();
+      });
+      window.addEventListener("mousemove", function(e) {
+        if (!wasm) return;
+        const [x, y] = canvasCoords(e.clientX, e.clientY);
+        wasm.bohat_wasm_on_pointer_move(x, y, e.buttons || 0, modBits(e));
+        scheduleFrame();
+      }, { passive: true });
+      window.addEventListener("mouseup", function(e) {
+        if (!wasm) return;
+        const [x, y] = canvasCoords(e.clientX, e.clientY);
+        wasm.bohat_wasm_on_pointer_button(x, y, e.button, 0, 0, modBits(e));
+        scheduleFrame();
+      });
+      canvas.addEventListener("contextmenu", function(e) { e.preventDefault(); });
+
+      canvas.addEventListener("wheel", function(e) {
+        e.preventDefault();
+        if (!wasm) return;
+        let dx = -e.deltaX, dy = -e.deltaY;
+        if (e.deltaMode === 1) { dx *= 18; dy *= 18; }
+        let pinch = 1.0;
+        if (e.ctrlKey || e.metaKey) {
+          pinch = Math.exp(-e.deltaY * 0.0045);
+          dx = 0; dy = 0;
+        }
+        wasm.bohat_wasm_on_wheel(dx, dy, pinch, modBits(e));
+        scheduleFrame();
+      }, { passive: false });
+
+      // Multi-touch & single-finger touch handling
+      let prevPinchDist = 0, prevPinchCx = 0, prevPinchCy = 0, lastTapMs = 0, lastTapX = 0, lastTapY = 0;
+      canvas.addEventListener("touchstart", function(e) {
+        e.preventDefault();
+        if (!wasm) return;
+        const n = e.touches.length;
+        wasm.bohat_wasm_on_touch_gesture(n, 1.0, 0, 0);
+        if (n === 1) {
+          const [x, y] = canvasCoords(e.touches[0].clientX, e.touches[0].clientY);
+          const now = performance.now();
+          const dbl = ((now - lastTapMs) < 360 && Math.hypot(x - lastTapX, y - lastTapY) < 20) ? 1 : 0;
+          lastTapMs = dbl ? 0 : now; lastTapX = x; lastTapY = y;
+          wasm.bohat_wasm_on_pointer_move(x, y, 1, 0);
+          wasm.bohat_wasm_on_pointer_button(x, y, 0, 1, dbl, 0);
+        } else if (n >= 2) {
+          const [x0, y0] = canvasCoords(e.touches[0].clientX, e.touches[0].clientY);
+          const [x1, y1] = canvasCoords(e.touches[1].clientX, e.touches[1].clientY);
+          prevPinchDist = Math.hypot(x1 - x0, y1 - y0);
+          prevPinchCx = (x0 + x1) * 0.5; prevPinchCy = (y0 + y1) * 0.5;
+          wasm.bohat_wasm_on_pointer_button(prevPinchCx, prevPinchCy, 0, 0, 0, 0);
+        }
+        scheduleFrame();
+      }, { passive: false });
+
+      canvas.addEventListener("touchmove", function(e) {
+        e.preventDefault();
+        if (!wasm) return;
+        const n = e.touches.length;
+        if (n === 1) {
+          const [x, y] = canvasCoords(e.touches[0].clientX, e.touches[0].clientY);
+          wasm.bohat_wasm_on_touch_gesture(1, 1.0, 0, 0);
+          wasm.bohat_wasm_on_pointer_move(x, y, 1, 0);
+        } else if (n >= 2) {
+          const [x0, y0] = canvasCoords(e.touches[0].clientX, e.touches[0].clientY);
+          const [x1, y1] = canvasCoords(e.touches[1].clientX, e.touches[1].clientY);
+          const dist = Math.hypot(x1 - x0, y1 - y0);
+          const cx = (x0 + x1) * 0.5, cy = (y0 + y1) * 0.5;
+          const zoom = prevPinchDist > 4 ? (dist / prevPinchDist) : 1.0;
+          const dx = cx - prevPinchCx, dy = cy - prevPinchCy;
+          prevPinchDist = dist; prevPinchCx = cx; prevPinchCy = cy;
+          wasm.bohat_wasm_on_pointer_move(cx, cy, 0, 0);
+          wasm.bohat_wasm_on_touch_gesture(n, zoom, dx, dy);
+        }
+        scheduleFrame();
+      }, { passive: false });
+
+      canvas.addEventListener("touchend", function(e) {
+        e.preventDefault();
+        if (!wasm) return;
+        const n = e.touches.length;
+        wasm.bohat_wasm_on_touch_gesture(n, 1.0, 0, 0);
+        if (n === 0 && e.changedTouches.length > 0) {
+          const [x, y] = canvasCoords(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+          wasm.bohat_wasm_on_pointer_button(x, y, 0, 0, 0, 0);
+        }
+        scheduleFrame();
+      }, { passive: false });
+
+      window.addEventListener("keydown", function(e) {
+        if (!wasm) return;
+        const cmd = e.ctrlKey || e.metaKey;
+        if (cmd && e.key && e.key.toLowerCase() === "s") e.preventDefault();
+        wasm.bohat_wasm_on_key(e.keyCode || 0, 1, modBits(e));
+        if (!cmd && !e.altKey && e.key && e.key.length === 1 && document.activeElement !== ime) {
+          const a = allocStr(e.key);
+          wasm.bohat_wasm_on_text(a.ptr, a.len);
+          wasm.bohat_wasm_dealloc(a.ptr, a.len);
+        }
+        scheduleFrame();
+      }, true);
+
+      window.addEventListener("keyup", function(e) {
+        if (!wasm) return;
+        wasm.bohat_wasm_on_key(e.keyCode || 0, 0, modBits(e));
+        scheduleFrame();
+      }, true);
+
+      ime.addEventListener("input", function() {
+        if (!wasm || !ime.value) return;
+        const a = allocStr(ime.value);
+        wasm.bohat_wasm_on_text(a.ptr, a.len);
+        wasm.bohat_wasm_dealloc(a.ptr, a.len);
+        ime.value = "";
+        scheduleFrame();
+      });
+
+      window.addEventListener("copy", function() {
+        if (!wasm) return;
+        wasm.bohat_wasm_on_clipboard_action(0, 0, 0);
+        scheduleFrame();
+      });
+      window.addEventListener("cut", function() {
+        if (!wasm) return;
+        wasm.bohat_wasm_on_clipboard_action(1, 0, 0);
+        scheduleFrame();
+      });
+      window.addEventListener("paste", function(e) {
+        if (!wasm || !e.clipboardData) return;
+        const txt = e.clipboardData.getData("text/plain");
+        if (txt) {
+          const a = allocStr(txt);
+          wasm.bohat_wasm_on_clipboard_action(2, a.ptr, a.len);
+          wasm.bohat_wasm_dealloc(a.ptr, a.len);
+          scheduleFrame();
+        }
+      });
+
+      function decodeAnyImageToPngBytes(file, cb) {
+        if (file.type === "image/png") {
+          file.arrayBuffer().then(function(ab) { cb(new Uint8Array(ab)); });
+          return;
+        }
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = function() {
+          const oc = document.createElement("canvas");
+          oc.width = img.naturalWidth || img.width || 1;
+          oc.height = img.naturalHeight || img.height || 1;
+          oc.getContext("2d").drawImage(img, 0, 0);
+          URL.revokeObjectURL(url);
+          oc.toBlob(function(blob) {
+            if (blob) blob.arrayBuffer().then(function(ab) { cb(new Uint8Array(ab)); });
+          }, "image/png");
+        };
+        img.onerror = function() { URL.revokeObjectURL(url); };
+        img.src = url;
+      }
+
+      window.addEventListener("dragover", function(e) { e.preventDefault(); });
+      window.addEventListener("drop", function(e) {
+        e.preventDefault();
+        if (!wasm || !e.dataTransfer || !e.dataTransfer.files.length) return;
+        const file = e.dataTransfer.files[0];
+        if (file.type.startsWith("image/")) {
+          decodeAnyImageToPngBytes(file, function(u8) {
+            const na = allocStr(file.name);
+            const da = allocBytes(u8);
+            wasm.bohat_wasm_on_file_picked(1, 0, 0, na.ptr, na.len, da.ptr, da.len);
+            wasm.bohat_wasm_dealloc(na.ptr, na.len);
+            wasm.bohat_wasm_dealloc(da.ptr, da.len);
+            scheduleFrame();
+          });
+        } else {
+          file.arrayBuffer().then(function(ab) {
+            const na = allocStr(file.name);
+            const da = allocBytes(new Uint8Array(ab));
+            wasm.bohat_wasm_on_file_picked(0, 0, 0, na.ptr, na.len, da.ptr, da.len);
+            wasm.bohat_wasm_dealloc(na.ptr, na.len);
+            wasm.bohat_wasm_dealloc(da.ptr, da.len);
+            scheduleFrame();
+          });
+        }
+      });
+
+      const env = {
+        bohat_js_now_ms: function() { return Date.now(); },
+        bohat_js_random_u32: function() {
+          const a = new Uint32Array(1);
+          crypto.getRandomValues(a);
+          return a[0];
+        },
+        bohat_js_get_location_info: function(ptr, cap) {
+          const s = window.location.protocol + "|" + window.location.host + "|" + (window.location.search || "");
+          const bytes = enc.encode(s);
+          const n = Math.min(bytes.length, cap);
+          refreshViews();
+          memU8.set(bytes.subarray(0, n), ptr);
+          return n;
+        },
+        bohat_js_navigate: function(ptr, len) {
+          window.location.href = readStr(ptr, len);
+        },
+        bohat_js_download: function(nPtr, nLen, mPtr, mLen, dPtr, dLen) {
+          const name = readStr(nPtr, nLen);
+          const mime = readStr(mPtr, mLen);
+          refreshViews();
+          const copy = memU8.slice(dPtr, dPtr + dLen);
+          const blob = new Blob([copy], { type: mime });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url; a.download = name; a.click();
+          setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+        },
+        bohat_js_copy_text: function(ptr, len) {
+          const txt = readStr(ptr, len);
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(txt).catch(function() {});
+          }
+        },
+        bohat_js_copy_png: function(ptr, len) {
+          refreshViews();
+          const copy = memU8.slice(ptr, ptr + len);
+          let bin = "";
+          for (let i = 0; i < copy.length; i++) bin += String.fromCharCode(copy[i]);
+          const dataUrl = "data:image/png;base64," + btoa(bin);
+          const html = '<img src="' + dataUrl + '" alt="Bohat Draw Diagram"/>';
+          if (navigator.clipboard && window.ClipboardItem) {
+            const pngBlob = new Blob([copy], { type: "image/png" });
+            const htmlBlob = new Blob([html], { type: "text/html" });
+            navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob, "text/html": htmlBlob })]).catch(function() {
+              navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]).catch(function() {});
+            });
+          }
+        },
+        bohat_js_pick_file: function(kind, targetLo, targetHi) {
+          const input = document.createElement("input");
+          input.type = "file";
+          input.accept = kind === 1 ? "image/*" : ".json,.bohat.json,.drawio,.xml,application/json,text/xml";
+          input.onchange = function() {
+            const file = input.files && input.files[0];
+            if (!file) return;
+            if (kind === 1) {
+              decodeAnyImageToPngBytes(file, function(u8) {
+                const na = allocStr(file.name);
+                const da = allocBytes(u8);
+                wasm.bohat_wasm_on_file_picked(1, targetLo, targetHi, na.ptr, na.len, da.ptr, da.len);
+                wasm.bohat_wasm_dealloc(na.ptr, na.len);
+                wasm.bohat_wasm_dealloc(da.ptr, da.len);
+                scheduleFrame();
+              });
+            } else {
+              file.arrayBuffer().then(function(ab) {
+                const na = allocStr(file.name);
+                const da = allocBytes(new Uint8Array(ab));
+                wasm.bohat_wasm_on_file_picked(0, 0, 0, na.ptr, na.len, da.ptr, da.len);
+                wasm.bohat_wasm_dealloc(na.ptr, na.len);
+                wasm.bohat_wasm_dealloc(da.ptr, da.len);
+                scheduleFrame();
+              });
+            }
+          };
+          input.click();
+        },
+        bohat_js_storage_set: function(kPtr, kLen, vPtr, vLen) {
+          try { localStorage.setItem(readStr(kPtr, kLen), readStr(vPtr, vLen)); } catch (_) {}
+        },
+        bohat_js_storage_get: function(kPtr, kLen, outPtr, outCap) {
+          try {
+            const val = localStorage.getItem(readStr(kPtr, kLen));
+            if (val === null) return -1;
+            const bytes = enc.encode(val);
+            if (bytes.length <= outCap) {
+              refreshViews();
+              memU8.set(bytes, outPtr);
+            }
+            return bytes.length;
+          } catch (_) { return -1; }
+        },
+        bohat_js_storage_remove: function(kPtr, kLen) {
+          try { localStorage.removeItem(readStr(kPtr, kLen)); } catch (_) {}
+        },
+        bohat_js_set_dirty: function(d) { window.__bohatDirty = !!d; },
+        bohat_js_hide_splash: function() {
+          const el = document.getElementById("bohat_splash");
+          if (el && !el.classList.contains("hidden")) {
+            el.classList.add("hidden");
+            setTimeout(function() { if (el.parentNode) el.parentNode.removeChild(el); }, 260);
+          }
+        },
+        bohat_js_http_fetch: function(reqId, mPtr, mLen, uPtr, uLen, bPtr, bLen) {
+          const method = readStr(mPtr, mLen);
+          const url = readStr(uPtr, uLen);
+          const opts = { method: method, credentials: "include", mode: "same-origin" };
+          if (bLen > 0 && bPtr !== 0) {
+            opts.body = readStr(bPtr, bLen);
+            opts.headers = { "Content-Type": "application/json" };
+          }
+          fetch(url, opts).then(function(resp) {
+            return resp.text().then(function(txt) { return { status: resp.status, txt: txt }; });
+          }).catch(function(err) {
+            return { status: 0, txt: String(err) };
+          }).then(function(res) {
+            if (!wasm) return;
+            const a = allocStr(res.txt);
+            wasm.bohat_wasm_on_http_done(reqId, res.status, a.ptr, a.len);
+            wasm.bohat_wasm_dealloc(a.ptr, a.len);
+            scheduleFrame();
+          });
+        },
+        bohat_js_ws_connect: function(wsId, uPtr, uLen) {
+          try {
+            const ws = new WebSocket(readStr(uPtr, uLen));
+            sockets.set(wsId, ws);
+            ws.onopen = function() {
+              if (!wasm) return;
+              wasm.bohat_wasm_on_ws_event(wsId, 1, 0, 0);
+              scheduleFrame();
+            };
+            ws.onmessage = function(ev) {
+              if (!wasm || typeof ev.data !== "string") return;
+              const a = allocStr(ev.data);
+              wasm.bohat_wasm_on_ws_event(wsId, 2, a.ptr, a.len);
+              wasm.bohat_wasm_dealloc(a.ptr, a.len);
+              scheduleFrame();
+            };
+            ws.onclose = ws.onerror = function() {
+              if (!wasm) return;
+              wasm.bohat_wasm_on_ws_event(wsId, 3, 0, 0);
+              scheduleFrame();
+            };
+          } catch (_) {}
+        },
+        bohat_js_ws_send: function(wsId, ptr, len) {
+          const ws = sockets.get(wsId);
+          if (ws && ws.readyState === 1) ws.send(readStr(ptr, len));
+        },
+        bohat_js_ws_close: function(wsId) {
+          const ws = sockets.get(wsId);
+          if (ws) { sockets.delete(wsId); try { ws.close(); } catch (_) {} }
+        },
+        bohat_js_upload_texture: function(texId, w, h, ptr, len) {
+          refreshViews();
+          const clamped = new Uint8ClampedArray(memU8.slice(ptr, ptr + len));
+          const oc = document.createElement("canvas");
+          oc.width = w; oc.height = h;
+          oc.getContext("2d").putImageData(new ImageData(clamped, w, h), 0, 0);
+          textures.set(texId, { canvas: oc, w: w, h: h, pattern: null });
+        }
+      };
+
+      syncViewport(true);
+      const wasmFetch = fetch("/bohat_draw_wasm.wasm", { cache: "no-cache" });
+      (WebAssembly.instantiateStreaming
+        ? WebAssembly.instantiateStreaming(wasmFetch, { env: env })
+        : wasmFetch.then(function(r) { return r.arrayBuffer(); }).then(function(ab) { return WebAssembly.instantiate(ab, { env: env }); })
+      ).then(function(res) {
+        wasm = res.instance.exports;
+        syncViewport(true);
+        wasm.bohat_wasm_init(cssW, cssH);
+        scheduleFrame();
+      }).catch(function(err) {
+        console.error("Failed to load Bohat Draw WASM:", err);
+      });
+    })();
+  </script>
 </body>
 </html>

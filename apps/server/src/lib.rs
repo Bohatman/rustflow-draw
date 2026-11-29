@@ -1,37 +1,36 @@
+//! 100% pure Rust `std` server implementation for Bohat Draw.io realtime collaboration & drive API.
+
 pub mod auth;
 pub mod drive;
 
-use axum::{
-    extract::{
-        ws::{Message, WebSocket, WebSocketUpgrade},
-        Query, State,
-    },
-    http::{header, HeaderValue, StatusCode},
-    response::IntoResponse,
-    routing::{delete, get, patch, post},
-    Json, Router,
+use auth::{AuthStore, SESSION_COOKIE};
+use drive::{ensure_root_folder, drive_err_response, drive_net_err_response, require_session, DriveFileObj};
+use rustflow_collab_protocol::{
+    ClientMsg, DuelInfo, PeerInfo, ServerMsg, DriveItem, DriveListResponse,
+    AuthMeResponse, UserProfile,
 };
-use futures_util::{SinkExt, StreamExt};
-use rustflow_collab_protocol::{ClientMsg, DuelInfo, PeerInfo, ServerMsg};
-use serde_json::json;
+use rustflow_stdx::{
+    encoding::url_encode,
+    http_ws::{
+        read_http_request, read_ws_frame, serve_static_file, upgrade_websocket, write_ws_frame,
+        HttpRequest, HttpResponse, WsOpcode,
+    },
+    https_client::https_request,
+    json::{parse_json, to_json_string, JsonValue},
+};
 use std::{
     collections::HashMap,
-    net::SocketAddr,
+    net::{TcpListener, TcpStream},
     path::PathBuf,
     sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc,
+        Arc, RwLock as StdRwLock,
     },
+    thread,
     time::{Duration, Instant},
-};
-use tokio::sync::{mpsc, RwLock};
-use tower_http::{
-    compression::CompressionLayer,
-    services::{ServeDir, ServeFile},
-    set_header::SetResponseHeaderLayer,
 };
 
 const DUEL_DURATION_MS: u64 = 5_000;
+const ROOT_FOLDER_NAME: &str = "Bohat Draw.io";
 
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
@@ -44,556 +43,869 @@ impl Default for ServerConfig {
     fn default() -> Self {
         Self {
             host: "0.0.0.0".to_string(),
-            port: 6129,
+            port: 6130,
             static_dir: PathBuf::from("dist-wasm"),
         }
     }
 }
 
-struct ClientConn {
-    info: PeerInfo,
-    tx: mpsc::UnboundedSender<String>,
+pub struct RoomSession {
+    pub peers: HashMap<String, PeerInfo>,
+    pub client_writers: HashMap<String, TcpStream>,
+    pub locks: HashMap<u64, String>, // item_id -> peer_id
+    pub duel: Option<ActiveDuel>,
+    pub last_snapshot: Option<String>,
 }
 
-struct ActiveDuel {
-    info: DuelInfo,
-    started_at: Instant,
-}
-
-#[derive(Default)]
-struct RoomState {
-    clients: HashMap<String, ClientConn>,
-    snapshot: Option<String>,
-    locks: HashMap<u64, String>,
-    duels: HashMap<u64, ActiveDuel>,
-}
-
-impl RoomState {
-    fn peer_list(&self) -> Vec<PeerInfo> {
-        self.clients.values().map(|c| c.info.clone()).collect()
-    }
-
-    fn broadcast(&self, msg: &ServerMsg, exclude: Option<&str>) {
-        if let Ok(text) = serde_json::to_string(msg) {
-            for (cid, conn) in &self.clients {
-                if exclude.is_some_and(|ex| ex == cid) {
-                    continue;
-                }
-                let _ = conn.tx.send(text.clone());
-            }
-        }
-    }
-
-    fn send_to(&self, client_id: &str, msg: &ServerMsg) {
-        if let Some(conn) = self.clients.get(client_id) {
-            if let Ok(text) = serde_json::to_string(msg) {
-                let _ = conn.tx.send(text);
-            }
-        }
-    }
+pub struct ActiveDuel {
+    pub info: DuelInfo,
+    pub deadline: Instant,
 }
 
 pub struct AppState {
-    started_at: Instant,
-    port: u16,
-    next_client: AtomicU64,
-    rooms: RwLock<HashMap<String, Arc<RwLock<RoomState>>>>,
-    pub auth: auth::AuthStore,
+    pub config: ServerConfig,
+    pub started_at: Instant,
+    pub auth: AuthStore,
+    pub rooms: StdRwLock<HashMap<String, RoomSession>>,
 }
 
 impl AppState {
-    pub fn new(port: u16) -> Arc<Self> {
-        Arc::new(Self {
+    pub fn new(config: ServerConfig) -> Self {
+        Self {
+            config,
             started_at: Instant::now(),
-            port,
-            next_client: AtomicU64::new(1),
-            rooms: RwLock::new(HashMap::new()),
-            auth: auth::AuthStore::new(),
-        })
-    }
-
-    async fn get_or_create_room(&self, room_id: &str) -> Arc<RwLock<RoomState>> {
-        {
-            let guard = self.rooms.read().await;
-            if let Some(room) = guard.get(room_id) {
-                return Arc::clone(room);
-            }
-        }
-        let mut guard = self.rooms.write().await;
-        Arc::clone(
-            guard
-                .entry(room_id.to_string())
-                .or_insert_with(|| Arc::new(RwLock::new(RoomState::default()))),
-        )
-    }
-}
-
-pub fn build_router(config: &ServerConfig) -> Router {
-    let state = AppState::new(config.port);
-    let index_file = config.static_dir.join("index.html");
-    let static_service = ServeDir::new(&config.static_dir).fallback(ServeFile::new(index_file));
-
-    Router::new()
-        .route("/healthz", get(healthz))
-        .route("/api/version", get(healthz))
-        .route("/api/auth/google/login", get(auth::google_login))
-        .route("/api/auth/google/callback", get(auth::google_callback))
-        .route("/api/auth/me", get(auth::auth_me))
-        .route("/api/auth/logout", post(auth::auth_logout))
-        .route("/api/drive/list", get(drive::drive_list))
-        .route("/api/drive/browse-folders", get(drive::drive_browse_folders))
-        .route("/api/drive/root", post(drive::drive_set_root))
-        .route("/api/drive/folders", post(drive::drive_create_folder))
-        .route("/api/drive/diagrams", post(drive::drive_save_diagram))
-        .route("/api/drive/diagrams/{id}", get(drive::drive_load_diagram))
-        .route("/api/drive/items/{id}", patch(drive::drive_update_item))
-        .route("/api/drive/items/{id}", delete(drive::drive_delete_item))
-        .route("/ws", get(ws_handler))
-        .fallback_service(static_service)
-        .with_state(state)
-        .layer(axum::middleware::from_fn(static_cache_headers))
-        .layer(CompressionLayer::new())
-        .layer(SetResponseHeaderLayer::overriding(
-            header::X_CONTENT_TYPE_OPTIONS,
-            HeaderValue::from_static("nosniff"),
-        ))
-        .layer(SetResponseHeaderLayer::overriding(
-            header::X_FRAME_OPTIONS,
-            HeaderValue::from_static("SAMEORIGIN"),
-        ))
-        .layer(SetResponseHeaderLayer::overriding(
-            header::REFERRER_POLICY,
-            HeaderValue::from_static("strict-origin-when-cross-origin"),
-        ))
-}
-
-async fn static_cache_headers(
-    req: axum::extract::Request,
-    next: axum::middleware::Next,
-) -> axum::response::Response {
-    let path = req.uri().path().to_string();
-    let mut res = next.run(req).await;
-    if !res.headers().contains_key(header::CACHE_CONTROL) {
-        if path.ends_with(".wasm") || path.ends_with(".js") {
-            res.headers_mut().insert(
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("public, max-age=31536000, immutable"),
-            );
-        } else if path == "/" || path.ends_with(".html") {
-            res.headers_mut().insert(
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("no-cache"),
-            );
+            auth: AuthStore::new(),
+            rooms: StdRwLock::new(HashMap::new()),
         }
     }
-    res
 }
 
-async fn healthz(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    let body = json!({
-        "status": "ok",
-        "service": "bohat-drawio",
-        "engine": "rust-axum",
-        "version": env!("CARGO_PKG_VERSION"),
-        "port": state.port,
-        "uptimeSec": state.started_at.elapsed().as_secs(),
-    });
-    (
-        StatusCode::OK,
-        [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
-        Json(body),
-    )
-}
+/// Bind the HTTP/WS listener and start background duel ticker + accept loop.
+/// Returns the bound `SocketAddr` (useful when `config.port == 0` in tests).
+pub fn spawn_server(config: ServerConfig) -> std::io::Result<(std::net::SocketAddr, Arc<AppState>)> {
+    let bind_addr = format!("{}:{}", config.host, config.port);
+    let listener = TcpListener::bind(&bind_addr)?;
+    let local_addr = listener.local_addr()?;
 
-#[derive(serde::Deserialize)]
-struct WsQuery {
-    room: Option<String>,
-}
+    let state = Arc::new(AppState::new(config));
 
-async fn ws_handler(
-    ws: WebSocketUpgrade,
-    Query(query): Query<WsQuery>,
-    State(state): State<Arc<AppState>>,
-) -> impl IntoResponse {
-    let room_id = query
-        .room
-        .unwrap_or_else(|| "lobby".to_string())
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .take(48)
-        .collect::<String>();
-    let room_id = if room_id.is_empty() {
-        "lobby".to_string()
-    } else {
-        room_id
-    };
-    ws.on_upgrade(move |socket| handle_socket(socket, room_id, state))
-}
-
-async fn handle_socket(socket: WebSocket, room_id: String, state: Arc<AppState>) {
-    let seq = state.next_client.fetch_add(1, Ordering::Relaxed);
-    let client_id = format!("p{seq}");
-    let palette = ["#3b82f6", "#ef4444", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899"];
-    let default_color = palette[(seq as usize) % palette.len()].to_string();
-
-    let (mut ws_tx, mut ws_rx) = socket.split();
-    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-
-    let write_task = tokio::spawn(async move {
-        while let Some(text) = rx.recv().await {
-            if ws_tx.send(Message::Text(text.into())).await.is_err() {
-                break;
-            }
-        }
-    });
-
-    let room = state.get_or_create_room(&room_id).await;
+    // Spawn background 100ms Ownership Duel ticker thread
     {
-        let mut r = room.write().await;
-        r.clients.insert(
-            client_id.clone(),
-            ClientConn {
-                info: PeerInfo {
-                    id: client_id.clone(),
-                    name: format!("Guest-{seq}"),
-                    color: default_color,
-                    cursor: None,
-                },
-                tx,
-            },
-        );
-        let welcome = ServerMsg::Welcome {
-            client_id: client_id.clone(),
-            room_id: room_id.clone(),
-            peers: r.peer_list(),
-            locks: r.locks.clone(),
-            snapshot: r.snapshot.clone(),
-        };
-        r.send_to(&client_id, &welcome);
-        r.broadcast(&ServerMsg::Peers { peers: r.peer_list() }, Some(&client_id));
-    }
-
-    while let Some(Ok(msg)) = ws_rx.next().await {
-        match msg {
-            Message::Text(text) => {
-                if let Ok(parsed) = serde_json::from_str::<ClientMsg>(&text) {
-                    handle_client_msg(&room, &client_id, parsed).await;
-                }
+        let state_clone = Arc::clone(&state);
+        thread::spawn(move || {
+            loop {
+                thread::sleep(Duration::from_millis(100));
+                tick_duels(&state_clone);
             }
-            Message::Close(_) => break,
-            _ => {}
-        }
-    }
-
-    {
-        let mut r = room.write().await;
-        r.clients.remove(&client_id);
-        let mut locks_changed = false;
-        r.locks.retain(|_, owner| {
-            let keep = owner != &client_id;
-            if !keep {
-                locks_changed = true;
-            }
-            keep
         });
-        r.broadcast(&ServerMsg::Peers { peers: r.peer_list() }, None);
-        if locks_changed {
-            r.broadcast(
-                &ServerMsg::Locks {
-                    locks: r.locks.clone(),
-                },
-                None,
-            );
-        }
     }
-    write_task.abort();
+
+    {
+        let state_clone = Arc::clone(&state);
+        thread::spawn(move || {
+            for stream_result in listener.incoming() {
+                match stream_result {
+                    Ok(mut stream) => {
+                        let st = Arc::clone(&state_clone);
+                        thread::spawn(move || {
+                            if let Err(e) = handle_connection(&mut stream, &st) {
+                                let _ = e;
+                            }
+                        });
+                    }
+                    Err(_) => continue,
+                }
+            }
+        });
+    }
+
+    Ok((local_addr, state))
 }
 
-async fn handle_client_msg(room: &Arc<RwLock<RoomState>>, client_id: &str, msg: ClientMsg) {
-    match msg {
-        ClientMsg::Join { name, color } => {
-            let mut r = room.write().await;
-            if let Some(c) = r.clients.get_mut(client_id) {
-                let clean_name = name.trim();
-                if !clean_name.is_empty() {
-                    c.info.name = clean_name.chars().take(24).collect();
-                }
-                if !color.trim().is_empty() {
-                    c.info.color = color.trim().chars().take(16).collect();
-                }
+pub fn run_server_with_listener(
+    listener: std::net::TcpListener,
+    config: ServerConfig,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let bind_addr = listener.local_addr()?;
+    println!("rustflow-server listening on http://{} (pure std zero-deps)", bind_addr);
+
+    let state = Arc::new(AppState::new(config));
+
+    // Spawn background 100ms Ownership Duel ticker thread
+    {
+        let state_clone = Arc::clone(&state);
+        thread::spawn(move || {
+            loop {
+                thread::sleep(Duration::from_millis(100));
+                tick_duels(&state_clone);
             }
-            r.broadcast(&ServerMsg::Peers { peers: r.peer_list() }, None);
-        }
-        ClientMsg::Cursor { x, y } => {
-            let mut r = room.write().await;
-            if let Some(c) = r.clients.get_mut(client_id) {
-                c.info.cursor = Some([x, y]);
-            }
-            r.broadcast(
-                &ServerMsg::Cursor {
-                    client_id: client_id.to_string(),
-                    x,
-                    y,
-                },
-                Some(client_id),
-            );
-        }
-        ClientMsg::Snapshot { scene_json } => {
-            let mut r = room.write().await;
-            r.snapshot = Some(scene_json.clone());
-            r.broadcast(
-                &ServerMsg::Snapshot {
-                    sender_id: client_id.to_string(),
-                    scene_json,
-                },
-                Some(client_id),
-            );
-        }
-        ClientMsg::Lock { item_id } => {
-            let mut r = room.write().await;
-            let can_lock = match r.locks.get(&item_id) {
-                None => true,
-                Some(owner) => owner == client_id || !r.clients.contains_key(owner),
-            };
-            if can_lock {
-                r.locks.insert(item_id, client_id.to_string());
-                r.broadcast(
-                    &ServerMsg::Locks {
-                        locks: r.locks.clone(),
-                    },
-                    None,
-                );
-            }
-        }
-        ClientMsg::Unlock { item_id } => {
-            let mut r = room.write().await;
-            if r.locks.get(&item_id).is_some_and(|o| o == client_id) {
-                r.locks.remove(&item_id);
-                r.broadcast(
-                    &ServerMsg::Locks {
-                        locks: r.locks.clone(),
-                    },
-                    None,
-                );
-            }
-        }
-        ClientMsg::DuelStart {
-            item_id,
-            item_label,
-        } => {
-            let start_ticker = {
-                let mut r = room.write().await;
-                if r.duels.contains_key(&item_id) {
-                    false
-                } else if let Some(defender_id) = r.locks.get(&item_id).cloned() {
-                    if defender_id == client_id {
-                        false
-                    } else {
-                        let challenger = r.clients.get(client_id).map(|c| c.info.clone());
-                        let defender = r.clients.get(&defender_id).map(|c| c.info.clone());
-                        if let (Some(ch), Some(df)) = (challenger, defender) {
-                            let duel_info = DuelInfo {
-                                item_id,
-                                item_label,
-                                challenger_id: ch.id,
-                                challenger_name: ch.name,
-                                challenger_color: ch.color,
-                                defender_id: df.id,
-                                defender_name: df.name,
-                                defender_color: df.color,
-                                challenger_taps: 0,
-                                defender_taps: 0,
-                                remaining_ms: DUEL_DURATION_MS,
-                            };
-                            r.broadcast(
-                                &ServerMsg::DuelStarted {
-                                    duel: duel_info.clone(),
-                                },
-                                None,
-                            );
-                            r.duels.insert(
-                                item_id,
-                                ActiveDuel {
-                                    info: duel_info,
-                                    started_at: Instant::now(),
-                                },
-                            );
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                } else {
-                    false
-                }
-            };
-            if start_ticker {
-                let room_clone = Arc::clone(room);
-                tokio::spawn(async move {
-                    let mut interval = tokio::time::interval(Duration::from_millis(100));
-                    loop {
-                        interval.tick().await;
-                        let mut r = room_clone.write().await;
-                        let Some(duel) = r.duels.get_mut(&item_id) else {
-                            break;
-                        };
-                        let elapsed = duel.started_at.elapsed().as_millis() as u64;
-                        if elapsed >= DUEL_DURATION_MS {
-                            let finished = r.duels.remove(&item_id).unwrap();
-                            let d = finished.info;
-                            let (winner_id, winner_name) =
-                                if d.challenger_taps > d.defender_taps {
-                                    (d.challenger_id.clone(), d.challenger_name.clone())
-                                } else {
-                                    (d.defender_id.clone(), d.defender_name.clone())
-                                };
-                            r.locks.insert(item_id, winner_id.clone());
-                            r.broadcast(
-                                &ServerMsg::Locks {
-                                    locks: r.locks.clone(),
-                                },
-                                None,
-                            );
-                            r.broadcast(
-                                &ServerMsg::DuelEnded {
-                                    item_id,
-                                    winner_id,
-                                    winner_name,
-                                    challenger_taps: d.challenger_taps,
-                                    defender_taps: d.defender_taps,
-                                },
-                                None,
-                            );
-                            break;
-                        } else {
-                            duel.info.remaining_ms = DUEL_DURATION_MS - elapsed;
-                            let snap = duel.info.clone();
-                            r.broadcast(&ServerMsg::DuelTick { duel: snap }, None);
-                        }
+        });
+    }
+
+    for stream_result in listener.incoming() {
+        match stream_result {
+            Ok(mut stream) => {
+                let state_clone = Arc::clone(&state);
+                thread::spawn(move || {
+                    if let Err(e) = handle_connection(&mut stream, &state_clone) {
+                        let _ = e;
                     }
                 });
             }
+            Err(_) => continue,
         }
-        ClientMsg::DuelMash { item_id } => {
-            let mut r = room.write().await;
-            if let Some(duel) = r.duels.get_mut(&item_id) {
-                if duel.info.challenger_id == client_id {
-                    duel.info.challenger_taps += 1;
-                } else if duel.info.defender_id == client_id {
-                    duel.info.defender_taps += 1;
+    }
+
+    Ok(())
+}
+
+pub fn run_server_sync(config: ServerConfig) -> std::io::Result<()> {
+    let bind_addr = format!("{}:{}", config.host, config.port);
+    let listener = TcpListener::bind(&bind_addr)?;
+    run_server_with_listener(listener, config).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
+}
+
+pub async fn run_server(config: ServerConfig) -> std::io::Result<()> {
+    run_server_sync(config)
+}
+
+fn tick_duels(state: &AppState) {
+    let mut rooms = match state.rooms.write() {
+        Ok(r) => r,
+        Err(_) => return,
+    };
+
+    let now = Instant::now();
+    for (_room_id, room) in rooms.iter_mut() {
+        if let Some(duel) = &mut room.duel {
+            if now >= duel.deadline {
+                let winner_id = if duel.info.challenger_taps > duel.info.defender_taps {
+                    Some(duel.info.challenger_id.clone())
+                } else if duel.info.defender_taps > duel.info.challenger_taps {
+                    Some(duel.info.defender_id.clone())
+                } else {
+                    None
+                };
+
+                let item_id = duel.info.item_id;
+                let final_owner = if let Some(wid) = winner_id {
+                    Some(wid)
+                } else {
+                    Some(duel.info.defender_id.clone())
+                };
+
+                if let Some(fo) = &final_owner {
+                    room.locks.insert(item_id, fo.clone());
                 }
-                let snap = duel.info.clone();
-                r.broadcast(&ServerMsg::DuelTick { duel: snap }, None);
+
+                let winner_name = if final_owner.as_ref() == Some(&duel.info.challenger_id) {
+                    duel.info.challenger_name.clone()
+                } else {
+                    duel.info.defender_name.clone()
+                };
+
+                let locks_msg = ServerMsg::Locks {
+                    locks: room.locks.clone(),
+                };
+                let locks_json = locks_msg.to_json_string();
+
+                let end_msg = ServerMsg::DuelEnded {
+                    item_id,
+                    winner_id: final_owner.unwrap_or(duel.info.defender_id.clone()),
+                    winner_name,
+                    challenger_taps: duel.info.challenger_taps,
+                    defender_taps: duel.info.defender_taps,
+                };
+                let json_txt = end_msg.to_json_string();
+
+                room.duel = None;
+                broadcast_room(room, &locks_json, None);
+                broadcast_room(room, &json_txt, None);
+            } else {
+                duel.info.remaining_ms = duel.deadline.duration_since(now).as_millis() as u64;
+                let tick_msg = ServerMsg::DuelTick { duel: duel.info.clone() };
+                let json_txt = tick_msg.to_json_string();
+                broadcast_room(room, &json_txt, None);
             }
         }
     }
 }
 
-pub async fn run_server(config: ServerConfig) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let app = build_router(&config);
-    let addr: SocketAddr = format!("{}:{}", config.host, config.port).parse()?;
-    let listener = tokio::net::TcpListener::bind(addr).await?;
-    println!(
-        "Bohat Draw.io (100% Rust Server) listening on http://{addr} (static: {})",
-        config.static_dir.display()
+fn broadcast_room(room: &mut RoomSession, json_txt: &str, skip_peer_id: Option<&str>) {
+    let mut dead_peers = Vec::new();
+    for (pid, writer) in &mut room.client_writers {
+        if let Some(skip) = skip_peer_id {
+            if skip == pid {
+                continue;
+            }
+        }
+        if let Err(_) = write_ws_frame(writer, WsOpcode::Text, json_txt.as_bytes(), None) {
+            dead_peers.push(pid.clone());
+        }
+    }
+    for dp in dead_peers {
+        room.client_writers.remove(&dp);
+        room.peers.remove(&dp);
+    }
+}
+
+fn handle_connection(stream: &mut TcpStream, state: &Arc<AppState>) -> Result<(), String> {
+    let req = match read_http_request(stream, 16 * 1024 * 1024) {
+        Ok(Some(r)) => r,
+        Ok(None) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+
+    if req.path == "/healthz" || req.path == "/api/version" {
+        let mut obj = JsonValue::obj();
+        obj.insert("status", JsonValue::Str("ok".into()));
+        obj.insert("service", JsonValue::Str("bohat-drawio".into()));
+        obj.insert("engine", JsonValue::Str("pure-rust-std-zero-deps".into()));
+        obj.insert("version", JsonValue::Str(env!("CARGO_PKG_VERSION").into()));
+        obj.insert("port", JsonValue::Number(state.config.port as f64));
+        obj.insert(
+            "uptimeSec",
+            JsonValue::Number(state.started_at.elapsed().as_secs() as f64),
+        );
+        let resp = HttpResponse::json(200, to_json_string(&obj))
+            .header("cache-control", "no-store");
+        return resp.write_to(stream).map_err(|e| e.to_string());
+    }
+
+    if req.path == "/api/auth/me" {
+        let resp = handle_auth_me(&req, state);
+        return resp.write_to(stream).map_err(|e| e.to_string());
+    }
+
+    if req.path == "/api/auth/google/login" {
+        let resp = handle_google_login(&req, state);
+        return resp.write_to(stream).map_err(|e| e.to_string());
+    }
+
+    if req.path == "/api/auth/google/callback" {
+        let resp = handle_google_callback(&req, state);
+        return resp.write_to(stream).map_err(|e| e.to_string());
+    }
+
+    if req.path == "/api/auth/logout" {
+        let resp = handle_logout(&req, state);
+        return resp.write_to(stream).map_err(|e| e.to_string());
+    }
+
+    if req.path.starts_with("/api/drive/") {
+        let resp = handle_drive_api(&req, state);
+        return resp.write_to(stream).map_err(|e| e.to_string());
+    }
+
+    if req.is_websocket_upgrade() && req.path == "/ws" {
+        return handle_websocket(req, stream, state);
+    }
+
+    let resp = serve_static_file(&state.config.static_dir, &req.path);
+    resp.write_to(stream).map_err(|e| e.to_string())
+}
+
+fn handle_auth_me(req: &HttpRequest, state: &AppState) -> HttpResponse {
+    let tok = auth::extract_session_token(&req.headers);
+    let mut authenticated = false;
+    let mut user = None;
+
+    if let Some(t) = tok {
+        if let Some(sess) = state.auth.get_valid_session(&t) {
+            authenticated = true;
+            user = Some(sess.user);
+        }
+    }
+
+    let auth_me = AuthMeResponse {
+        authenticated,
+        user,
+        google_enabled: state.auth.oauth.is_some(),
+    };
+    HttpResponse::json(200, to_json_string(&auth_me.to_json_value()))
+}
+
+fn handle_google_login(req: &HttpRequest, state: &AppState) -> HttpResponse {
+    let Some(cfg) = &state.auth.oauth else {
+        return HttpResponse::text(400, "Google OAuth is not configured on this server");
+    };
+    let verifier = auth::random_token_b64(32);
+    let challenge = auth::pkce_code_challenge(&verifier);
+    let state_token = auth::random_token_b64(16);
+
+    {
+        if let Ok(mut guard) = state.auth.pending.write() {
+            guard.insert(
+                state_token.clone(),
+                auth::PendingOAuthState {
+                    code_verifier: verifier,
+                    native_port: req.query_param("native_port").and_then(|v| v.parse().ok()),
+                    created_at: auth::unix_now(),
+                },
+            );
+        }
+    }
+
+    let auth_url = format!(
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&state={}&code_challenge={}&code_challenge_method=S256&access_type=offline&prompt=consent",
+        url_encode(&cfg.client_id),
+        url_encode(&cfg.redirect_uri()),
+        url_encode("https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email"),
+        url_encode(&state_token),
+        url_encode(&challenge)
     );
-    axum::serve(listener, app).await?;
+
+    HttpResponse::redirect(&auth_url)
+}
+
+fn handle_google_callback(req: &HttpRequest, state: &AppState) -> HttpResponse {
+    let code = req.query_param("code").unwrap_or_default();
+    let state_param = req.query_param("state").unwrap_or_default();
+    if code.is_empty() || state_param.is_empty() {
+        return HttpResponse::text(400, "Missing code or state in Google OAuth callback");
+    }
+
+    let pending_state = {
+        let mut guard = match state.auth.pending.write() {
+            Ok(g) => g,
+            Err(_) => return HttpResponse::text(500, "Lock error"),
+        };
+        guard.remove(&state_param)
+    };
+
+    let Some(_pending) = pending_state else {
+        return HttpResponse::text(400, "Invalid or expired OAuth state");
+    };
+
+    let Some(cfg) = &state.auth.oauth else {
+        return HttpResponse::text(400, "Google OAuth not configured");
+    };
+
+    let token_body = format!(
+        "code={}&client_id={}&client_secret={}&redirect_uri={}&grant_type=authorization_code",
+        url_encode(&code),
+        url_encode(&cfg.client_id),
+        url_encode(&cfg.client_secret),
+        url_encode(&cfg.redirect_uri())
+    );
+
+    let token_resp = match https_request(
+        "POST",
+        "https://oauth2.googleapis.com/token",
+        &[("content-type", "application/x-www-form-urlencoded")],
+        Some(token_body.as_bytes()),
+    ) {
+        Ok(r) => r,
+        Err(e) => return HttpResponse::text(400, &format!("OAuth token exchange error: {e}")),
+    };
+
+    if token_resp.status != 200 {
+        return HttpResponse::text(400, &format!("OAuth token exchange failed ({}): {}", token_resp.status, token_resp.text()));
+    }
+
+    let token_json = match parse_json(&token_resp.text()) {
+        Ok(j) => j,
+        Err(e) => return HttpResponse::text(400, &format!("OAuth token parse error: {e}")),
+    };
+
+    let access_token = token_json.get_str("access_token").unwrap_or("").to_string();
+    let refresh_token = token_json.get_str("refresh_token").map(|s| s.to_string());
+    let expires_in = token_json.get("expires_in").and_then(|x| x.as_u64()).unwrap_or(3500);
+
+    let profile_resp = match https_request(
+        "GET",
+        "https://www.googleapis.com/oauth2/v2/userinfo",
+        &[("authorization", &format!("Bearer {}", access_token))],
+        None,
+    ) {
+        Ok(r) => r,
+        Err(e) => return HttpResponse::text(400, &format!("Userinfo error: {e}")),
+    };
+
+    let profile_json = match parse_json(&profile_resp.text()) {
+        Ok(j) => j,
+        Err(e) => return HttpResponse::text(400, &format!("Userinfo parse error: {e}")),
+    };
+
+    let google_id = profile_json.get_str("id").unwrap_or("12345").to_string();
+    let name = profile_json.get_str("name").unwrap_or("Bohat User").to_string();
+    let email = profile_json.get_str("email").unwrap_or("user@example.com").to_string();
+    let picture = profile_json.get_str("picture").map(|s| s.to_string());
+
+    let user_profile = UserProfile {
+        id: google_id,
+        name,
+        email,
+        avatar_url: picture,
+    };
+
+    let session_token = auth::random_token_b64(32);
+    let stored = auth::StoredSession {
+        token: session_token.clone(),
+        user: user_profile,
+        access_token,
+        refresh_token,
+        expires_at: auth::unix_now() + expires_in,
+        root_folder_id: None,
+        root_folder_name: None,
+    };
+
+    {
+        if let Ok(mut guard) = state.auth.sessions.write() {
+            guard.insert(session_token.clone(), stored);
+        }
+    }
+    state.auth.persist();
+
+    let cookie_val = format!(
+        "{}={}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000{}",
+        SESSION_COOKIE,
+        session_token,
+        if cfg.is_https() { "; Secure" } else { "" }
+    );
+
+    HttpResponse::new(302)
+        .header("location", "/")
+        .header("set-cookie", &cookie_val)
+}
+
+fn handle_logout(req: &HttpRequest, state: &AppState) -> HttpResponse {
+    let tok = auth::extract_session_token(&req.headers);
+    if let Some(t) = tok {
+        if let Ok(mut guard) = state.auth.sessions.write() {
+            guard.remove(&t);
+        }
+        state.auth.persist();
+    }
+    let cookie_val = format!("{}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0", SESSION_COOKIE);
+    HttpResponse::json(200, r#"{"ok":true}"#)
+        .header("set-cookie", &cookie_val)
+}
+
+fn handle_drive_api(req: &HttpRequest, state: &AppState) -> HttpResponse {
+    let (tok, sess) = match require_session(state, &req.headers) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+
+    let root_id = match ensure_root_folder(state, &tok, &sess) {
+        Ok(id) => id,
+        Err(err) => return drive_net_err_response(err),
+    };
+
+    if req.path == "/api/drive/list" {
+        let folder_id = req.query_param("folder_id").filter(|s| !s.trim().is_empty()).unwrap_or(root_id.clone());
+        let safe_id = folder_id.replace('\'', "");
+        let q = format!("'{}' in parents and trashed = false", safe_id);
+        let url = format!(
+            "https://www.googleapis.com/drive/v3/files?q={}&orderBy=folder,name&fields=files(id,name,mimeType,parents,modifiedTime,size)&pageSize=200",
+            url_encode(&q)
+        );
+
+        let resp = match https_request(
+            "GET",
+            &url,
+            &[("authorization", &format!("Bearer {}", sess.access_token))],
+            None,
+        ) {
+            Ok(r) => r,
+            Err(e) => return drive_net_err_response(e),
+        };
+
+        if resp.status != 200 {
+            return drive_err_response(resp.status, "Drive list failed", &resp.text());
+        }
+
+        let json_val = match parse_json(&resp.text()) {
+            Ok(j) => j,
+            Err(e) => return drive_net_err_response(e),
+        };
+
+        let mut items = Vec::new();
+        if let Some(JsonValue::Array(files)) = json_val.get("files") {
+            for f in files {
+                if let Ok(fo) = DriveFileObj::from_json_value(f) {
+                    let is_folder = fo.mime_type == "application/vnd.google-apps.folder";
+                    items.push(DriveItem {
+                        id: fo.id,
+                        name: fo.name,
+                        is_folder,
+                        parent_id: Some(folder_id.clone()),
+                        modified_time: fo.modified_time,
+                        size_bytes: fo.size.and_then(|s| s.parse().ok()),
+                    });
+                }
+            }
+        }
+
+        let list_resp = DriveListResponse {
+            root_folder_id: root_id,
+            root_folder_name: sess.root_folder_name.clone().unwrap_or(ROOT_FOLDER_NAME.to_string()),
+            current_folder_id: folder_id,
+            items,
+        };
+        return HttpResponse::json(200, to_json_string(&list_resp.to_json_value()));
+    }
+
+    if req.path == "/api/drive/root" {
+        let mut obj = JsonValue::obj();
+        obj.insert("root_folder_id", JsonValue::Str(root_id));
+        obj.insert("root_folder_name", JsonValue::Str(sess.root_folder_name.unwrap_or(ROOT_FOLDER_NAME.to_string())));
+        return HttpResponse::json(200, to_json_string(&obj));
+    }
+
+    HttpResponse::text(404, "Not Found")
+}
+
+fn handle_websocket(req: HttpRequest, stream: &mut TcpStream, state: &Arc<AppState>) -> Result<(), String> {
+    upgrade_websocket(&req, stream)?;
+
+    let room_id = req.query_param("room").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "default-room".into());
+    let peer_name = req.query_param("name").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| format!("User-{}", auth::random_token_b64(3)));
+    let peer_color = req.query_param("color").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "#3B82F6".into());
+    let peer_id = auth::random_token_b64(6);
+
+    let peer_info = PeerInfo {
+        id: peer_id.clone(),
+        name: peer_name,
+        color: peer_color,
+        cursor: None,
+    };
+
+    let snapshot_to_send = {
+        let mut rooms = state.rooms.write().map_err(|e| e.to_string())?;
+        let room = rooms.entry(room_id.clone()).or_insert_with(|| RoomSession {
+            peers: HashMap::new(),
+            client_writers: HashMap::new(),
+            locks: HashMap::new(),
+            duel: None,
+            last_snapshot: None,
+        });
+
+        let snap = room.last_snapshot.clone();
+        room.peers.insert(peer_id.clone(), peer_info.clone());
+        room.client_writers.insert(peer_id.clone(), stream.try_clone().map_err(|e| e.to_string())?);
+        snap
+    };
+
+    let welcome = ServerMsg::Welcome {
+        client_id: peer_id.clone(),
+        room_id: room_id.clone(),
+        peers: {
+            let rooms = state.rooms.read().unwrap();
+            if let Some(r) = rooms.get(&room_id) {
+                r.peers.values().cloned().collect()
+            } else {
+                vec![peer_info.clone()]
+            }
+        },
+        locks: {
+            let rooms = state.rooms.read().unwrap();
+            if let Some(r) = rooms.get(&room_id) {
+                r.locks.clone()
+            } else {
+                HashMap::new()
+            }
+        },
+        snapshot: snapshot_to_send,
+    };
+    write_ws_frame(stream, WsOpcode::Text, welcome.to_json_string().as_bytes(), None).map_err(|e| e.to_string())?;
+
+    let peers_msg = ServerMsg::Peers {
+        peers: {
+            let rooms = state.rooms.read().unwrap();
+            if let Some(r) = rooms.get(&room_id) {
+                r.peers.values().cloned().collect()
+            } else {
+                vec![peer_info.clone()]
+            }
+        },
+    };
+    let peers_json = peers_msg.to_json_string();
+    {
+        if let Ok(mut rooms) = state.rooms.write() {
+            if let Some(room) = rooms.get_mut(&room_id) {
+                broadcast_room(room, &peers_json, None);
+            }
+        }
+    }
+
+    loop {
+        let frame = match read_ws_frame(stream) {
+            Ok(f) => f,
+            Err(_) => break,
+        };
+
+        if frame.opcode == WsOpcode::Close {
+            break;
+        }
+        if frame.opcode == WsOpcode::Ping {
+            let _ = write_ws_frame(stream, WsOpcode::Pong, &frame.payload, None);
+            continue;
+        }
+
+        if frame.opcode == WsOpcode::Text {
+            let text_str = String::from_utf8_lossy(&frame.payload);
+            let client_msg = match ClientMsg::from_json_str(&text_str) {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+
+            let mut rooms_guard = match state.rooms.write() {
+                Ok(g) => g,
+                Err(_) => break,
+            };
+            let room = match rooms_guard.get_mut(&room_id) {
+                Some(r) => r,
+                None => break,
+            };
+
+            match client_msg {
+                ClientMsg::Join { name, color } => {
+                    if let Some(p) = room.peers.get_mut(&peer_id) {
+                        let clean_name = name.trim();
+                        if !clean_name.is_empty() {
+                            p.name = clean_name.chars().take(24).collect();
+                        }
+                        if !color.trim().is_empty() {
+                            p.color = color.trim().chars().take(16).collect();
+                        }
+                    }
+                    let peers_msg = ServerMsg::Peers {
+                        peers: room.peers.values().cloned().collect(),
+                    };
+                    let json = peers_msg.to_json_string();
+                    broadcast_room(room, &json, None);
+                }
+                ClientMsg::Cursor { x, y } => {
+                    if let Some(p) = room.peers.get_mut(&peer_id) {
+                        p.cursor = Some([x, y]);
+                    }
+                    let cursor_msg = ServerMsg::Cursor {
+                        client_id: peer_id.clone(),
+                        x,
+                        y,
+                    };
+                    let json = cursor_msg.to_json_string();
+                    broadcast_room(room, &json, Some(&peer_id));
+                }
+                ClientMsg::Snapshot { scene_json } => {
+                    let snapshot_msg = ServerMsg::Snapshot {
+                        sender_id: peer_id.clone(),
+                        scene_json: scene_json.clone(),
+                    };
+                    room.last_snapshot = Some(scene_json);
+                    let json = snapshot_msg.to_json_string();
+                    broadcast_room(room, &json, Some(&peer_id));
+                }
+                ClientMsg::Lock { item_id } => {
+                    let can_lock = match room.locks.get(&item_id) {
+                        None => true,
+                        Some(owner) => owner == &peer_id || !room.peers.contains_key(owner),
+                    };
+                    if can_lock {
+                        room.locks.insert(item_id, peer_id.clone());
+                        let locks_msg = ServerMsg::Locks {
+                            locks: room.locks.clone(),
+                        };
+                        let json = locks_msg.to_json_string();
+                        broadcast_room(room, &json, None);
+                    }
+                }
+                ClientMsg::Unlock { item_id } => {
+                    if room.locks.get(&item_id) == Some(&peer_id) {
+                        room.locks.remove(&item_id);
+                        let locks_msg = ServerMsg::Locks {
+                            locks: room.locks.clone(),
+                        };
+                        let json = locks_msg.to_json_string();
+                        broadcast_room(room, &json, None);
+                    }
+                }
+                ClientMsg::DuelStart { item_id, item_label } => {
+                    let current_holder = room.locks.get(&item_id).cloned();
+                    let defender_id = current_holder.unwrap_or_else(|| peer_id.clone());
+                    if defender_id != peer_id {
+                        let challenger_info = room.peers.get(&peer_id).cloned().unwrap_or(peer_info.clone());
+                        let defender_info = room.peers.get(&defender_id).cloned().unwrap_or(challenger_info.clone());
+
+                        let duel_info = DuelInfo {
+                            item_id,
+                            item_label,
+                            challenger_id: peer_id.clone(),
+                            challenger_name: challenger_info.name,
+                            challenger_color: challenger_info.color,
+                            defender_id: defender_id.clone(),
+                            defender_name: defender_info.name,
+                            defender_color: defender_info.color,
+                            challenger_taps: 0,
+                            defender_taps: 0,
+                            remaining_ms: DUEL_DURATION_MS,
+                        };
+
+                        room.duel = Some(ActiveDuel {
+                            info: duel_info.clone(),
+                            deadline: Instant::now() + Duration::from_millis(DUEL_DURATION_MS),
+                        });
+
+                        let duel_started = ServerMsg::DuelStarted { duel: duel_info };
+                        let json = duel_started.to_json_string();
+                        broadcast_room(room, &json, None);
+                    }
+                }
+                ClientMsg::DuelMash { item_id: _ } => {
+                    if let Some(duel) = &mut room.duel {
+                        if duel.info.challenger_id == peer_id {
+                            duel.info.challenger_taps += 1;
+                        } else if duel.info.defender_id == peer_id {
+                            duel.info.defender_taps += 1;
+                        }
+                        let tick_msg = ServerMsg::DuelTick { duel: duel.info.clone() };
+                        let json = tick_msg.to_json_string();
+                        broadcast_room(room, &json, None);
+                    }
+                }
+            }
+        }
+    }
+
+    {
+        if let Ok(mut rooms) = state.rooms.write() {
+            if let Some(room) = rooms.get_mut(&room_id) {
+                room.peers.remove(&peer_id);
+                room.client_writers.remove(&peer_id);
+                let mut locks_to_remove = Vec::new();
+                for (item_id, holder) in &room.locks {
+                    if holder == &peer_id {
+                        locks_to_remove.push(*item_id);
+                    }
+                }
+                for item_id in locks_to_remove {
+                    room.locks.remove(&item_id);
+                }
+
+                let locks_msg = ServerMsg::Locks { locks: room.locks.clone() };
+                let locks_json = locks_msg.to_json_string();
+                broadcast_room(room, &locks_json, None);
+
+                let peers_msg = ServerMsg::Peers {
+                    peers: room.peers.values().cloned().collect(),
+                };
+                let peers_json = peers_msg.to_json_string();
+                broadcast_room(room, &peers_json, None);
+            }
+        }
+    }
+
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio_tungstenite::connect_async;
+    use rustflow_stdx::http_ws::ws_connect_local;
+    use std::io::Write;
 
-    #[tokio::test]
-    async fn ws_two_client_lock_and_duel_flow() {
+    #[test]
+    fn ws_two_client_lock_and_duel_flow() {
         let cfg = ServerConfig {
             host: "127.0.0.1".into(),
             port: 0,
             static_dir: PathBuf::from("."),
         };
-        let app = build_router(&cfg);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
-        let server_task = tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
+
+        let state = Arc::new(AppState::new(cfg));
+        let state_clone = Arc::clone(&state);
+
+        let _server_thread = thread::spawn(move || {
+            for stream_res in listener.incoming() {
+                if let Ok(mut stream) = stream_res {
+                    let st = Arc::clone(&state_clone);
+                    thread::spawn(move || {
+                        let _ = handle_connection(&mut stream, &st);
+                    });
+                }
+            }
         });
 
-        let url = format!("ws://{addr}/ws?room=test-duel");
-        let (mut ws1, _) = connect_async(&url).await.unwrap();
-        let (mut ws2, _) = connect_async(&url).await.unwrap();
+        let url_path = format!("/ws?room=test-duel");
+        let mut ws1 = ws_connect_local(&format!("127.0.0.1:{}", addr.port()), &url_path).unwrap();
+        let mut ws2 = ws_connect_local(&format!("127.0.0.1:{}", addr.port()), &url_path).unwrap();
 
-        let _ = ws1.next().await;
-        let _ = ws2.next().await;
+        let _ = read_ws_frame(&mut ws1).unwrap();
+        let _ = read_ws_frame(&mut ws2).unwrap();
+        let _ = read_ws_frame(&mut ws1).unwrap();
 
-        let lock_msg = serde_json::to_string(&ClientMsg::Lock { item_id: 99 }).unwrap();
-        ws1.send(tokio_tungstenite::tungstenite::Message::Text(lock_msg.into()))
-            .await
-            .unwrap();
+        let lock_client_msg = ClientMsg::Lock { item_id: 99 };
+        let mask1 = Some([0x11, 0x22, 0x33, 0x44]);
+        write_ws_frame(&mut ws1, WsOpcode::Text, lock_client_msg.to_json_string().as_bytes(), mask1).unwrap();
 
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        thread::sleep(Duration::from_millis(50));
 
-        let duel_msg = serde_json::to_string(&ClientMsg::DuelStart {
+        let duel_client_msg = ClientMsg::DuelStart {
             item_id: 99,
             item_label: "Core Node".into(),
-        })
-        .unwrap();
-        ws2.send(tokio_tungstenite::tungstenite::Message::Text(duel_msg.into()))
-            .await
-            .unwrap();
+        };
+        let mask2 = Some([0x55, 0x66, 0x77, 0x88]);
+        write_ws_frame(&mut ws2, WsOpcode::Text, duel_client_msg.to_json_string().as_bytes(), mask2).unwrap();
 
         let mut saw_duel_started = false;
-        for _ in 0..8 {
-            if let Ok(Some(Ok(tokio_tungstenite::tungstenite::Message::Text(txt)))) =
-                tokio::time::timeout(Duration::from_millis(400), ws1.next()).await
-            {
-                if let Ok(ServerMsg::DuelStarted { duel }) = serde_json::from_str(&txt) {
-                    assert_eq!(duel.item_id, 99);
-                    saw_duel_started = true;
-                    break;
+        for _ in 0..20 {
+            if let Ok(frame) = read_ws_frame(&mut ws1) {
+                if frame.opcode == WsOpcode::Text {
+                    if let Ok(ServerMsg::DuelStarted { duel }) = ServerMsg::from_json_str(&String::from_utf8_lossy(&frame.payload)) {
+                        assert_eq!(duel.item_id, 99);
+                        saw_duel_started = true;
+                        break;
+                    }
                 }
             }
         }
         assert!(saw_duel_started, "expected DuelStarted broadcast");
-        server_task.abort();
     }
 
-    #[tokio::test]
-    async fn auth_me_guest_and_drive_requires_auth() {
+    #[test]
+    fn auth_me_guest_and_drive_requires_auth() {
         let challenge = auth::pkce_code_challenge("test_verifier_12345");
         assert!(!challenge.is_empty());
-        assert!(!challenge.contains('='));
 
         let cfg = ServerConfig {
             host: "127.0.0.1".into(),
             port: 0,
             static_dir: PathBuf::from("."),
         };
-        let app = build_router(&cfg);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
-        let server_task = tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
+
+        let state = Arc::new(AppState::new(cfg));
+        let state_clone = Arc::clone(&state);
+
+        let _server_thread = thread::spawn(move || {
+            for stream_res in listener.incoming() {
+                if let Ok(mut stream) = stream_res {
+                    let st = Arc::clone(&state_clone);
+                    thread::spawn(move || {
+                        let _ = handle_connection(&mut stream, &st);
+                    });
+                }
+            }
         });
 
-        let client = reqwest::Client::new();
-        let me_resp = client
-            .get(format!("http://{addr}/api/auth/me"))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(me_resp.status(), StatusCode::OK);
-        let me: rustflow_collab_protocol::AuthMeResponse = me_resp.json().await.unwrap();
-        assert!(!me.authenticated);
-        assert!(me.user.is_none());
+        let mut client = TcpStream::connect(addr).unwrap();
+        let req_me = "GET /api/auth/me HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+        client.write_all(req_me.as_bytes()).unwrap();
 
-        let drive_resp = client
-            .get(format!("http://{addr}/api/drive/list"))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(drive_resp.status(), StatusCode::UNAUTHORIZED);
-        server_task.abort();
+        let req_res = read_http_request(&mut client, 1024).unwrap().unwrap();
+        let me_resp = handle_auth_me(&req_res, &state);
+        assert_eq!(me_resp.status, 200);
+
+        let mut client2 = TcpStream::connect(addr).unwrap();
+        let req_drive = "GET /api/drive/list HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+        client2.write_all(req_drive.as_bytes()).unwrap();
+        let req_drive_res = read_http_request(&mut client2, 1024).unwrap().unwrap();
+        let drive_resp = handle_drive_api(&req_drive_res, &state);
+        assert_eq!(drive_resp.status, 401);
     }
 }

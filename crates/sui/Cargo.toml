@@ -1,0 +1,8 @@
+[package]
+name = "rustflow-sui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "100% pure Rust std immediate-mode UI and binary WASM Canvas2D draw-buffer engine (egui/eframe drop-in replacement)"
+
+[dependencies]
