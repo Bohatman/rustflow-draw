@@ -525,7 +525,7 @@
         if (!wasm) return;
         const [x, y] = canvasCoords(e.clientX, e.clientY);
         wasm.bohat_wasm_on_pointer_button(x, y, e.button, 0, 0, modBits(e));
-        scheduleFrame();
+        runFrame(performance.now());
       });
       canvas.addEventListener("contextmenu", function(e) { e.preventDefault(); });
 
@@ -597,6 +597,8 @@
         if (n === 0 && e.changedTouches.length > 0) {
           const [x, y] = canvasCoords(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
           wasm.bohat_wasm_on_pointer_button(x, y, 0, 0, 0, 0);
+          runFrame(performance.now());
+          return;
         }
         scheduleFrame();
       }, { passive: false });
@@ -891,7 +893,7 @@
       };
 
       syncViewport(true);
-      const wasmFetch = fetch("/bohat_draw_wasm.wasm?v=5", { cache: "no-cache" });
+      const wasmFetch = fetch("/bohat_draw_wasm.wasm?v=6", { cache: "no-cache" });
       (WebAssembly.instantiateStreaming
         ? WebAssembly.instantiateStreaming(wasmFetch, { env: env })
         : wasmFetch.then(function(r) { return r.arrayBuffer(); }).then(function(ab) { return WebAssembly.instantiate(ab, { env: env }); })

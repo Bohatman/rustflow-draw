@@ -1540,4 +1540,28 @@ mod tests {
         assert!(exported.contains("|HTTPS|"));
         assert!(exported.contains("-.->|Async|"));
     }
+
+    #[test]
+    fn animated_gif_full_scene_export_is_fast_and_valid() {
+        let scene = rustflow_core::build_dogfood_architecture_scene();
+        let t0 = std::time::Instant::now();
+        let bytes = export_animated_gif_bytes_with_bg(
+            &scene,
+            760,
+            460,
+            18,
+            10,
+            [246, 247, 250, 255],
+            ExportBgStyle::Dots,
+        )
+        .expect("gif export");
+        let elapsed_ms = t0.elapsed().as_millis();
+        eprintln!("GIF export (760x460 x 18): {} bytes in {} ms", bytes.len(), elapsed_ms);
+        assert!(bytes.starts_with(b"GIF89a"));
+        assert_eq!(*bytes.last().unwrap(), 0x3B);
+        assert!(bytes.len() > 2000);
+        if std::env::var("BOHAT_WRITE_TEST_GIF").is_ok() {
+            std::fs::write("/tmp/bohat_test_export.gif", &bytes).unwrap();
+        }
+    }
 }

@@ -28,7 +28,7 @@ fn rgba_u8(r: f32, g: f32, b: f32, a: f32) -> [u8; 4] {
 }
 
 fn rounded_rect_polygon(x: f32, y: f32, w: f32, h: f32, radius: f32) -> Vec<Point> {
-    let r = radius.clamp(0.0, (w * 0.5).min(h * 0.5));
+    let r = radius.clamp(0.0, (w * 0.5).min(h * 0.5).max(0.0));
     if r < 1.5 {
         return vec![
             Point::new(x, y),
@@ -1227,7 +1227,7 @@ impl HeadlessFramebuffer {
         let scale = font_px / 12.0;
         let total_w = self.measure_text_width(text, font_px);
         let start_dist =
-            (eff_t * total_len - total_w * 0.5).clamp(6.0, (total_len - total_w - 6.0).max(0.0));
+            (eff_t * total_len - total_w * 0.5).clamp(6.0, (total_len - total_w - 6.0).max(6.0));
         let lift = font_px * 0.65 + 5.0 - offset_y;
 
         if show_bg {
