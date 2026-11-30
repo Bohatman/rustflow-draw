@@ -1276,15 +1276,23 @@ impl Ui {
         );
         let popup_id = resp.id.with("color_popup");
         if resp.clicked {
-            self.memory_mut(|mem| mem.toggle_popup(popup_id));
+            self.memory_mut(|mem| {
+                mem.toggle_popup(popup_id);
+                if mem.open_popup == Some(popup_id) {
+                    mem.popup_trigger_rect = Some(rect);
+                }
+            });
         }
         if self.memory(|mem| mem.is_popup_open(popup_id)) {
+            self.memory_mut(|mem| {
+                mem.popup_trigger_rect = Some(rect);
+            });
             let orig = *srgba;
             render_popup_panel(
                 &self.ctx,
                 popup_id,
                 rect.left_bottom() + Vec2::new(0.0, 4.0),
-                190.0,
+                208.0,
                 |pui| {
                     let mut r = srgba.r;
                     let mut g = srgba.g;
@@ -1780,7 +1788,11 @@ impl<'a> TextEdit<'a> {
 
 impl<'a> Widget for TextEdit<'a> {
     fn ui(self, ui: &mut Ui) -> Response {
-        let avail_w = ui.available_width().max(80.0);
+        let avail_w = if matches!(ui.layer, Order::Tooltip | Order::Debug) {
+            (ui.right_cursor_x - ui.cursor.x).max(80.0)
+        } else {
+            ui.available_width().max(80.0)
+        };
         let width = match self.desired_width {
             Some(w) if w.is_finite() => w.min(avail_w.max(w)),
             Some(_) => avail_w,
@@ -2061,7 +2073,11 @@ impl<'a, NUM: SliderNum> Slider<'a, NUM> {
 
 impl<'a, NUM: SliderNum> Widget for Slider<'a, NUM> {
     fn ui(self, ui: &mut Ui) -> Response {
-        let total_w = ui.available_width().max(110.0);
+        let total_w = if matches!(ui.layer, Order::Tooltip | Order::Debug) {
+            (ui.right_cursor_x - ui.cursor.x).max(110.0)
+        } else {
+            ui.available_width().max(110.0)
+        };
         let rail_w = if self.text.is_some() {
             (total_w - 66.0).max(72.0)
         } else {
@@ -2075,7 +2091,8 @@ impl<'a, NUM: SliderNum> Widget for Slider<'a, NUM> {
         let max_v = (*self.range.end()).to_f64();
         let span = (max_v - min_v).max(1e-9);
 
-        if resp.clicked || resp.drag_started || resp.dragged {
+        let pressed_inside = resp.hovered && ui.input(|i| i.pointer.primary_pressed);
+        if pressed_inside || resp.clicked || resp.drag_started || resp.dragged {
             if let Some(pos) = ui.input(|i| i.pointer.interact_pos) {
                 let t = ((pos.x - rail_rect.min.x) as f64 / rail_rect.width().max(1.0) as f64)
                     .clamp(0.0, 1.0);
