@@ -688,6 +688,8 @@ impl Ui {
         let is_h = self.layout.is_horizontal();
         let desired = if is_h {
             Vec2::new(6.0, self.row_height.max(18.0))
+        } else if matches!(self.layer, Order::Tooltip | Order::Debug) {
+            Vec2::new((self.right_cursor_x - self.cursor.x).max(12.0), 6.0)
         } else {
             Vec2::new(self.available_width().max(12.0), 6.0)
         };
@@ -1460,7 +1462,10 @@ fn render_popup_panel_layered<R>(
         .popup_sizes
         .get(&popup_id)
         .copied();
-    let est_w = cached.map(|s| s.x.max(min_w)).unwrap_or(min_w);
+    let max_popup_w = (screen.width() - 16.0).clamp(min_w, 360.0);
+    let est_w = cached
+        .map(|s| s.x.clamp(min_w, max_popup_w))
+        .unwrap_or(min_w.min(max_popup_w));
     let est_h = cached.map(|s| s.y.max(40.0)).unwrap_or(180.0);
 
     let px = pos.x.clamp(4.0, (screen.max.x - est_w - 6.0).max(4.0));
@@ -1482,11 +1487,13 @@ fn render_popup_panel_layered<R>(
     let pad = 6.0;
     let inner_start = start + Vec2::splat(pad);
     let target_inner_w = (est_w - pad * 2.0).max(120.0);
+    let max_inner_x = (inner_start.x + (max_popup_w - pad * 2.0).max(target_inner_w))
+        .min(screen.max.x - pad - 4.0);
     let mut menu_ui = Ui {
         max_rect: Rect::from_min_max(
             inner_start,
             Pos2::new(
-                (screen.max.x - pad - 4.0).max(inner_start.x + target_inner_w),
+                max_inner_x.max(inner_start.x + target_inner_w),
                 (screen.max.y - pad - 4.0).max(inner_start.y + 40.0),
             ),
         ),
@@ -1507,7 +1514,10 @@ fn render_popup_panel_layered<R>(
     };
     menu_ui.style.spacing.item_spacing = Vec2::new(4.0, 2.0);
     let out = add_contents(&mut menu_ui);
-    let box_rect = menu_ui.min_rect.expand(pad);
+    let mut box_rect = menu_ui.min_rect.expand(pad);
+    if box_rect.width() > max_popup_w {
+        box_rect.max.x = box_rect.min.x + max_popup_w;
+    }
     p.set_slot(
         shadow_slot,
         Shape::RectFilled {
@@ -1774,7 +1784,7 @@ impl<'a> Widget for TextEdit<'a> {
         let width = match self.desired_width {
             Some(w) if w.is_finite() => w.min(avail_w.max(w)),
             Some(_) => avail_w,
-            None => avail_w.min(180.0),
+            None => avail_w,
         };
         let height = if self.singleline {
             22.0
@@ -2051,11 +2061,11 @@ impl<'a, NUM: SliderNum> Slider<'a, NUM> {
 
 impl<'a, NUM: SliderNum> Widget for Slider<'a, NUM> {
     fn ui(self, ui: &mut Ui) -> Response {
-        let total_w = ui.available_width().clamp(110.0, 220.0);
+        let total_w = ui.available_width().max(110.0);
         let rail_w = if self.text.is_some() {
-            (total_w - 58.0).max(64.0)
+            (total_w - 66.0).max(72.0)
         } else {
-            total_w
+            (total_w - 42.0).max(72.0)
         };
         let (rect, mut resp) =
             ui.allocate_exact_size(Vec2::new(total_w, 20.0), Sense::click_and_drag());
@@ -2802,11 +2812,18 @@ impl ScrollArea {
         let max_scroll_y = (prev_content_sz.y - h).max(0.0);
         offset.y = offset.y.clamp(0.0, max_scroll_y);
 
+        let bar_gutter = if !matches!(self.visibility, ScrollBarVisibility::AlwaysHidden)
+            && prev_content_sz.y > h + 2.0
+        {
+            6.0
+        } else {
+            0.0
+        };
         let virtual_vp = Rect::from_min_size(Pos2::new(0.0, offset.y), Vec2::new(w, h));
         let content_origin = Pos2::new(view_rect.min.x, view_rect.min.y - offset.y);
         let mut child_ui = Ui::new_root(
             ui.ctx.clone(),
-            Rect::from_min_size(content_origin, Vec2::new(w - 6.0, 100_000.0)),
+            Rect::from_min_size(content_origin, Vec2::new((w - bar_gutter).max(40.0), 100_000.0)),
             clip,
             ui.layer,
             id,

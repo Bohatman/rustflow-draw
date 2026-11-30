@@ -147,7 +147,7 @@
         const r = shell.getBoundingClientRect();
         cssW = Math.max(1, r.width);
         cssH = Math.max(1, r.height);
-        dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        dpr = Math.min(window.devicePixelRatio || 1, 2.0);
         const pw = Math.round(cssW * dpr);
         const ph = Math.round(cssH * dpr);
         if (canvas.width !== pw || canvas.height !== ph) {
@@ -354,22 +354,30 @@
                 }
                 off += iLen * 4;
               } else {
+                let batchColor = -1;
+                let batchOpen = false;
                 for (let t = 0; t + 2 < iLen; t += 3) {
                   const i0 = memDV.getUint32(off + t * 4, true);
                   const i1 = memDV.getUint32(off + (t + 1) * 4, true);
                   const i2 = memDV.getUint32(off + (t + 2) * 4, true);
                   const b0 = vBase + i0 * 20, b1 = vBase + i1 * 20, b2 = vBase + i2 * 20;
-                  const r = memU8[b0 + 16], g = memU8[b0 + 17], b = memU8[b0 + 18], a = memU8[b0 + 19];
+                  const a = memU8[b0 + 19];
                   if (a > 0) {
-                    ctx.fillStyle = rgbaCss(r, g, b, a);
-                    ctx.beginPath();
+                    const colKey = (memU8[b0 + 16] << 24) | (memU8[b0 + 17] << 16) | (memU8[b0 + 18] << 8) | a;
+                    if (colKey !== batchColor) {
+                      if (batchOpen) ctx.fill();
+                      ctx.fillStyle = rgbaCss(memU8[b0 + 16], memU8[b0 + 17], memU8[b0 + 18], a);
+                      ctx.beginPath();
+                      batchColor = colKey;
+                      batchOpen = true;
+                    }
                     ctx.moveTo(memDV.getFloat32(b0, true), memDV.getFloat32(b0 + 4, true));
                     ctx.lineTo(memDV.getFloat32(b1, true), memDV.getFloat32(b1 + 4, true));
                     ctx.lineTo(memDV.getFloat32(b2, true), memDV.getFloat32(b2 + 4, true));
                     ctx.closePath();
-                    ctx.fill();
                   }
                 }
+                if (batchOpen) ctx.fill();
                 off += iLen * 4;
               }
               break;
@@ -715,8 +723,13 @@
           const blob = new Blob([copy], { type: mime });
           const url = URL.createObjectURL(blob);
           const a = document.createElement("a");
-          a.href = url; a.download = name; a.click();
-          setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+          a.href = url;
+          a.download = name;
+          a.style.display = "none";
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(function() { URL.revokeObjectURL(url); }, 15000);
         },
         bohat_js_copy_text: function(ptr, len) {
           const txt = readStr(ptr, len);
@@ -743,16 +756,22 @@
         bohat_js_copy_png: function(ptr, len) {
           refreshViews();
           const copy = memU8.slice(ptr, ptr + len);
-          let bin = "";
-          for (let i = 0; i < copy.length; i++) bin += String.fromCharCode(copy[i]);
-          const dataUrl = "data:image/png;base64," + btoa(bin);
-          const html = '<img src="' + dataUrl + '" alt="Bohat Draw Diagram"/>';
-          if (navigator.clipboard && window.ClipboardItem) {
-            const pngBlob = new Blob([copy], { type: "image/png" });
-            const htmlBlob = new Blob([html], { type: "text/html" });
-            navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob, "text/html": htmlBlob })]).catch(function() {
-              navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]).catch(function() {});
-            });
+          const pngBlob = new Blob([copy], { type: "image/png" });
+          function fallbackDownload() {
+            const url = URL.createObjectURL(pngBlob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "bohat-draw-2x.png";
+            a.style.display = "none";
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(function() { URL.revokeObjectURL(url); }, 15000);
+          }
+          if (window.isSecureContext && navigator.clipboard && window.ClipboardItem) {
+            navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]).catch(fallbackDownload);
+          } else {
+            fallbackDownload();
           }
         },
         bohat_js_pick_file: function(kind, targetLo, targetHi) {
@@ -872,7 +891,7 @@
       };
 
       syncViewport(true);
-      const wasmFetch = fetch("/bohat_draw_wasm.wasm?v=4", { cache: "no-cache" });
+      const wasmFetch = fetch("/bohat_draw_wasm.wasm?v=5", { cache: "no-cache" });
       (WebAssembly.instantiateStreaming
         ? WebAssembly.instantiateStreaming(wasmFetch, { env: env })
         : wasmFetch.then(function(r) { return r.arrayBuffer(); }).then(function(ab) { return WebAssembly.instantiate(ab, { env: env }); })

@@ -125,141 +125,102 @@ pub fn encode_animated_gif_rgba(
     Ok(gif)
 }
 
-/// O(1) nearest color in 6x6x6 web cube + grayscale palette.
-fn nearest_palette_color(r: u8, g: u8, b: u8, palette: &[u8]) -> u8 {
-    // Fast approximation or exact search over 256 colors
-    let mut best_idx = 0u8;
-    let mut min_dist = i32::MAX;
+/// O(1) nearest color in 6x6x6 web cube (0..216) + 40-step grayscale ramp (216..256).
+#[inline]
+fn nearest_palette_color(r: u8, g: u8, b: u8, _palette: &[u8]) -> u8 {
+    let ri = ((r as u32 * 5 + 127) / 255) as i32;
+    let gi = ((g as u32 * 5 + 127) / 255) as i32;
+    let bi = ((b as u32 * 5 + 127) / 255) as i32;
+    let cr = ri * 51;
+    let cg = gi * 51;
+    let cb = bi * 51;
+    let cube_idx = (ri * 36 + gi * 6 + bi) as u8;
+    let dr = r as i32 - cr;
+    let dg = g as i32 - cg;
+    let db = b as i32 - cb;
+    let cube_dist = dr * dr + dg * dg + db * db;
 
-    // To make it super fast and accurate, we can check the 216 web cube indices directly or scan palette.
-    // Scanning 256 colors takes negligible time (~256 ops per pixel).
-    for i in 0..256 {
-        let pr = palette[i * 3] as i32;
-        let pg = palette[i * 3 + 1] as i32;
-        let pb = palette[i * 3 + 2] as i32;
+    // Also compare against closest entry in the 40-step grayscale ramp (216..256)
+    let luma = (r as i32 * 77 + g as i32 * 150 + b as i32 * 29) >> 8;
+    let g_step = ((luma * 39 + 127) / 255).clamp(0, 39);
+    let gv = g_step * 255 / 39;
+    let gdr = r as i32 - gv;
+    let gdg = g as i32 - gv;
+    let gdb = b as i32 - gv;
+    let gray_dist = gdr * gdr + gdg * gdg + gdb * gdb;
 
-        let dr = r as i32 - pr;
-        let dg = g as i32 - pg;
-        let db = b as i32 - pb;
-        let dist = dr * dr + dg * dg + db * db;
-
-        if dist < min_dist {
-            min_dist = dist;
-            best_idx = i as u8;
-            if dist == 0 {
-                break;
-            }
-        }
+    if gray_dist < cube_dist {
+        (216 + g_step) as u8
+    } else {
+        cube_idx
     }
-
-    best_idx
 }
 
-/// GIF LZW compression with minimum code size 8, clear code 256, EOI 257.
+/// Fast zero-allocation GIF LZW compressor (O(1) open-addressed table, min_code_size = 8).
 fn lzw_compress(indices: &[u8], min_code_size: u8) -> Vec<u8> {
-    let clear_code = 1usize << min_code_size; // 256
+    const TABLE_SIZE: usize = 8192;
+    const TABLE_MASK: usize = TABLE_SIZE - 1;
+    const EMPTY: u32 = 0xFFFF_FFFF;
+
+    let clear_code = 1u16 << min_code_size; // 256
     let eoi_code = clear_code + 1; // 257
 
-    let mut dict = LzwEncoderDict::new(min_code_size);
+    let mut table = vec![EMPTY; TABLE_SIZE];
+    let mut next_code = eoi_code + 1;
+    let mut code_size = (min_code_size as u32) + 1;
     let mut out_bits = BitStreamWriter::new();
+    out_bits.bytes.reserve(indices.len() / 2 + 64);
 
-    out_bits.write(clear_code as u32, dict.code_size);
+    out_bits.write(clear_code as u32, code_size);
 
-    let mut current_prefix = Vec::new();
+    if indices.is_empty() {
+        out_bits.write(eoi_code as u32, code_size);
+        out_bits.flush();
+        return out_bits.bytes;
+    }
 
-    for &idx in indices {
-        if current_prefix.is_empty() {
-            current_prefix.push(idx);
-            continue;
+    let mut prefix = indices[0] as u16;
+    for &byte in &indices[1..] {
+        let key = ((prefix as u32) << 8) | (byte as u32);
+        let mut slot = ((key.wrapping_mul(2654435761)) >> 19) as usize & TABLE_MASK;
+        let mut found: Option<u16> = None;
+        loop {
+            let entry = table[slot];
+            if entry == EMPTY {
+                break;
+            }
+            if (entry >> 12) == key {
+                found = Some((entry & 0x0FFF) as u16);
+                break;
+            }
+            slot = (slot + 1) & TABLE_MASK;
         }
 
-        let mut next_pattern = current_prefix.clone();
-        next_pattern.push(idx);
-
-        if let Some(_code) = dict.lookup(&next_pattern) {
-            current_prefix = next_pattern;
+        if let Some(code) = found {
+            prefix = code;
         } else {
-            let code = dict.lookup(&current_prefix).unwrap();
-            out_bits.write(code as u32, dict.code_size);
-            dict.insert(next_pattern);
-
-            if dict.needs_code_size_inc() {
-                dict.code_size += 1;
+            out_bits.write(prefix as u32, code_size);
+            if next_code < 4096 {
+                table[slot] = (key << 12) | (next_code as u32);
+                next_code += 1;
+                if (next_code as usize) > (1usize << code_size) && code_size < 12 {
+                    code_size += 1;
+                }
             }
-
-            if dict.is_full() {
-                out_bits.write(clear_code as u32, dict.code_size);
-                dict.reset(min_code_size);
+            if next_code >= 4096 {
+                out_bits.write(clear_code as u32, code_size);
+                table.fill(EMPTY);
+                next_code = eoi_code + 1;
+                code_size = (min_code_size as u32) + 1;
             }
-
-            current_prefix = vec![idx];
+            prefix = byte as u16;
         }
     }
 
-    if !current_prefix.is_empty() {
-        let code = dict.lookup(&current_prefix).unwrap();
-        out_bits.write(code as u32, dict.code_size);
-    }
-
-    out_bits.write(eoi_code as u32, dict.code_size);
+    out_bits.write(prefix as u32, code_size);
+    out_bits.write(eoi_code as u32, code_size);
     out_bits.flush();
     out_bits.bytes
-}
-
-struct LzwEncoderDict {
-    // Simple mapping from Vec<u8> to u16 code using a vector or linear search / small hash table
-    // Since GIF LZW dictionary max size is 4096, a vector of entries or custom hash works great.
-    entries: Vec<Vec<u8>>,
-    code_size: u32,
-}
-
-impl LzwEncoderDict {
-    fn new(min_code_size: u8) -> Self {
-        let mut dict = Self {
-            entries: Vec::with_capacity(4096),
-            code_size: (min_code_size as u32) + 1,
-        };
-        dict.reset(min_code_size);
-        dict
-    }
-
-    fn reset(&mut self, min_code_size: u8) {
-        self.entries.clear();
-        let clear_code = 1 << min_code_size;
-        // Populate single-byte entries (0 .. clear_code - 1)
-        for i in 0..clear_code {
-            self.entries.push(vec![i as u8]);
-        }
-        // Clear code and EOI placeholders
-        self.entries.push(vec![]); // clear code placeholder
-        self.entries.push(vec![]); // EOI placeholder
-        self.code_size = (min_code_size as u32) + 1;
-    }
-
-    fn lookup(&self, pattern: &[u8]) -> Option<usize> {
-        // Linear search or optimized lookup (dictionary size <= 4096, very fast in practice)
-        for (i, entry) in self.entries.iter().enumerate() {
-            if entry == pattern {
-                return Some(i);
-            }
-        }
-        None
-    }
-
-    fn insert(&mut self, pattern: Vec<u8>) {
-        if self.entries.len() < 4096 {
-            self.entries.push(pattern);
-        }
-    }
-
-    fn needs_code_size_inc(&self) -> bool {
-        let max_code = 1usize << self.code_size;
-        self.entries.len() > max_code && self.code_size < 12
-    }
-
-    fn is_full(&self) -> bool {
-        self.entries.len() >= 4096
-    }
 }
 
 struct BitStreamWriter {

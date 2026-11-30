@@ -23,7 +23,7 @@ use rustflow_ui_bridge::StencilCategory;
 
 
 fn inspector_card(ui: &mut egui::Ui, title: &str, add_contents: impl FnOnce(&mut egui::Ui)) {
-    let card_inner_w = (ui.available_width() - 22.0).max(180.0);
+    let card_inner_w = (ui.available_width() - 16.0).max(180.0);
     Frame::new()
         .fill(Color32::from_rgb(232, 233, 238))
         .stroke(Stroke::new(1.0_f32, Color32::from_rgb(156, 160, 174)))
