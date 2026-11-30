@@ -1000,17 +1000,23 @@ impl HeadlessFramebuffer {
     }
 
     fn draw_thick_line_aa(&mut self, a: Point, b: Point, color: [u8; 4], thickness: i32) {
+        if !a.x.is_finite() || !a.y.is_finite() || !b.x.is_finite() || !b.y.is_finite() {
+            return;
+        }
         let half = (thickness - 1) / 2;
-        let mut x0 = a.x.round() as i32;
-        let mut y0 = a.y.round() as i32;
-        let x1 = b.x.round() as i32;
-        let y1 = b.y.round() as i32;
+        let max_c = (self.width.max(self.height) as f32) * 4.0 + 1024.0;
+        let mut x0 = a.x.clamp(-max_c, max_c).round() as i32;
+        let mut y0 = a.y.clamp(-max_c, max_c).round() as i32;
+        let x1 = b.x.clamp(-max_c, max_c).round() as i32;
+        let y1 = b.y.clamp(-max_c, max_c).round() as i32;
         let dx = (x1 - x0).abs();
         let sx = if x0 < x1 { 1 } else { -1 };
         let dy = -(y1 - y0).abs();
         let sy = if y0 < y1 { 1 } else { -1 };
         let mut err = dx + dy;
-        loop {
+        let mut guard = (dx - dy).min(16384) + 2;
+        while guard > 0 {
+            guard -= 1;
             for oy in -half..=half {
                 for ox in -half..=half {
                     self.blend_pixel(x0 + ox, y0 + oy, color);
@@ -1040,31 +1046,34 @@ impl HeadlessFramebuffer {
         gap: f32,
         offset: f32,
     ) {
-        let period = (dash + gap).max(2.0);
+        let dash = dash.max(1.0);
+        let period = (dash + gap.max(1.0)).max(2.0);
         let mut acc = offset.rem_euclid(period);
         for seg in pts.windows(2) {
             let a = seg[0];
             let b = seg[1];
             let len = a.distance_to(b);
-            if len < 0.1 {
+            if !len.is_finite() || len < 0.1 {
                 continue;
             }
             let ux = (b.x - a.x) / len;
             let uy = (b.y - a.y) / len;
-            let mut pos = 0.0;
+            let mut pos = 0.0_f32;
             while pos < len {
                 let phase = (acc + pos).rem_euclid(period);
                 if phase < dash {
-                    let step = (dash - phase).min(len - pos);
+                    let step = (dash - phase).min(len - pos).max(0.05);
+                    let next_pos = (pos + step).min(len);
                     let p0 = Point::new(a.x + ux * pos, a.y + uy * pos);
-                    let p1 = Point::new(a.x + ux * (pos + step), a.y + uy * (pos + step));
+                    let p1 = Point::new(a.x + ux * next_pos, a.y + uy * next_pos);
                     self.draw_thick_line_aa(p0, p1, color, thickness);
-                    pos += step;
+                    pos = if next_pos > pos { next_pos } else { pos + 0.05 };
                 } else {
-                    pos += (period - phase).min(len - pos);
+                    let skip = (period - phase).min(len - pos).max(0.05);
+                    pos += skip;
                 }
             }
-            acc += len;
+            acc = (acc + len).rem_euclid(period);
         }
     }
 

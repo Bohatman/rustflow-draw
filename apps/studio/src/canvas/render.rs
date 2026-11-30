@@ -279,24 +279,25 @@ pub(super) fn draw_stroked_polyline(
                     continue;
                 }
                 let dir = seg / len;
-                let mut pos = 0.0;
+                let mut pos = 0.0_f32;
                 while pos < len {
                     let phase = (dist_acc + pos).rem_euclid(period);
                     if phase < dash {
-                        let step = (dash - phase).min(len - pos);
+                        let step = (dash - phase).min(len - pos).max(0.05);
+                        let next_pos = (pos + step).min(len);
                         push_mesh_segment(
                             &mut mesh,
                             a + dir * pos,
-                            a + dir * (pos + step),
+                            a + dir * next_pos,
                             stroke.width,
                             stroke.color,
                         );
-                        pos += step;
+                        pos = if next_pos > pos { next_pos } else { pos + 0.05 };
                     } else {
-                        pos += (period - phase).min(len - pos);
+                        pos += (period - phase).min(len - pos).max(0.05);
                     }
                 }
-                dist_acc += len;
+                dist_acc = (dist_acc + len).rem_euclid(period);
             }
             if !mesh.vertices.is_empty() {
                 painter.add(egui::Shape::mesh(mesh));
