@@ -266,9 +266,11 @@ pub fn export_drawio_xml(scene: &SceneGraph, diagram_name: &str) -> String {
 
     for n in scene.nodes() {
         let style = format!(
-            "rounded=1;whiteSpace=wrap;html=1;fillColor={};strokeColor={};rotation={:.1};",
+            "rounded=1;whiteSpace=wrap;html=1;fillColor={};strokeColor={};fontColor={};fontSize={:.0};rotation={:.1};",
             n.style.fill.to_css_hex(),
             n.style.stroke.to_css_hex(),
+            n.text_style.color.to_css_hex(),
+            n.text_style.font_size,
             n.rotation_deg
         );
         xml.push_str(&format!(
@@ -300,7 +302,13 @@ pub fn export_drawio_xml(scene: &SceneGraph, diagram_name: &str) -> String {
                 ..
             } => format!("pulse:{speed:.2}:{particle_count}:{radius:.2}"),
         };
-        let style = format!("curved=1;endArrow=classic;html=1;rfdAnim={};", anim_tag);
+        let style = format!(
+            "curved=1;endArrow=classic;html=1;strokeColor={};fontColor={};fontSize={:.0};rfdAnim={};",
+            e.stroke.to_css_hex(),
+            e.label_style.text_color.to_css_hex(),
+            e.label_style.font_size,
+            anim_tag
+        );
         xml.push_str(&format!(
             "        <mxCell id=\"edge-{}\" value=\"{}\" style=\"{}\" edge=\"1\" parent=\"1\" source=\"node-{}\" target=\"node-{}\">\n",
             e.id,
@@ -503,8 +511,100 @@ pub fn export_animated_svg(scene: &SceneGraph) -> String {
     svg.push_str("  <style>\n");
     svg.push_str("    @keyframes rfd-marching-ants { to { stroke-dashoffset: -28; } }\n");
     svg.push_str("    .rfd-edge-ants { animation: rfd-marching-ants 0.8s linear infinite; }\n");
-    svg.push_str("    .rfd-node-title { font-family: Inter, sans-serif; font-size: 14px; font-weight: 600; fill: #0F172A; }\n");
+    svg.push_str("    .rfd-node-title { font-family: Inter, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; font-weight: 600; }\n");
+    svg.push_str("    .rfd-node-body { font-family: Inter, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; font-weight: 400; }\n");
+    svg.push_str("    .rfd-edge-label { font-family: Inter, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; font-weight: 500; }\n");
     svg.push_str("  </style>\n");
+
+    let emit_node_svg = |svg: &mut String, node: &Node| {
+        if !node.visible {
+            return;
+        }
+        let fill_opacity = (node.style.fill.a * node.style.opacity).clamp(0.0, 1.0);
+        svg.push_str(&format!(
+            "  <g class=\"rfd-node\" data-id=\"{}\">\n",
+            node.id
+        ));
+        svg.push_str(&format!(
+            "    <clipPath id=\"node-clip-{}\"><rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{:.1}\"/></clipPath>\n",
+            node.id,
+            node.bounds.x,
+            node.bounds.y,
+            node.bounds.width,
+            node.bounds.height,
+            node.style.corner_radius
+        ));
+        svg.push_str(&format!(
+            "    <rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{:.1}\" fill=\"{}\" fill-opacity=\"{:.2}\" stroke=\"{}\" stroke-width=\"{:.1}\"/>\n",
+            node.bounds.x,
+            node.bounds.y,
+            node.bounds.width,
+            node.bounds.height,
+            node.style.corner_radius,
+            node.style.fill.to_css_hex(),
+            fill_opacity,
+            node.style.stroke.to_css_hex(),
+            node.style.stroke_width
+        ));
+        let text_fill = node.text_style.color.to_css_hex();
+        let font_size = node.text_style.font_size.clamp(9.0, 48.0);
+        let center: Point = node.bounds.center();
+        svg.push_str(&format!("    <g clip-path=\"url(#node-clip-{})\">\n", node.id));
+        if node.is_section || matches!(node.shape, ShapeKind::Section) {
+            svg.push_str(&format!(
+                "      <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"start\" dominant-baseline=\"middle\" class=\"rfd-node-title\" font-size=\"{:.1}\" fill=\"{}\">{}</text>\n",
+                node.bounds.x + 10.0,
+                node.bounds.y + 14.0,
+                font_size.min(14.0),
+                text_fill,
+                escape_xml(&node.title)
+            ));
+        } else if !node.body.trim().is_empty() {
+            let title_y = node.bounds.y + font_size * 0.9 + 6.0;
+            svg.push_str(&format!(
+                "      <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" dominant-baseline=\"middle\" class=\"rfd-node-title\" font-size=\"{:.1}\" fill=\"{}\">{}</text>\n",
+                center.x,
+                title_y,
+                font_size,
+                text_fill,
+                escape_xml(&node.title)
+            ));
+            let body_size = (font_size * 0.82).clamp(9.0, 28.0);
+            let mut by = title_y + font_size * 0.65 + body_size * 0.65 + 4.0;
+            for line in node.body.lines() {
+                if by > node.bounds.bottom() - 6.0 {
+                    break;
+                }
+                svg.push_str(&format!(
+                    "      <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" dominant-baseline=\"middle\" class=\"rfd-node-body\" font-size=\"{:.1}\" fill=\"{}\">{}</text>\n",
+                    center.x,
+                    by,
+                    body_size,
+                    text_fill,
+                    escape_xml(line)
+                ));
+                by += body_size + 4.0;
+            }
+        } else {
+            svg.push_str(&format!(
+                "      <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" dominant-baseline=\"middle\" class=\"rfd-node-title\" font-size=\"{:.1}\" fill=\"{}\">{}</text>\n",
+                center.x,
+                center.y,
+                font_size,
+                text_fill,
+                escape_xml(&node.title)
+            ));
+        }
+        svg.push_str("    </g>\n");
+        svg.push_str("  </g>\n");
+    };
+
+    // Sections first (background containers)
+    for node in scene.nodes() {
+        if node.is_section || matches!(node.shape, ShapeKind::Section) {
+            emit_node_svg(&mut svg, node);
+        }
+    }
 
     // Edges
     for edge in scene.edges() {
@@ -552,34 +652,43 @@ pub fn export_animated_svg(scene: &SceneGraph) -> String {
                     ));
                 }
             }
+            if !edge.label.trim().is_empty() {
+                let mid = pts[pts.len() / 2];
+                let ls = &edge.label_style;
+                let fs = ls.font_size.clamp(9.0, 28.0);
+                let lw = (edge.label.chars().count() as f32 * fs * 0.6 + 12.0).max(24.0);
+                let lh = fs + 8.0;
+                let lx = mid.x;
+                let ly = mid.y - 10.0 + ls.offset_y;
+                if ls.show_bg {
+                    svg.push_str(&format!(
+                        "  <rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"4\" fill=\"{}\" fill-opacity=\"{:.2}\" stroke=\"{}\" stroke-width=\"1\"/>\n",
+                        lx - lw * 0.5,
+                        ly - lh * 0.5,
+                        lw,
+                        lh,
+                        ls.bg_color.to_css_hex(),
+                        ls.bg_color.a.clamp(0.0, 1.0),
+                        stroke
+                    ));
+                }
+                svg.push_str(&format!(
+                    "  <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" dominant-baseline=\"middle\" class=\"rfd-edge-label\" font-size=\"{:.1}\" fill=\"{}\">{}</text>\n",
+                    lx,
+                    ly,
+                    fs,
+                    ls.text_color.to_css_hex(),
+                    escape_xml(&edge.label)
+                ));
+            }
         }
     }
 
-    // Nodes
+    // Foreground nodes
     for node in scene.nodes() {
-        svg.push_str(&format!(
-            "  <g class=\"rfd-node\" data-id=\"{}\">\n",
-            node.id
-        ));
-        svg.push_str(&format!(
-            "    <rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{:.1}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{:.1}\"/>\n",
-            node.bounds.x,
-            node.bounds.y,
-            node.bounds.width,
-            node.bounds.height,
-            node.style.corner_radius,
-            node.style.fill.to_css_hex(),
-            node.style.stroke.to_css_hex(),
-            node.style.stroke_width
-        ));
-        let center: Point = node.bounds.center();
-        svg.push_str(&format!(
-            "    <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" dominant-baseline=\"middle\" class=\"rfd-node-title\">{}</text>\n",
-            center.x,
-            center.y,
-            escape_xml(&node.title)
-        ));
-        svg.push_str("  </g>\n");
+        if !node.is_section && !matches!(node.shape, ShapeKind::Section) {
+            emit_node_svg(&mut svg, node);
+        }
     }
 
     svg.push_str("</svg>");
@@ -624,6 +733,53 @@ pub fn export_pdf_document(scene: &SceneGraph) -> Vec<u8> {
         stream
     );
     pdf.into_bytes()
+}
+
+/// Compute natural HiDPI export dimensions that preserve the diagram's aspect ratio
+/// so text stays crisp and never gets squashed into tiny fixed-size frames.
+pub fn compute_export_dimensions(
+    scene: &SceneGraph,
+    scale: f32,
+    padding: f32,
+    min_w: u32,
+    min_h: u32,
+    max_w: u32,
+    max_h: u32,
+) -> (u32, u32) {
+    let max_w = max_w.max(1);
+    let max_h = max_h.max(1);
+    let min_w = min_w.min(max_w);
+    let min_h = min_h.min(max_h);
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let mut bounds: Option<Rect> = None;
+    for n in scene.nodes() {
+        if !n.visible {
+            continue;
+        }
+        bounds = Some(match bounds {
+            Some(acc) => acc.union(&n.bounds),
+            None => n.bounds,
+        });
+    }
+    let Some(rect) = bounds else {
+        return (640u32.clamp(min_w, max_w), 400u32.clamp(min_h, max_h));
+    };
+    let padded = rect.expand(padding.max(0.0));
+    let mut w = padded.width.max(1.0) * scale;
+    let mut h = padded.height.max(1.0) * scale;
+    if w > max_w as f32 || h > max_h as f32 {
+        let down = (max_w as f32 / w).min(max_h as f32 / h);
+        w *= down;
+        h *= down;
+    }
+    (
+        (w.round() as u32).clamp(min_w, max_w),
+        (h.round() as u32).clamp(min_h, max_h),
+    )
 }
 
 pub fn compute_fit_viewport(scene: &SceneGraph, width: u32, height: u32, padding: f32) -> Viewport {
@@ -730,15 +886,20 @@ pub fn export_animated_gif_bytes_with_bg(
         encoder
             .set_repeat(gif::Repeat::Infinite)
             .map_err(|e| FormatError::EncodeError(format!("GIF repeat error: {e}")))?;
+        let mut fb = HeadlessFramebuffer::new(width, height, clear_rgba);
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
         for f in 0..frame_count {
             let t = f as f32 / fps_clamped as f32;
-            let mut fb = HeadlessFramebuffer::new(width, height, clear_rgba);
+            if f > 0 {
+                fb.pixels.fill(clear_rgba);
+            }
             fb.render_scene_with_bg(scene, &vp, t, bg_style);
-            let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+            rgba.clear();
             for px in &fb.pixels {
                 rgba.extend_from_slice(px);
             }
-            let mut frame = gif::Frame::from_rgba_speed(width as u16, height as u16, &mut rgba, 10);
+            // Speed=6 balances sharp text palette quality with fast WASM main-thread encoding.
+            let mut frame = gif::Frame::from_rgba_speed(width as u16, height as u16, &mut rgba, 6);
             frame.delay = delay_cs;
             encoder
                 .write_frame(&frame)
@@ -1430,5 +1591,82 @@ mod tests {
         assert!(exported.contains("API Gateway"));
         assert!(exported.contains("|HTTPS|"));
         assert!(exported.contains("-.->|Async|"));
+    }
+
+    #[test]
+    fn compute_export_dimensions_handles_empty_downscale_and_bounds() {
+        let empty = SceneGraph::new();
+        assert_eq!(
+            compute_export_dimensions(&empty, 2.0, 36.0, 200, 150, 500, 300),
+            (500, 300)
+        );
+        // Guard inverted min/max without panicking
+        let (w, h) = compute_export_dimensions(&empty, 0.0, -10.0, 900, 900, 400, 300);
+        assert_eq!((w, h), (400, 300));
+
+        let mut wide = SceneGraph::new();
+        wide.insert_node(Node::new_react_flow_card(
+            1,
+            "Left",
+            Rect::new(0.0, 0.0, 200.0, 80.0),
+        ));
+        wide.insert_node(Node::new_react_flow_card(
+            2,
+            "Right",
+            Rect::new(2800.0, 0.0, 200.0, 80.0),
+        ));
+        let (pw, ph) = compute_export_dimensions(&wide, 2.0, 36.0, 640, 400, 3840, 2400);
+        assert!(pw <= 3840 && ph <= 2400 && pw >= 640 && ph >= 400);
+    }
+
+    #[test]
+    fn export_svg_drawio_png_and_gif_preserve_text_styling_and_dark_mode() {
+        let mut scene = SceneGraph::new();
+        let mut n1 = Node::new_react_flow_card(1, "Gateway", Rect::new(20.0, 20.0, 160.0, 80.0));
+        n1.body = "Line 1\nLine 2".to_string();
+        n1.text_style.color = ColorRgba::new(0.95, 0.96, 0.98, 1.0);
+        n1.text_style.font_size = 18.0;
+        scene.insert_node(n1);
+
+        let n2 = Node::new_react_flow_card(2, "Worker", Rect::new(260.0, 40.0, 150.0, 70.0));
+        scene.insert_node(n2);
+
+        let mut e = Edge::new_bezier(10, 1, 2);
+        e.label = "gRPC".to_string();
+        e.label_style.show_bg = true;
+        scene.insert_edge(e);
+
+        let svg = export_animated_svg(&scene);
+        assert!(svg.contains("clip-path=\"url(#node-clip-1)\""));
+        assert!(svg.contains("font-size=\"18.0\""));
+        assert!(svg.contains("Line 1"));
+        assert!(svg.contains("gRPC"));
+
+        let xml = export_drawio_xml(&scene, "Styled");
+        assert!(xml.contains("fontColor="));
+        assert!(xml.contains("fontSize=18"));
+
+        let png_dark = export_png_bytes_with_bg(
+            &scene,
+            640,
+            320,
+            0.0,
+            [20, 22, 30, 255],
+            ExportBgStyle::Dots,
+        )
+        .expect("dark png");
+        assert!(png_dark.starts_with(b"\x89PNG"));
+
+        let gif_bytes = export_animated_gif_bytes_with_bg(
+            &scene,
+            400,
+            240,
+            3,
+            10,
+            [248, 250, 252, 255],
+            ExportBgStyle::Dots,
+        )
+        .expect("gif");
+        assert!(gif_bytes.starts_with(b"GIF8"));
     }
 }

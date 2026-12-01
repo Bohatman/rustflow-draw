@@ -23,6 +23,62 @@ fn ui_font() -> Option<&'static FontRef<'static>> {
         .as_ref()
 }
 
+/// Convert a CSS/egui pixel font size into an `ab_glyph::PxScale` matching em-height
+/// (rather than `ab_glyph`'s default `ascent - descent`, which renders ~12% smaller).
+fn px_scale_for_em(font: &FontRef<'static>, font_px: f32) -> PxScale {
+    if let Some(upem) = font.units_per_em() {
+        let h_unscaled = font.height_unscaled();
+        if upem > 0.0 && h_unscaled > 0.0 {
+            return PxScale::from(font_px * (h_unscaled / upem));
+        }
+    }
+    PxScale::from(font_px)
+}
+
+/// Apply gamma/stem-darkening boost to glyph coverage so thin strokes in Ubuntu-Light
+/// remain crisp, dark, and legible in PNG/GIF exports at all sizes.
+#[inline]
+fn boost_glyph_coverage(cov: f32) -> f32 {
+    let c = cov.clamp(0.0, 1.0);
+    if c <= 0.0 {
+        0.0
+    } else {
+        c.powf(0.55)
+    }
+}
+
+#[inline]
+fn srgb_luminance(c: [u8; 4]) -> f32 {
+    (0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32) / 255.0
+}
+
+#[inline]
+fn alpha_blend_over(fg: [u8; 4], bg: [u8; 4]) -> [u8; 4] {
+    let a = fg[3] as f32 / 255.0;
+    let inv = 1.0 - a;
+    [
+        (fg[0] as f32 * a + bg[0] as f32 * inv).round() as u8,
+        (fg[1] as f32 * a + bg[1] as f32 * inv).round() as u8,
+        (fg[2] as f32 * a + bg[2] as f32 * inv).round() as u8,
+        255,
+    ]
+}
+
+/// Ensure text drawn on a given background stays readable in both Light and Dark mode exports.
+fn ensure_contrast_against(text: [u8; 4], bg: [u8; 4]) -> [u8; 4] {
+    let bg_l = srgb_luminance(bg);
+    let tx_l = srgb_luminance(text);
+    if (bg_l - tx_l).abs() < 0.30 {
+        if bg_l < 0.45 {
+            [232, 238, 248, text[3]]
+        } else {
+            [15, 23, 42, text[3]]
+        }
+    } else {
+        text
+    }
+}
+
 fn rgba_u8(r: f32, g: f32, b: f32, a: f32) -> [u8; 4] {
     [
         (r.clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -87,13 +143,14 @@ impl HeadlessFramebuffer {
         time_seconds: f32,
         bg_style: ExportBgStyle,
     ) {
+        let canvas_bg = self.pixels.first().copied().unwrap_or([248, 250, 252, 255]);
         self.render_background(vp, bg_style);
 
         let frustum = vp.visible_world_rect();
         let visible_nodes = scene.query_visible_nodes(&frustum);
         for node in &visible_nodes {
             if node.is_section || matches!(node.shape, ShapeKind::Section) {
-                self.render_node_aa(node, vp, time_seconds);
+                self.render_node_aa(node, vp, time_seconds, canvas_bg);
             }
         }
 
@@ -196,9 +253,14 @@ impl HeadlessFramebuffer {
             if !edge.label.is_empty() {
                 let ls = &edge.label_style;
                 let zoom = vp.zoom.max(0.1);
-                let font_px = (ls.font_size * zoom).clamp(9.0, 28.0);
-                let tc = rgba_u8(ls.text_color.r, ls.text_color.g, ls.text_color.b, 1.0);
+                let font_px = (ls.font_size * zoom).clamp(10.0, 64.0);
+                let raw_tc = rgba_u8(ls.text_color.r, ls.text_color.g, ls.text_color.b, 1.0);
                 let bg = rgba_u8(ls.bg_color.r, ls.bg_color.g, ls.bg_color.b, ls.bg_color.a);
+                let tc = if ls.show_bg {
+                    raw_tc
+                } else {
+                    ensure_contrast_against(raw_tc, canvas_bg)
+                };
                 if matches!(ls.placement, rustflow_core::EdgeLabelPlacement::AlongPath) {
                     self.draw_text_along_path_aa(
                         &screen_pts,
@@ -207,8 +269,12 @@ impl HeadlessFramebuffer {
                         ls.position.clamp(0.08, 0.92),
                         ls.offset_y * zoom,
                         tc,
-                        bg,
-                        ls.show_bg,
+                        if ls.show_bg {
+                            bg
+                        } else {
+                            [canvas_bg[0], canvas_bg[1], canvas_bg[2], 228]
+                        },
+                        true,
                     );
                 } else {
                     let tw = self.measure_text_width(&edge.label, font_px) + 14.0;
@@ -231,6 +297,18 @@ impl HeadlessFramebuffer {
                             let by1 = (mid.y + th * 0.5).round() as i32;
                             self.fill_rect_aa(bx0, by0, bx1, by1, bg);
                             self.stroke_rect_aa(bx0, by0, bx1, by1, color, 1);
+                        } else {
+                            let bx0 = (mid.x - tw * 0.5 + 2.0).round() as i32;
+                            let by0 = (mid.y - th * 0.5 + 1.0).round() as i32;
+                            let bx1 = (mid.x + tw * 0.5 - 2.0).round() as i32;
+                            let by1 = (mid.y + th * 0.5 - 1.0).round() as i32;
+                            self.fill_rect_aa(
+                                bx0,
+                                by0,
+                                bx1,
+                                by1,
+                                [canvas_bg[0], canvas_bg[1], canvas_bg[2], 215],
+                            );
                         }
                         self.draw_text_aa(mid.x, mid.y, &edge.label, font_px, tc, true);
                     }
@@ -240,7 +318,7 @@ impl HeadlessFramebuffer {
 
         for node in visible_nodes {
             if !node.is_section && !matches!(node.shape, ShapeKind::Section) {
-                self.render_node_aa(node, vp, time_seconds);
+                self.render_node_aa(node, vp, time_seconds, canvas_bg);
             }
         }
     }
@@ -335,7 +413,13 @@ impl HeadlessFramebuffer {
         }
     }
 
-    fn render_node_aa(&mut self, node: &Node, vp: &Viewport, time_seconds: f32) {
+    fn render_node_aa(
+        &mut self,
+        node: &Node,
+        vp: &Viewport,
+        time_seconds: f32,
+        canvas_bg: [u8; 4],
+    ) {
         let mut bounds = node.bounds;
         if matches!(node.shape, ShapeKind::Collapsible) && node.collapsed {
             bounds.height = 34.0;
@@ -465,29 +549,36 @@ impl HeadlessFramebuffer {
                     }
                 }
                 ShapeKind::Section => {
-                    let hh = (24.0 * vp.zoom).clamp(16.0, 32.0);
+                    let hh = (24.0 * vp.zoom).clamp(16.0, 56.0);
+                    let hdr_fill = [185, 198, 224, (150.0 * opacity) as u8];
                     self.fill_rect_aa(
                         tl.x as i32 + bw,
                         tl.y as i32 + bw,
                         br.x as i32 - bw,
                         (tl.y + hh) as i32,
-                        [185, 198, 224, (150.0 * opacity) as u8],
+                        hdr_fill,
                     );
-                    let fpx = (12.5 * vp.zoom).clamp(10.0, 22.0);
-                    self.draw_text_aa(tl.x + 10.0, tl.y + hh * 0.5, &node.title, fpx, text_col, false);
+                    let hdr_tc = ensure_contrast_against(text_col, alpha_blend_over(hdr_fill, canvas_bg));
+                    let fpx = (12.5 * vp.zoom).clamp(10.0, 48.0);
+                    let header_title = self.truncate_text_to_width(&node.title, fpx, (w - 20.0).max(24.0));
+                    self.draw_text_aa(tl.x + 10.0, tl.y + hh * 0.5, &header_title, fpx, hdr_tc, false);
                 }
                 ShapeKind::FolderTree => {
-                    let hh = (24.0 * vp.zoom).clamp(16.0, 30.0);
+                    let hh = (24.0 * vp.zoom).clamp(16.0, 52.0);
+                    let hdr_fill = [218, 224, 236, 255];
                     self.fill_rect_aa(
                         tl.x as i32 + bw,
                         tl.y as i32 + bw,
                         br.x as i32 - bw,
                         (tl.y + hh) as i32,
-                        [218, 224, 236, 255],
+                        hdr_fill,
                     );
-                    let fpx = (12.0 * vp.zoom).clamp(10.0, 20.0);
-                    self.draw_text_aa(tl.x + 8.0, tl.y + hh * 0.5, &node.title, fpx, text_col, false);
-                    let row_h = (20.0 * vp.zoom).clamp(14.0, 26.0);
+                    let hdr_tc = ensure_contrast_against(text_col, hdr_fill);
+                    let body_tc = ensure_contrast_against(text_col, alpha_blend_over(fill, canvas_bg));
+                    let fpx = (12.0 * vp.zoom).clamp(10.0, 44.0);
+                    let header_title = self.truncate_text_to_width(&node.title, fpx, (w - 16.0).max(24.0));
+                    self.draw_text_aa(tl.x + 8.0, tl.y + hh * 0.5, &header_title, fpx, hdr_tc, false);
+                    let row_h = (20.0 * vp.zoom).clamp(14.0, 44.0);
                     let mut y = tl.y + hh + 4.0;
                     let mut hidden_depth: Option<u8> = None;
                     for item in &node.tree_items {
@@ -507,12 +598,18 @@ impl HeadlessFramebuffer {
                         } else {
                             "  [F] "
                         };
+                        let item_px = (11.5 * vp.zoom).clamp(9.0, 40.0);
+                        let item_text = self.truncate_text_to_width(
+                            &format!("{prefix}{}", item.label),
+                            item_px,
+                            (w - 16.0 - indent).max(20.0),
+                        );
                         self.draw_text_aa(
                             tl.x + 8.0 + indent,
                             y + row_h * 0.5,
-                            &format!("{prefix}{}", item.label),
-                            (11.5 * vp.zoom).clamp(9.0, 18.0),
-                            text_col,
+                            &item_text,
+                            item_px,
+                            body_tc,
                             false,
                         );
                         if item.is_folder && !item.expanded {
@@ -522,31 +619,45 @@ impl HeadlessFramebuffer {
                     }
                 }
                 ShapeKind::Collapsible => {
-                    let hh = (30.0 * vp.zoom).clamp(20.0, 36.0);
+                    let hh = (30.0 * vp.zoom).clamp(20.0, 64.0);
+                    let hdr_fill = [220, 226, 238, 255];
                     self.fill_rect_aa(
                         tl.x as i32 + bw,
                         tl.y as i32 + bw,
                         br.x as i32 - bw,
                         (tl.y + hh) as i32,
-                        [220, 226, 238, 255],
+                        hdr_fill,
                     );
+                    let hdr_tc = ensure_contrast_against(text_col, hdr_fill);
+                    let body_tc = ensure_contrast_against(text_col, alpha_blend_over(fill, canvas_bg));
                     let chev = if node.collapsed { ">" } else { "v" };
-                    let fpx = (12.5 * vp.zoom).clamp(10.0, 20.0);
+                    let fpx = (12.5 * vp.zoom).clamp(10.0, 44.0);
+                    let header_title = self.truncate_text_to_width(
+                        &format!("{chev} {}", node.title),
+                        fpx,
+                        (w - 20.0).max(24.0),
+                    );
                     self.draw_text_aa(
                         tl.x + 10.0,
                         tl.y + hh * 0.5,
-                        &format!("{chev} {}", node.title),
+                        &header_title,
                         fpx,
-                        text_col,
+                        hdr_tc,
                         false,
                     );
                     if !node.collapsed && !node.body.is_empty() {
+                        let bpx = (11.0 * vp.zoom).clamp(9.0, 40.0);
+                        let first_line = self.truncate_text_to_width(
+                            node.body.lines().next().unwrap_or(""),
+                            bpx,
+                            (w - 20.0).max(24.0),
+                        );
                         self.draw_text_aa(
                             tl.x + 10.0,
-                            tl.y + hh + 14.0,
-                            node.body.lines().next().unwrap_or(""),
-                            (11.0 * vp.zoom).clamp(9.0, 18.0),
-                            text_col,
+                            tl.y + hh + (14.0 * vp.zoom).clamp(10.0, 32.0),
+                            &first_line,
+                            bpx,
+                            body_tc,
                             false,
                         );
                     }
@@ -559,14 +670,13 @@ impl HeadlessFramebuffer {
                         br.y as i32 - 6,
                         [230, 236, 245, 255],
                     );
-                    self.draw_text_aa(
-                        cx,
-                        cy,
+                    let fpx = (12.0 * vp.zoom).clamp(10.0, 44.0);
+                    let label = self.truncate_text_to_width(
                         &format!("[IMG] {}", node.title),
-                        (12.0 * vp.zoom).clamp(10.0, 20.0),
-                        [70, 82, 104, 255],
-                        true,
+                        fpx,
+                        (w - 18.0).max(24.0),
                     );
+                    self.draw_text_aa(cx, cy, &label, fpx, [70, 82, 104, 255], true);
                 }
                 _ => {}
             }
@@ -579,14 +689,23 @@ impl HeadlessFramebuffer {
                 | ShapeKind::Collapsible
                 | ShapeKind::ImageNode
         ) {
-            let font_px = (node.text_style.font_size * vp.zoom).clamp(10.0, 32.0);
+            let font_px = (node.text_style.font_size * vp.zoom).clamp(10.0, 96.0);
+            let max_text_w = (w - (14.0 * vp.zoom).clamp(8.0, 28.0)).max(24.0);
             if let Some(icon) = node.icon {
+                let icon_text_col = ensure_contrast_against(text_col, canvas_bg);
                 let has_body = !node.body.trim().is_empty();
-                let icon_sz = (w.min(h * if has_body { 0.50 } else { 0.68 })).clamp(22.0, 72.0);
-                let iy = tl.y + (4.0 * vp.zoom).clamp(2.0, 8.0);
+                let icon_sz = (w.min(h * if has_body { 0.50 } else { 0.68 }))
+                    .clamp(22.0, 144.0);
+                let iy = tl.y + (4.0 * vp.zoom).clamp(2.0, 16.0);
                 let ix = cx - icon_sz * 0.5;
                 let badge_col = raster_icon_accent(icon);
-                let badge_poly = rounded_rect_polygon(ix, iy, icon_sz, icon_sz, (icon_sz * 0.22).clamp(3.0, 9.0));
+                let badge_poly = rounded_rect_polygon(
+                    ix,
+                    iy,
+                    icon_sz,
+                    icon_sz,
+                    (icon_sz * 0.22).clamp(3.0, 18.0),
+                );
                 self.fill_polygon(&badge_poly, badge_col);
                 let mut badge_border = badge_poly;
                 if let Some(&first) = badge_border.first() {
@@ -594,38 +713,65 @@ impl HeadlessFramebuffer {
                 }
                 self.draw_polyline_aa(&badge_border, [0, 0, 0, 55], 1);
                 self.draw_symbol_icon_glyph(ix, iy, icon_sz, icon);
-                let title_y = iy + icon_sz + font_px * 0.68 + 3.0;
-                self.draw_text_aa(cx, title_y, &node.title, font_px, text_col, true);
+                let title_lines = self.wrap_text_lines(&node.title, font_px, max_text_w.max(icon_sz * 1.4), 2);
+                let line_step = font_px * 1.2;
+                let mut title_y = iy + icon_sz + font_px * 0.72 + (3.0 * vp.zoom).clamp(2.0, 8.0);
+                for tline in &title_lines {
+                    self.draw_text_aa(cx, title_y, tline, font_px, icon_text_col, true);
+                    title_y += line_step;
+                }
                 if has_body {
-                    let body_px = (font_px * 0.80).clamp(9.0, 20.0);
-                    let mut by = title_y + body_px + 4.0;
-                    for line in node.body.lines() {
-                        if by > br.y - 6.0 {
-                            break;
+                    let body_px = (font_px * 0.80).clamp(9.0, 56.0);
+                    let mut by = title_y + (3.0 * vp.zoom).clamp(2.0, 8.0);
+                    for raw_line in node.body.lines() {
+                        for line in self.wrap_text_lines(raw_line, body_px, max_text_w, 3) {
+                            if by > br.y - 6.0 {
+                                break;
+                            }
+                            self.draw_text_aa(cx, by, &line, body_px, icon_text_col, true);
+                            by += body_px * 1.25;
                         }
-                        self.draw_text_aa(cx, by, line, body_px, text_col, true);
-                        by += body_px + 3.0;
                     }
                 }
             } else if !node.body.trim().is_empty() {
-                let title_y = tl.y + (16.0 * vp.zoom).clamp(12.0, 26.0);
-                self.draw_text_aa(cx, title_y, &node.title, font_px, text_col, true);
-                let body_px = (font_px * 0.82).clamp(9.0, 22.0);
-                let mut by = title_y + body_px + 6.0;
-                for line in node.body.lines() {
-                    if by > br.y - 6.0 {
-                        break;
+                let effective_bg = if matches!(node.shape, ShapeKind::Actor | ShapeKind::Interface) {
+                    canvas_bg
+                } else {
+                    alpha_blend_over(fill, canvas_bg)
+                };
+                let tc = ensure_contrast_against(text_col, effective_bg);
+                let title_y = tl.y + (font_px * 0.85 + (6.0 * vp.zoom).clamp(4.0, 14.0));
+                let title_line = self.truncate_text_to_width(&node.title, font_px, max_text_w);
+                self.draw_text_aa(cx, title_y, &title_line, font_px, tc, true);
+                let body_px = (font_px * 0.82).clamp(9.0, 64.0);
+                let mut by = title_y + font_px * 0.65 + body_px * 0.65 + (4.0 * vp.zoom).clamp(3.0, 10.0);
+                for raw_line in node.body.lines() {
+                    for line in self.wrap_text_lines(raw_line, body_px, max_text_w, 4) {
+                        if by > br.y - 6.0 {
+                            break;
+                        }
+                        self.draw_text_aa(cx, by, &line, body_px, tc, true);
+                        by += body_px * 1.28;
                     }
-                    self.draw_text_aa(cx, by, line, body_px, text_col, true);
-                    by += body_px + 4.0;
                 }
             } else {
-                let ty = if matches!(node.shape, ShapeKind::Actor) {
-                    br.y - 8.0
+                let effective_bg = if matches!(node.shape, ShapeKind::Actor | ShapeKind::Interface) {
+                    canvas_bg
                 } else {
-                    cy
+                    alpha_blend_over(fill, canvas_bg)
                 };
-                self.draw_text_aa(cx, ty, &node.title, font_px, text_col, true);
+                let tc = ensure_contrast_against(text_col, effective_bg);
+                let max_lines = if h >= font_px * 2.8 { 2 } else { 1 };
+                let lines = self.wrap_text_lines(&node.title, font_px, max_text_w, max_lines);
+                let line_step = font_px * 1.22;
+                let base_y = if matches!(node.shape, ShapeKind::Actor) {
+                    br.y - (8.0 * vp.zoom).clamp(6.0, 20.0)
+                } else {
+                    cy - (lines.len().saturating_sub(1) as f32) * line_step * 0.5
+                };
+                for (i, line) in lines.iter().enumerate() {
+                    self.draw_text_aa(cx, base_y + i as f32 * line_step, line, font_px, tc, true);
+                }
             }
         }
     }
@@ -1141,14 +1287,93 @@ impl HeadlessFramebuffer {
 
     fn measure_text_width(&self, text: &str, font_px: f32) -> f32 {
         let Some(font) = ui_font() else {
-            return text.len() as f32 * font_px * 0.55;
+            return text.chars().count() as f32 * font_px * 0.55;
         };
-        let scaled = font.as_scaled(PxScale::from(font_px));
+        let scaled = font.as_scaled(px_scale_for_em(font, font_px));
         let mut w = 0.0_f32;
+        let mut prev: Option<ab_glyph::GlyphId> = None;
         for ch in text.chars() {
-            w += scaled.h_advance(scaled.glyph_id(ch));
+            let gid = scaled.glyph_id(ch);
+            if let Some(p) = prev {
+                w += scaled.kern(p, gid);
+            }
+            w += scaled.h_advance(gid);
+            prev = Some(gid);
         }
         w
+    }
+
+    fn truncate_text_to_width(&self, text: &str, font_px: f32, max_width: f32) -> String {
+        if text.is_empty() || self.measure_text_width(text, font_px) <= max_width {
+            return text.to_string();
+        }
+        let ellipsis = "...";
+        let ell_w = self.measure_text_width(ellipsis, font_px);
+        let budget = (max_width - ell_w).max(0.0);
+        let mut out = String::new();
+        for ch in text.chars() {
+            out.push(ch);
+            if self.measure_text_width(&out, font_px) > budget {
+                out.pop();
+                break;
+            }
+        }
+        if out.is_empty() {
+            text.chars().take(1).collect()
+        } else {
+            format!("{}{ellipsis}", out.trim_end())
+        }
+    }
+
+    fn wrap_text_lines(
+        &self,
+        text: &str,
+        font_px: f32,
+        max_width: f32,
+        max_lines: usize,
+    ) -> Vec<String> {
+        let max_lines = max_lines.max(1);
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        if max_lines == 1 || self.measure_text_width(trimmed, font_px) <= max_width {
+            return vec![self.truncate_text_to_width(trimmed, font_px, max_width)];
+        }
+        let mut lines: Vec<String> = Vec::new();
+        let mut current = String::new();
+        let words: Vec<&str> = trimmed.split_whitespace().collect();
+        let mut idx = 0;
+        while idx < words.len() {
+            if lines.len() + 1 == max_lines {
+                let rest = if current.is_empty() {
+                    words[idx..].join(" ")
+                } else {
+                    format!("{current} {}", words[idx..].join(" "))
+                };
+                lines.push(self.truncate_text_to_width(&rest, font_px, max_width));
+                return lines;
+            }
+            let word = words[idx];
+            let candidate = if current.is_empty() {
+                word.to_string()
+            } else {
+                format!("{current} {word}")
+            };
+            if self.measure_text_width(&candidate, font_px) <= max_width {
+                current = candidate;
+                idx += 1;
+            } else if current.is_empty() {
+                lines.push(self.truncate_text_to_width(word, font_px, max_width));
+                idx += 1;
+            } else {
+                lines.push(std::mem::take(&mut current));
+            }
+        }
+        if !current.is_empty() && lines.len() < max_lines {
+            lines.push(self.truncate_text_to_width(&current, font_px, max_width));
+        }
+        lines
     }
 
     fn draw_text_aa(
@@ -1163,32 +1388,39 @@ impl HeadlessFramebuffer {
         let Some(font) = ui_font() else {
             return;
         };
-        let scale = PxScale::from(font_px);
+        let scale = px_scale_for_em(font, font_px);
         let scaled = font.as_scaled(scale);
         let total_w = self.measure_text_width(text, font_px);
         let mut cursor_x = if centered {
-            anchor_x - total_w * 0.5
+            (anchor_x - total_w * 0.5).round()
         } else {
-            anchor_x
+            anchor_x.round()
         };
-        let baseline_y = anchor_y + (scaled.ascent() + scaled.descent()) * 0.5;
+        let baseline_y = (anchor_y + (scaled.ascent() + scaled.descent()) * 0.5).round();
+        let mut prev: Option<ab_glyph::GlyphId> = None;
         for ch in text.chars() {
             let gid = scaled.glyph_id(ch);
+            if let Some(p) = prev {
+                cursor_x += scaled.kern(p, gid);
+            }
             let glyph = gid.with_scale_and_position(scale, ab_glyph::point(cursor_x, baseline_y));
             if let Some(outlined) = font.outline_glyph(glyph) {
                 let bb = outlined.px_bounds();
+                let ox = bb.min.x.floor() as i32;
+                let oy = bb.min.y.floor() as i32;
                 outlined.draw(|gx, gy, cov| {
-                    let alpha = (cov.clamp(0.0, 1.0) * color[3] as f32).round() as u8;
+                    let alpha = (boost_glyph_coverage(cov) * color[3] as f32).round() as u8;
                     if alpha > 0 {
                         self.blend_pixel(
-                            bb.min.x as i32 + gx as i32,
-                            bb.min.y as i32 + gy as i32,
+                            ox + gx as i32,
+                            oy + gy as i32,
                             [color[0], color[1], color[2], alpha],
                         );
                     }
                 });
             }
             cursor_x += scaled.h_advance(gid);
+            prev = Some(gid);
         }
     }
 
@@ -1243,23 +1475,29 @@ impl HeadlessFramebuffer {
             (p1, (p1.y - p0.y).atan2(p1.x - p0.x))
         };
 
-        let scale = PxScale::from(font_px);
+        let scale = px_scale_for_em(font, font_px);
         let scaled = font.as_scaled(scale);
-        let total_w = self.measure_text_width(text, font_px);
-        let start_dist =
-            (eff_t * total_len - total_w * 0.5).clamp(6.0, (total_len - total_w - 6.0).max(0.0));
+        let avail_len = (total_len - 12.0).max(0.0);
+        if avail_len < font_px * 0.5 {
+            return;
+        }
+        let fitted = self.truncate_text_to_width(text, font_px, avail_len);
+        let total_w = self.measure_text_width(&fitted, font_px).min(avail_len);
+        let max_start = (total_len - total_w - 6.0).max(0.0);
+        let min_start = 6.0_f32.min(max_start);
+        let start_dist = (eff_t * total_len - total_w * 0.5).clamp(min_start, max_start);
         let lift = font_px * 0.65 + 5.0 - offset_y;
 
         if show_bg {
             let steps = ((total_w / 6.0).ceil() as usize).clamp(4, 36);
             let mut rpts = Vec::with_capacity(steps + 1);
             for i in 0..=steps {
-                let d = (start_dist - 4.0 + (total_w + 8.0) * (i as f32 / steps as f32))
+                let d = (start_dist - 5.0 + (total_w + 10.0) * (i as f32 / steps as f32))
                     .clamp(0.0, total_len);
                 let (p, ang) = sample_at(d);
                 rpts.push(Point::new(p.x + ang.sin() * lift, p.y - ang.cos() * lift));
             }
-            let thick = (font_px + 4.0).round() as i32;
+            let thick = (font_px + 6.0).round() as i32;
             for w in rpts.windows(2) {
                 self.draw_thick_line_aa(w[0], w[1], bg_color, thick);
             }
@@ -1267,8 +1505,18 @@ impl HeadlessFramebuffer {
 
         let baseline_y = (scaled.ascent() + scaled.descent()) * 0.5;
         let mut cursor = 0.0_f32;
-        for ch in text.chars() {
+        let mut prev: Option<ab_glyph::GlyphId> = None;
+        let mut mask: Vec<f32> = Vec::new();
+        let fb_max_x = self.width as i32 - 1;
+        let fb_max_y = self.height as i32 - 1;
+        if fb_max_x < 0 || fb_max_y < 0 {
+            return;
+        }
+        for ch in fitted.chars() {
             let gid = scaled.glyph_id(ch);
+            if let Some(p) = prev {
+                cursor += scaled.kern(p, gid);
+            }
             let adv = scaled.h_advance(gid);
             let d = (start_dist + cursor + adv * 0.5).clamp(0.0, total_len);
             let (p, ang) = sample_at(d);
@@ -1278,22 +1526,79 @@ impl HeadlessFramebuffer {
             let glyph = gid.with_scale_and_position(scale, ab_glyph::point(-adv * 0.5, baseline_y));
             if let Some(outlined) = font.outline_glyph(glyph) {
                 let bb = outlined.px_bounds();
+                let gw = (bb.width().ceil() as usize).max(1);
+                let gh = (bb.height().ceil() as usize).max(1);
+                mask.clear();
+                mask.resize(gw * gh, 0.0_f32);
                 outlined.draw(|gx, gy, cov| {
-                    let alpha = (cov.clamp(0.0, 1.0) * color[3] as f32).round() as u8;
-                    if alpha > 0 {
-                        let lx = bb.min.x + gx as f32;
-                        let ly = bb.min.y + gy as f32;
-                        let rx = cx + lx * cos_a - ly * sin_a;
-                        let ry = cy + lx * sin_a + ly * cos_a;
-                        self.blend_pixel(
-                            rx.round() as i32,
-                            ry.round() as i32,
-                            [color[0], color[1], color[2], alpha],
-                        );
+                    let idx = gy as usize * gw + gx as usize;
+                    if idx < mask.len() {
+                        mask[idx] = cov.clamp(0.0, 1.0);
                     }
                 });
+
+                // Compute tight destination bounding box of rotated glyph corners
+                let corners = [
+                    (bb.min.x, bb.min.y),
+                    (bb.max.x, bb.min.y),
+                    (bb.max.x, bb.max.y),
+                    (bb.min.x, bb.max.y),
+                ];
+                let mut min_x = f32::INFINITY;
+                let mut min_y = f32::INFINITY;
+                let mut max_x = f32::NEG_INFINITY;
+                let mut max_y = f32::NEG_INFINITY;
+                for (lx, ly) in corners {
+                    let rx = cx + lx * cos_a - ly * sin_a;
+                    let ry = cy + lx * sin_a + ly * cos_a;
+                    min_x = min_x.min(rx);
+                    min_y = min_y.min(ry);
+                    max_x = max_x.max(rx);
+                    max_y = max_y.max(ry);
+                }
+                let ix0 = ((min_x.floor() as i32) - 1).clamp(0, fb_max_x);
+                let iy0 = ((min_y.floor() as i32) - 1).clamp(0, fb_max_y);
+                let ix1 = ((max_x.ceil() as i32) + 1).clamp(0, fb_max_x);
+                let iy1 = ((max_y.ceil() as i32) + 1).clamp(0, fb_max_y);
+
+                // Inverse-map each destination pixel into glyph local space with bilinear filtering
+                for py in iy0..=iy1 {
+                    for px in ix0..=ix1 {
+                        let dx = px as f32 - cx;
+                        let dy = py as f32 - cy;
+                        let lx = dx * cos_a + dy * sin_a;
+                        let ly = -dx * sin_a + dy * cos_a;
+                        let sx = lx - bb.min.x;
+                        let sy = ly - bb.min.y;
+                        if sx < -0.5 || sy < -0.5 || sx > gw as f32 - 0.5 || sy > gh as f32 - 0.5 {
+                            continue;
+                        }
+                        let x0 = sx.floor() as isize;
+                        let y0 = sy.floor() as isize;
+                        let fx = sx - x0 as f32;
+                        let fy = sy - y0 as f32;
+                        let sample = |xx: isize, yy: isize| -> f32 {
+                            if xx < 0 || yy < 0 || xx >= gw as isize || yy >= gh as isize {
+                                0.0
+                            } else {
+                                mask[yy as usize * gw + xx as usize]
+                            }
+                        };
+                        let c00 = sample(x0, y0);
+                        let c10 = sample(x0 + 1, y0);
+                        let c01 = sample(x0, y0 + 1);
+                        let c11 = sample(x0 + 1, y0 + 1);
+                        let cov = (c00 * (1.0 - fx) + c10 * fx) * (1.0 - fy)
+                            + (c01 * (1.0 - fx) + c11 * fx) * fy;
+                        let alpha = (boost_glyph_coverage(cov) * color[3] as f32).round() as u8;
+                        if alpha > 0 {
+                            self.blend_pixel(px, py, [color[0], color[1], color[2], alpha]);
+                        }
+                    }
+                }
             }
             cursor += adv;
+            prev = Some(gid);
         }
     }
 
@@ -1802,5 +2107,56 @@ fn raster_icon_accent(icon: rustflow_core::SymbolIcon) -> [u8; 4] {
         SymbolIcon::Api | SymbolIcon::Webhook => [15, 118, 110, 255],
         SymbolIcon::Monitor | SymbolIcon::Terminal => [51, 65, 85, 255],
         SymbolIcon::AiModel => [124, 58, 237, 255],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrap_text_lines_respects_max_lines_even_with_long_words() {
+        let fb = HeadlessFramebuffer::new(200, 100, [255, 255, 255, 255]);
+        let lines = fb.wrap_text_lines(
+            "SuperLongUnbrokenIdentifierName alpha beta gamma delta epsilon",
+            14.0,
+            80.0,
+            2,
+        );
+        assert!(lines.len() <= 2, "got {} lines: {lines:?}", lines.len());
+        assert!(lines.last().unwrap().ends_with("..."));
+    }
+
+    #[test]
+    fn truncate_text_handles_multibyte_utf8_and_narrow_width() {
+        let fb = HeadlessFramebuffer::new(100, 100, [255, 255, 255, 255]);
+        let out = fb.truncate_text_to_width("Hello — Café 世界", 14.0, 45.0);
+        assert!(!out.is_empty());
+        assert!(fb.truncate_text_to_width("X", 14.0, 2.0) == "X");
+    }
+
+    #[test]
+    fn draw_text_along_path_does_not_panic_on_short_edge_with_long_label() {
+        let mut fb = HeadlessFramebuffer::new(200, 100, [248, 250, 252, 255]);
+        // Path length is 20px, far shorter than the label width (~250px)
+        let pts = [Point::new(40.0, 50.0), Point::new(60.0, 50.0)];
+        fb.draw_text_along_path_aa(
+            &pts,
+            "VeryLongEdgeLabelThatExceedsPathLength",
+            16.0,
+            0.5,
+            0.0,
+            [15, 23, 42, 255],
+            [255, 255, 255, 220],
+            true,
+        );
+    }
+
+    #[test]
+    fn ensure_contrast_flips_dark_text_on_dark_canvas() {
+        let dark_canvas = [20, 22, 30, 255];
+        let dark_text = [15, 23, 42, 255];
+        let adjusted = ensure_contrast_against(dark_text, dark_canvas);
+        assert!(srgb_luminance(adjusted) > 0.7);
     }
 }

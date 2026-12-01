@@ -66,18 +66,90 @@ pub(super) fn handle_canvas_input(
     response: &egui::Response,
     canvas_rect: EguiRect,
 ) {
-    let (scroll_delta, zoom_delta, pointer_pos, modifiers, primary_down, primary_pressed, middle_down) =
-        ui.input(|i| {
-            (
-                i.raw_scroll_delta,
-                i.zoom_delta(),
-                i.pointer.latest_pos().or(i.pointer.hover_pos()),
-                i.modifiers,
-                i.pointer.primary_down(),
-                i.pointer.primary_pressed(),
-                i.pointer.middle_down(),
-            )
-        });
+    let (
+        scroll_delta,
+        zoom_delta,
+        pointer_pos,
+        pointer_delta,
+        modifiers,
+        primary_down,
+        primary_pressed,
+        middle_down,
+        secondary_down,
+        secondary_pressed,
+        secondary_released,
+        space_down,
+        dt,
+    ) = ui.input(|i| {
+        (
+            i.raw_scroll_delta,
+            i.zoom_delta(),
+            i.pointer.latest_pos().or(i.pointer.hover_pos()),
+            i.pointer.delta(),
+            i.modifiers,
+            i.pointer.primary_down(),
+            i.pointer.primary_pressed(),
+            i.pointer.middle_down(),
+            i.pointer.secondary_down(),
+            i.pointer.secondary_pressed(),
+            i.pointer.secondary_released(),
+            i.key_down(egui::Key::Space),
+            i.stable_dt.clamp(0.001, 0.05),
+        )
+    });
+
+    // Right-click drag (> 4 px) = Pan anywhere on canvas; Right-click tap (<= 4 px) = Context menu.
+    if secondary_pressed {
+        app.suppress_context_menu = false;
+        if let Some(pos) = pointer_pos {
+            if canvas_rect.contains(pos) {
+                app.rmb_press_origin = Some(pos);
+                app.rmb_panning = false;
+            }
+        }
+    }
+    if secondary_down {
+        if let (Some(origin), Some(cur)) = (app.rmb_press_origin, pointer_pos) {
+            if !app.rmb_panning && origin.distance(cur) > 4.0 {
+                app.rmb_panning = true;
+                app.panning = true;
+                app.suppress_context_menu = true;
+                app.target_zoom = None;
+                app.finish_inline_edit(true);
+                app.finish_edge_inline_edit(true);
+            }
+            if app.rmb_panning {
+                if pointer_delta.length_sq() > 0.0 {
+                    app.bridge.pan(pointer_delta.x, pointer_delta.y);
+                }
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
+        }
+    }
+    if secondary_released {
+        if app.rmb_panning {
+            app.rmb_panning = false;
+            app.panning = false;
+            app.rmb_press_origin = None;
+            ui.memory_mut(|m| m.close_popup());
+        } else {
+            app.rmb_press_origin = None;
+            app.suppress_context_menu = false;
+        }
+    }
+
+    // Visual cursor feedback for Space-hold temporary pan & active panning
+    let space_pan_ready = space_down
+        && app.editing_node.is_none()
+        && app.editing_edge.is_none()
+        && !ui.ctx().wants_keyboard_input();
+    if app.panning || app.rmb_panning {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    } else if (space_pan_ready || app.hand_pan_mode)
+        && pointer_pos.is_some_and(|p| canvas_rect.contains(p))
+    {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+    }
 
     if let Some(touch) = ui.input(|i| i.multi_touch()) {
         if touch.translation_delta.length_sq() > 0.1 {
@@ -243,14 +315,15 @@ pub(super) fn handle_canvas_input(
         }
     }
 
-    if response.drag_started() {
+    if response.drag_started() && !secondary_down && !app.rmb_panning {
         app.finish_inline_edit(true);
         app.finish_edge_inline_edit(true);
         if let Some(pos) = response.interact_pointer_pos() {
             let start_pos = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
             let wp = screen_to_world(canvas_rect, app, start_pos);
-            if middle_down || ui.input(|i| i.key_down(egui::Key::Space)) {
+            if middle_down || space_pan_ready {
                 app.panning = true;
+                app.target_zoom = None;
             } else if let Some(hit) = hit_test_selected_edge_handle(app, canvas_rect, start_pos) {
                 app.push_undo();
                 match hit {
@@ -325,10 +398,11 @@ pub(super) fn handle_canvas_input(
         }
     }
 
-    if response.dragged() {
+    if response.dragged() && !app.rmb_panning {
         let delta = response.drag_delta();
         if app.panning {
             app.bridge.pan(delta.x, delta.y);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if let Some((eid, wp_idx)) = app.dragging_waypoint {
             if let Some(cur_pos) = pointer_pos.or(response.interact_pointer_pos()) {
                 let cur_w = screen_to_world(canvas_rect, app, cur_pos);
@@ -529,7 +603,46 @@ pub(super) fn handle_canvas_input(
         }
     }
 
-    if response.drag_stopped() || (!primary_down && !middle_down && app.is_interacting()) {
+    // Edge auto-pan when dragging nodes, waypoints, connectors, resizing, or marquee near canvas borders.
+    let active_content_drag = app.dragging_nodes
+        || app.dragging_waypoint.is_some()
+        || app.resizing_node.is_some()
+        || app.connecting_from.is_some()
+        || app.marquee_screen.is_some();
+    if active_content_drag {
+        if let Some(pos) = pointer_pos {
+            const EDGE_MARGIN: f32 = 30.0;
+            const MAX_SPEED_PX_PER_SEC: f32 = 620.0;
+            let mut vx = 0.0_f32;
+            let mut vy = 0.0_f32;
+            if pos.x < canvas_rect.min.x + EDGE_MARGIN {
+                let t = ((canvas_rect.min.x + EDGE_MARGIN - pos.x) / EDGE_MARGIN).clamp(0.0, 1.5);
+                vx = t * MAX_SPEED_PX_PER_SEC;
+            } else if pos.x > canvas_rect.max.x - EDGE_MARGIN {
+                let t = ((pos.x - (canvas_rect.max.x - EDGE_MARGIN)) / EDGE_MARGIN).clamp(0.0, 1.5);
+                vx = -t * MAX_SPEED_PX_PER_SEC;
+            }
+            if pos.y < canvas_rect.min.y + EDGE_MARGIN {
+                let t = ((canvas_rect.min.y + EDGE_MARGIN - pos.y) / EDGE_MARGIN).clamp(0.0, 1.5);
+                vy = t * MAX_SPEED_PX_PER_SEC;
+            } else if pos.y > canvas_rect.max.y - EDGE_MARGIN {
+                let t = ((pos.y - (canvas_rect.max.y - EDGE_MARGIN)) / EDGE_MARGIN).clamp(0.0, 1.5);
+                vy = -t * MAX_SPEED_PX_PER_SEC;
+            }
+            if vx.abs() > 0.1 || vy.abs() > 0.1 {
+                let dx = vx * dt;
+                let dy = vy * dt;
+                app.bridge.pan(dx, dy);
+                if let Some((ref mut start_s, _)) = app.marquee_screen {
+                    start_s.x += dx;
+                    start_s.y += dy;
+                }
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+
+    if response.drag_stopped() || (!primary_down && !middle_down && !secondary_down && app.is_interacting()) {
         if let Some((src_nid, src_pid)) = app.connecting_from.take() {
             if let Some(pos) = response.interact_pointer_pos().or(pointer_pos) {
                 let wp = screen_to_world(canvas_rect, app, pos);
@@ -611,6 +724,8 @@ pub(super) fn handle_canvas_input(
             }
         }
         app.panning = false;
+        app.rmb_panning = false;
+        app.rmb_press_origin = None;
         app.dragging_nodes = false;
         app.drag_start_positions.clear();
         app.active_guides.clear();
@@ -679,6 +794,9 @@ pub(super) fn handle_canvas_input(
 }
 
 pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Response, canvas_rect: EguiRect) {
+    if app.rmb_panning || app.suppress_context_menu {
+        return;
+    }
     response.context_menu(|ui| {
         if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
             let wp = screen_to_world(canvas_rect, app, pos);

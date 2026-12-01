@@ -15,8 +15,8 @@ use rustflow_core::{
     ThemeMode,
 };
 use rustflow_io_formats::{
-    compute_fit_viewport, export_animated_gif_bytes_with_bg, export_animated_svg,
-    export_document_serde_json, export_drawio_xml, export_mermaid_flowchart,
+    compute_export_dimensions, compute_fit_viewport, export_animated_gif_bytes_with_bg,
+    export_animated_svg, export_document_serde_json, export_drawio_xml, export_mermaid_flowchart,
     export_png_bytes_with_bg, export_scene_serde_json, import_document_serde_json,
     import_drawio_xml, import_mermaid_flowchart, import_scene_serde_json,
 };
@@ -101,6 +101,9 @@ pub struct BohatDrawApp {
     pub palette_subgroup: Option<String>,
     pub palette_view_mode: PaletteViewMode,
     pub panning: bool,
+    pub rmb_press_origin: Option<Pos2>,
+    pub rmb_panning: bool,
+    pub suppress_context_menu: bool,
     pub dragging_minimap: bool,
     pub dragging_nodes: bool,
     pub drag_origin_world: Point,
@@ -208,6 +211,9 @@ impl BohatDrawApp {
             palette_subgroup: None,
             palette_view_mode: PaletteViewMode::IconOnly,
             panning: false,
+            rmb_press_origin: None,
+            rmb_panning: false,
+            suppress_context_menu: false,
             dragging_minimap: false,
             dragging_nodes: false,
             drag_origin_world: Point::ZERO,
@@ -829,7 +835,8 @@ impl BohatDrawApp {
     pub fn copy_diagram_png(&mut self) {
         let clear = canvas_clear_rgba(self.theme_mode);
         let bg = self.current_export_bg();
-        match export_png_bytes_with_bg(&self.bridge.scene, 1440, 840, 0.0, clear, bg) {
+        let (w, h) = compute_export_dimensions(&self.bridge.scene, 2.0, 36.0, 800, 480, 3200, 2000);
+        match export_png_bytes_with_bg(&self.bridge.scene, w, h, 0.0, clear, bg) {
             Ok(bytes) => match platform::copy_png_to_clipboard(&bytes) {
                 Ok(msg) => self.set_status(msg),
                 Err(err) => self.set_status(err),
@@ -841,7 +848,8 @@ impl BohatDrawApp {
     pub fn copy_diagram_gif(&mut self) {
         let clear = canvas_clear_rgba(self.theme_mode);
         let bg = self.current_export_bg();
-        match export_animated_gif_bytes_with_bg(&self.bridge.scene, 720, 420, 16, 10, clear, bg) {
+        let (w, h) = compute_export_dimensions(&self.bridge.scene, 1.5, 36.0, 720, 420, 1080, 720);
+        match export_animated_gif_bytes_with_bg(&self.bridge.scene, w, h, 16, 10, clear, bg) {
             Ok(bytes) => match platform::copy_animated_gif_or_save(&bytes) {
                 Ok(msg) => self.set_status(msg),
                 Err(err) => self.set_status(err),
@@ -980,7 +988,8 @@ impl BohatDrawApp {
     pub fn export_png_file(&mut self) {
         let clear = canvas_clear_rgba(self.theme_mode);
         let bg = self.current_export_bg();
-        match export_png_bytes_with_bg(&self.bridge.scene, 1600, 960, 0.0, clear, bg) {
+        let (w, h) = compute_export_dimensions(&self.bridge.scene, 2.0, 36.0, 960, 540, 3840, 2400);
+        match export_png_bytes_with_bg(&self.bridge.scene, w, h, 0.0, clear, bg) {
             Ok(bytes) => match platform::save_bytes_dialog("diagram-2x.png", &bytes) {
                 Ok(msg) => self.set_status(msg),
                 Err(err) => self.set_status(err),
@@ -992,7 +1001,8 @@ impl BohatDrawApp {
     pub fn export_gif_file(&mut self) {
         let clear = canvas_clear_rgba(self.theme_mode);
         let bg = self.current_export_bg();
-        match export_animated_gif_bytes_with_bg(&self.bridge.scene, 760, 460, 18, 10, clear, bg) {
+        let (w, h) = compute_export_dimensions(&self.bridge.scene, 1.5, 36.0, 800, 480, 1200, 800);
+        match export_animated_gif_bytes_with_bg(&self.bridge.scene, w, h, 18, 10, clear, bg) {
             Ok(bytes) => match platform::save_bytes_dialog("diagram-animated.gif", &bytes) {
                 Ok(msg) => self.set_status(msg),
                 Err(err) => self.set_status(err),
