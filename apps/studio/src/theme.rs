@@ -1238,7 +1238,13 @@ pub fn draw_symbol_icon(painter: &Painter, rect: Rect, icon: SymbolIcon) {
         Stroke::new((side * 0.015).clamp(1.0, 2.5), Color32::from_rgba_unmultiplied(0, 0, 0, 55)),
         egui::StrokeKind::Inside,
     );
+    draw_symbol_icon_glyph(painter, badge, icon);
+}
 
+/// Draws only the white vector glyph of a `SymbolIcon` with no background square badge.
+pub fn draw_symbol_icon_glyph(painter: &Painter, rect: Rect, icon: SymbolIcon) {
+    let side = rect.width().min(rect.height()).max(14.0);
+    let badge = Rect::from_center_size(rect.center(), Vec2::splat(side));
     let c = badge.center();
     let u = side * 0.30;
     let sw = (side * 0.075).clamp(1.2, 12.0);

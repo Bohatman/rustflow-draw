@@ -1,5 +1,5 @@
 use crate::app::BohatDrawApp;
-use crate::theme::{draw_symbol_icon, symbol_icon_accent, to_color32};
+use crate::theme::{draw_symbol_icon_glyph, symbol_icon_accent, to_color32};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect as EguiRect, Shape, Stroke, Vec2};
 use rustflow_core::{
     BorderStyle, Camera3D, ColorRgba, EdgeAnimation, EdgeArrowStyle, Node, NodeId,
@@ -261,7 +261,7 @@ pub(super) fn node_z_handle_screen_pos(
     app: &BohatDrawApp,
     node: &Node,
 ) -> Option<Pos2> {
-    let c = node.bounds.center();
+    let c = node_3d_body_rect(node).center();
     let h = effective_node_height_3d(node) * app.camera_3d.blend;
     let z = node.style.elevation_z * app.camera_3d.blend + h + 22.0;
     project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z)).map(|(p, _, _)| p)
@@ -296,17 +296,20 @@ pub(super) fn node_title_screen_pos_3d(
     app: &BohatDrawApp,
     node: &Node,
 ) -> Option<(Pos2, f32)> {
-    let c = node.bounds.center();
-    let z_top = (node.style.elevation_z.max(0.0) + effective_node_height_3d(node)) * app.camera_3d.blend;
-    let (top_c, _, scale) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z_top))?;
-    let font_size = (node.text_style.font_size * scale).clamp(8.5, 28.0);
-    let pos = if node.icon.is_some() {
-        let icon_sz = (node.bounds.width.min(node.bounds.height) * 0.52 * scale).clamp(14.0, 44.0);
-        Pos2::new(top_c.x, top_c.y + icon_sz * 0.5 + font_size * 0.65)
+    let blend = app.camera_3d.blend.clamp(0.0, 1.0);
+    let z0 = node.style.elevation_z.max(0.0) * blend;
+    let z_top = z0 + effective_node_height_3d(node) * blend;
+    if node.icon.is_some() {
+        let b = node.bounds;
+        let (lbl_c, _, scale) = project_3d(canvas_rect, app, Vec3::new(b.center().x, b.bottom() - 4.0, z0))?;
+        let font_size = (node.text_style.font_size * scale).clamp(8.5, 28.0);
+        Some((Pos2::new(lbl_c.x, lbl_c.y + font_size * 0.45), font_size))
     } else {
-        top_c
-    };
-    Some((pos, font_size))
+        let c = node.bounds.center();
+        let (top_c, _, scale) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z_top))?;
+        let font_size = (node.text_style.font_size * scale).clamp(8.5, 28.0);
+        Some((top_c, font_size))
+    }
 }
 
 /// Returns `(projected_top_bounding_rect, top_right_badge_corner, perspective_scale)` for 3D hit effects.
@@ -336,25 +339,29 @@ pub(super) fn node_top_screen_bounds_3d(
     if !min_x.is_finite() {
         return None;
     }
-    let c = node.bounds.center();
-    let (top_c, _, scale) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z_top))?;
+    let body_c = node_3d_body_rect(node).center();
+    let (_, _, scale) = project_3d(canvas_rect, app, Vec3::new(body_c.x, body_c.y, z_top))?;
     let srect = EguiRect::from_min_max(Pos2::new(min_x, min_y), Pos2::new(max_x, max_y));
-    let corner = if node.icon.is_some() {
-        let font_size = (node.text_style.font_size * scale).clamp(8.5, 28.0);
-        let icon_sz = (node.bounds.width.min(node.bounds.height) * 0.52 * scale).clamp(14.0, 46.0);
-        let icon_rect = EguiRect::from_center_size(
-            Pos2::new(top_c.x, top_c.y - font_size * 0.35),
-            Vec2::splat(icon_sz),
-        );
-        Pos2::new(icon_rect.max.x + 2.0, icon_rect.min.y + 2.0)
-    } else {
-        top_right.unwrap_or(Pos2::new(srect.max.x, srect.min.y))
-    };
+    let corner = top_right.unwrap_or(Pos2::new(srect.max.x, srect.min.y));
     Some((srect, corner, scale))
 }
 
-fn node_footprint_points(node: &Node) -> Vec<Point> {
+/// Effective world bounds of the 3D object itself: for symbol-icon nodes, the 3D object IS the
+/// symbol icon (no extra outer card/base), leaving space below for the title label.
+fn node_3d_body_rect(node: &Node) -> rustflow_core::Rect {
     let b = node.bounds;
+    if node.icon.is_some() {
+        let side = b.width.min(b.height * 0.74).max(26.0);
+        let cx = b.center().x;
+        let cy = b.y + side * 0.5 + 2.0;
+        rustflow_core::Rect::new(cx - side * 0.5, cy - side * 0.5, side, side)
+    } else {
+        b
+    }
+}
+
+fn node_footprint_points(node: &Node) -> Vec<Point> {
+    let b = node_3d_body_rect(node);
     let x0 = b.x;
     let y0 = b.y;
     let x1 = b.right();
@@ -1179,31 +1186,26 @@ fn draw_node_3d(
     }
 
     let form = node_3d_form(node);
-    // Give symbol-icon nodes a subtle brand-tinted 3D material if their 2D fill is plain white or transparent
+    // For symbol-icon nodes, the 3D object ITSELF is colored with the symbol's brand accent (no separate base plinth!)
     let base_fill = if let Some(icon) = node.icon {
-        let f = node.style.fill;
-        let is_plain = f.a < 0.15 || (f.r > 0.94 && f.g > 0.94 && f.b > 0.94);
-        if is_plain {
-            let ac = symbol_icon_accent(icon);
-            ColorRgba::new(
-                0.76 + (ac.r() as f32 / 255.0) * 0.20,
-                0.76 + (ac.g() as f32 / 255.0) * 0.20,
-                0.76 + (ac.b() as f32 / 255.0) * 0.20,
-                1.0,
-            )
-        } else {
-            f
-        }
+        let ac = symbol_icon_accent(icon);
+        ColorRgba::new(
+            ac.r() as f32 / 255.0,
+            ac.g() as f32 / 255.0,
+            ac.b() as f32 / 255.0,
+            1.0,
+        )
     } else {
         node.style.fill
     };
     let stroke_col = if let Some(icon) = node.icon {
-        if node.style.fill.a < 0.15 {
-            let ac = symbol_icon_accent(icon);
-            Color32::from_rgba_unmultiplied(ac.r(), ac.g(), ac.b(), 190)
-        } else {
-            color_with_opacity(node.style.stroke, node.style.opacity)
-        }
+        let ac = symbol_icon_accent(icon);
+        Color32::from_rgba_unmultiplied(
+            (ac.r() as f32 * 0.62) as u8,
+            (ac.g() as f32 * 0.62) as u8,
+            (ac.b() as f32 * 0.62) as u8,
+            220,
+        )
     } else {
         color_with_opacity(node.style.stroke, node.style.opacity)
     };
@@ -1331,32 +1333,39 @@ fn draw_node_3d(
         ));
     }
 
-    // 3. Top-face icon, title, body, and status badge
-    let c = node.bounds.center();
-    if let Some((top_c, _, scale)) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z1)) {
+    // 3. Top-face glyph (directly on the 3D symbol with NO square badge), title below, and status badge
+    let body_rect = node_3d_body_rect(node);
+    let body_c = body_rect.center();
+    if let Some((top_c, _, scale)) = project_3d(canvas_rect, app, Vec3::new(body_c.x, body_c.y, z1)) {
         let font_size = (node.text_style.font_size * scale).clamp(8.5, 28.0);
         let text_col = to_color32(node.text_style.color);
         let editing_title = app.editing_node == Some(node.id) && !app.editing_focus_body;
 
         if let Some(icon) = node.icon {
-            let icon_sz = (node.bounds.width.min(node.bounds.height) * 0.52 * scale).clamp(14.0, 46.0);
-            let icon_rect = EguiRect::from_center_size(
-                Pos2::new(top_c.x, top_c.y - font_size * 0.35),
-                Vec2::splat(icon_sz),
-            );
-            draw_symbol_icon(painter, icon_rect, icon);
+            // Draw only the crisp white vector glyph directly onto the 3D symbol's top face (no square badge)
+            let glyph_sz = (body_rect.width.min(body_rect.height) * 0.68 * scale).clamp(14.0, 88.0);
+            let glyph_rect = EguiRect::from_center_size(top_c, Vec2::splat(glyph_sz));
+            draw_symbol_icon_glyph(painter, glyph_rect, icon);
+
             if !editing_title && !node.title.trim().is_empty() {
-                painter.text(
-                    Pos2::new(top_c.x, icon_rect.max.y + font_size * 0.65),
-                    Align2::CENTER_CENTER,
-                    &node.title,
-                    FontId::proportional(font_size),
-                    text_col,
-                );
+                if let Some((lbl_c, _, _)) = project_3d(
+                    canvas_rect,
+                    app,
+                    Vec3::new(node.bounds.center().x, node.bounds.bottom() - 4.0, z0),
+                ) {
+                    painter.text(
+                        Pos2::new(lbl_c.x, lbl_c.y + font_size * 0.45),
+                        Align2::CENTER_CENTER,
+                        &node.title,
+                        FontId::proportional(font_size),
+                        text_col,
+                    );
+                }
             }
             if !matches!(node.style.status_effect, NodeStatusEffect::None) {
-                let badge_pos = Pos2::new(icon_rect.max.x + 2.0, icon_rect.min.y + 2.0);
-                draw_status_badge_3d(painter, badge_pos, node.style.status_effect, scale, now_sec);
+                if let Some((_, corner, _)) = node_top_screen_bounds_3d(canvas_rect, app, node) {
+                    draw_status_badge_3d(painter, corner, node.style.status_effect, scale, now_sec);
+                }
             }
         } else {
             let has_body = node_supports_body(&node.shape) && !node.body.trim().is_empty();
