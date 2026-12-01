@@ -682,6 +682,7 @@ pub enum QuickConnectDirection {
 pub struct SceneGraph {
     nodes: Vec<Node>,
     edges: Vec<Edge>,
+    node_index: std::collections::HashMap<NodeId, usize>,
     node_rtree: RTree<NodeId>,
     edge_rtree: RTree<EdgeId>,
     next_id: u64,
@@ -692,6 +693,7 @@ impl SceneGraph {
         Self {
             nodes: Vec::new(),
             edges: Vec::new(),
+            node_index: std::collections::HashMap::new(),
             node_rtree: RTree::new(16),
             edge_rtree: RTree::new(16),
             next_id: 1,
@@ -713,10 +715,19 @@ impl SceneGraph {
     }
 
     pub fn get_node(&self, id: NodeId) -> Option<&Node> {
-        self.nodes.iter().find(|n| n.id == id)
+        self.node_index
+            .get(&id)
+            .and_then(|&idx| self.nodes.get(idx))
+            .filter(|n| n.id == id)
+            .or_else(|| self.nodes.iter().find(|n| n.id == id))
     }
 
     pub fn get_node_mut(&mut self, id: NodeId) -> Option<&mut Node> {
+        if let Some(&idx) = self.node_index.get(&id) {
+            if self.nodes.get(idx).is_some_and(|n| n.id == id) {
+                return self.nodes.get_mut(idx);
+            }
+        }
         self.nodes.iter_mut().find(|n| n.id == id)
     }
 
@@ -731,16 +742,40 @@ impl SceneGraph {
     pub fn insert_node(&mut self, node: Node) {
         self.next_id = self.next_id.max(node.id + 1);
         self.node_rtree.upsert(node.id, node.bounds);
-        if let Some(existing) = self.nodes.iter_mut().find(|n| n.id == node.id) {
+        if let Some(&idx) = self.node_index.get(&node.id) {
+            if let Some(existing) = self.nodes.get_mut(idx) {
+                if existing.id == node.id {
+                    *existing = node;
+                    return;
+                }
+            }
+        }
+        if let Some((idx, existing)) = self
+            .nodes
+            .iter_mut()
+            .enumerate()
+            .find(|(_, n)| n.id == node.id)
+        {
             *existing = node;
+            self.node_index.insert(existing.id, idx);
         } else {
+            let idx = self.nodes.len();
+            self.node_index.insert(node.id, idx);
             self.nodes.push(node);
         }
     }
 
     pub fn remove_node(&mut self, id: NodeId) -> Option<Node> {
-        let idx = self.nodes.iter().position(|n| n.id == id)?;
+        let idx = self
+            .node_index
+            .remove(&id)
+            .filter(|&i| self.nodes.get(i).is_some_and(|n| n.id == id))
+            .or_else(|| self.nodes.iter().position(|n| n.id == id))?;
         let removed = self.nodes.remove(idx);
+        // Shift cached indices for nodes after `idx`
+        for (i, n) in self.nodes.iter().enumerate().skip(idx) {
+            self.node_index.insert(n.id, i);
+        }
         self.node_rtree.remove(id);
         let removed_edges: Vec<EdgeId> = self
             .edges
@@ -755,7 +790,7 @@ impl SceneGraph {
     }
 
     pub fn move_node_to(&mut self, id: NodeId, new_origin: Point) -> bool {
-        let Some(node) = self.nodes.iter_mut().find(|n| n.id == id) else {
+        let Some(node) = self.get_node_mut(id) else {
             return false;
         };
         if node.locked {
@@ -770,7 +805,7 @@ impl SceneGraph {
     }
 
     pub fn resize_node(&mut self, id: NodeId, new_bounds: Rect, lock_aspect: bool) -> bool {
-        let Some(node) = self.nodes.iter_mut().find(|n| n.id == id) else {
+        let Some(node) = self.get_node_mut(id) else {
             return false;
         };
         if node.locked {

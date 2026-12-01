@@ -163,6 +163,7 @@ pub struct BohatDrawApp {
     pub image_textures: HashMap<NodeId, egui::TextureHandle>,
     pub bg_tile_tex: Option<(CanvasBgStyle, ThemeMode, egui::TextureHandle)>,
     pub glyph_cache: HashMap<(char, u16, Color32), (std::sync::Arc<egui::Galley>, f32)>,
+    pub edge_path_cache: HashMap<EdgeId, (u64, Vec<Point>, Rect)>,
     pub palette_cache_key: (String, u16, String),
     pub palette_cache: Vec<rustflow_ui_bridge::StencilItem>,
     pub pending_image_upload: Rc<RefCell<Option<(Option<NodeId>, String, Vec<u8>)>>>,
@@ -285,6 +286,7 @@ impl BohatDrawApp {
             image_textures: HashMap::new(),
             bg_tile_tex: None,
             glyph_cache: HashMap::new(),
+            edge_path_cache: HashMap::new(),
             palette_cache_key: (String::new(), 0, String::new()),
             palette_cache: Vec::new(),
             pending_image_upload: Rc::new(RefCell::new(None)),
@@ -591,6 +593,7 @@ impl BohatDrawApp {
             || self.dragging_stencil.is_some()
     }
 
+    #[allow(dead_code)]
     pub fn has_live_animations(&self) -> bool {
         if self.collab.active_duel.is_some() || self.bridge.active_transition.is_some() {
             return true;

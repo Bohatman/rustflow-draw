@@ -128,6 +128,7 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
 
     let skip_shadows = app.is_interacting() || node_indices.len() > 36;
     let cull_rect = canvas_rect.expand(48.0);
+    let mut has_visible_anim = false;
     for &idx in &node_indices {
         let node = &app.bridge.scene.nodes()[idx];
         if !(node.is_section || matches!(node.shape, ShapeKind::Section)) {
@@ -135,6 +136,9 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         }
         if !rect_to_screen(canvas_rect, app, node.bounds).intersects(cull_rect) {
             continue;
+        }
+        if node.style.border_anim {
+            has_visible_anim = true;
         }
         let is_selected = app.bridge.selection.selected_nodes.contains(&node.id);
         let is_hovered = hovered_node == Some(node.id);
@@ -153,10 +157,15 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         );
     }
 
-    let mut placed_labels: Vec<Rect> = Vec::with_capacity(app.bridge.scene.edges().len());
     let edge_count = app.bridge.scene.edges().len();
+    if app.edge_path_cache.len() > edge_count.saturating_mul(2).saturating_add(64) {
+        app.edge_path_cache.clear();
+    }
+    let mut placed_labels: Vec<Rect> = Vec::with_capacity(edge_count);
     for edge_idx in 0..edge_count {
-        draw_edge(&painter, canvas_rect, app, edge_idx, now_f32, &mut placed_labels);
+        if draw_edge(&painter, canvas_rect, cull_rect, app, edge_idx, now_f32, &mut placed_labels) {
+            has_visible_anim = true;
+        }
     }
 
     for idx in node_indices {
@@ -166,6 +175,9 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         }
         if !rect_to_screen(canvas_rect, app, node.bounds).intersects(cull_rect) {
             continue;
+        }
+        if node.style.border_anim {
+            has_visible_anim = true;
         }
         let is_selected = app.bridge.selection.selected_nodes.contains(&node.id);
         let is_hovered = hovered_node == Some(node.id);
@@ -583,8 +595,12 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
 
     render_context_menu(app, &response, canvas_rect);
 
-    if app.has_live_animations() || app.is_interacting() {
-        ui.ctx().request_repaint();
+    if has_visible_anim
+        || app.collab.active_duel.is_some()
+        || app.bridge.active_transition.is_some()
+    {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(16));
     }
 }
 

@@ -1147,19 +1147,85 @@ pub(super) fn draw_arrowhead(painter: &Painter, tip: Pos2, prev: Pos2, color: Co
     }
 }
 
+fn compute_edge_geom_fingerprint(scene: &rustflow_core::SceneGraph, edge: &Edge) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    edge.source_node.hash(&mut h);
+    edge.target_node.hash(&mut h);
+    edge.source_port.hash(&mut h);
+    edge.target_port.hash(&mut h);
+    std::mem::discriminant(&edge.kind).hash(&mut h);
+    if let Some(sn) = scene.get_node(edge.source_node) {
+        sn.bounds.x.to_bits().hash(&mut h);
+        sn.bounds.y.to_bits().hash(&mut h);
+        sn.bounds.width.to_bits().hash(&mut h);
+        sn.bounds.height.to_bits().hash(&mut h);
+    }
+    if let Some(tn) = scene.get_node(edge.target_node) {
+        tn.bounds.x.to_bits().hash(&mut h);
+        tn.bounds.y.to_bits().hash(&mut h);
+        tn.bounds.width.to_bits().hash(&mut h);
+        tn.bounds.height.to_bits().hash(&mut h);
+    }
+    edge.waypoints.len().hash(&mut h);
+    for wp in &edge.waypoints {
+        wp.x.to_bits().hash(&mut h);
+        wp.y.to_bits().hash(&mut h);
+    }
+    h.finish()
+}
+
+fn polyline_world_bounds(pts: &[Point]) -> Rect {
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for p in pts {
+        min_x = min_x.min(p.x);
+        min_y = min_y.min(p.y);
+        max_x = max_x.max(p.x);
+        max_y = max_y.max(p.y);
+    }
+    Rect::new(min_x, min_y, (max_x - min_x).max(1.0), (max_y - min_y).max(1.0)).expand(24.0)
+}
+
 pub(super) fn draw_edge(
     painter: &Painter,
     canvas_rect: EguiRect,
+    cull_rect: EguiRect,
     app: &mut BohatDrawApp,
     edge_idx: usize,
     now_sec: f32,
     placed_labels: &mut Vec<Rect>,
-) {
-    let edge = &app.bridge.scene.edges()[edge_idx];
-    let world_pts = tessellate_edge_path(&app.bridge.scene, edge);
-    if world_pts.len() < 2 {
-        return;
+) -> bool {
+    let (edge_id, fp) = {
+        let edge = &app.bridge.scene.edges()[edge_idx];
+        (edge.id, compute_edge_geom_fingerprint(&app.bridge.scene, edge))
+    };
+    let cache_hit = app
+        .edge_path_cache
+        .get(&edge_id)
+        .is_some_and(|(cached_fp, _, _)| *cached_fp == fp);
+    if !cache_hit {
+        let edge = &app.bridge.scene.edges()[edge_idx];
+        let pts = tessellate_edge_path(&app.bridge.scene, edge);
+        let bounds = if pts.len() >= 2 {
+            polyline_world_bounds(&pts)
+        } else {
+            Rect::new(0.0, 0.0, 0.0, 0.0)
+        };
+        app.edge_path_cache.insert(edge_id, (fp, pts, bounds));
     }
+    let (_, world_pts_ref, world_bounds) = &app.edge_path_cache[&edge_id];
+    if world_pts_ref.len() < 2 {
+        return false;
+    }
+    if !rect_to_screen(canvas_rect, app, *world_bounds).intersects(cull_rect) {
+        return false;
+    }
+    let world_pts = world_pts_ref.clone();
+    let edge = &app.bridge.scene.edges()[edge_idx];
+    let is_animated = !matches!(edge.animation, EdgeAnimation::None);
     let screen_pts: Vec<Pos2> = world_pts
         .iter()
         .map(|&p| world_to_screen(canvas_rect, app, p))
@@ -1300,17 +1366,23 @@ pub(super) fn draw_edge(
             );
             let gsize = galley.size();
             let pill_size = gsize + Vec2::new(14.0, 7.0);
-            if let Some(pose) = rustflow_renderer::resolve_smart_edge_label_pose(
-                &app.bridge.scene,
-                &world_pts,
-                ls.placement,
-                ls.position,
-                ls.offset_y,
-                pill_size.x / zoom,
-                pill_size.y / zoom,
-                placed_labels,
-            ) {
-                let mid = world_to_screen(canvas_rect, app, pose.world_center);
+            let pose_world_center = if app.is_interacting() {
+                rustflow_renderer::sample_polyline_at(&world_pts, ls.position.clamp(0.08, 0.92))
+            } else {
+                rustflow_renderer::resolve_smart_edge_label_pose(
+                    &app.bridge.scene,
+                    &world_pts,
+                    ls.placement,
+                    ls.position,
+                    ls.offset_y,
+                    pill_size.x / zoom,
+                    pill_size.y / zoom,
+                    placed_labels,
+                )
+                .map(|p| p.world_center)
+            };
+            if let Some(world_center) = pose_world_center {
+                let mid = world_to_screen(canvas_rect, app, world_center);
                 let pill = EguiRect::from_center_size(mid, pill_size);
                 if ls.show_bg {
                     painter.rect_filled(pill, 4.0, to_color32(ls.bg_color));
@@ -1336,6 +1408,7 @@ pub(super) fn draw_edge(
             painter.circle_stroke(wpos, 5.5, Stroke::new(1.8_f32, Color32::from_rgb(0, 0, 160)));
         }
     }
+    is_animated
 }
 
 fn edge_control_handles(
