@@ -861,7 +861,7 @@ impl HeadlessFramebuffer {
                 let icon_text_col = ensure_contrast_against(text_col, canvas_bg);
                 let has_body = !node.body.trim().is_empty();
                 let icon_sz = (w.min(h * if has_body { 0.50 } else { 0.68 }))
-                    .clamp(22.0, 144.0);
+                    .max(16.0);
                 let iy = tl.y + (4.0 * vp.zoom).clamp(2.0, 16.0);
                 let ix = cx - icon_sz * 0.5;
                 let badge_col = raster_icon_accent(icon);
@@ -870,7 +870,7 @@ impl HeadlessFramebuffer {
                     iy,
                     icon_sz,
                     icon_sz,
-                    (icon_sz * 0.22).clamp(3.0, 18.0),
+                    (icon_sz * 0.22).clamp(3.0, 48.0),
                 );
                 self.fill_polygon(&badge_poly, badge_col);
                 let mut badge_border = badge_poly;
@@ -948,7 +948,7 @@ impl HeadlessFramebuffer {
             let br_r = (w.min(h) * 0.105).round().clamp(5.0, 9.0) as i32;
             let (bx, by) = if node.icon.is_some() {
                 let has_body = !node.body.trim().is_empty();
-                let icon_sz = (w.min(h * if has_body { 0.50 } else { 0.68 })).clamp(22.0, 144.0);
+                let icon_sz = (w.min(h * if has_body { 0.50 } else { 0.68 })).max(16.0);
                 let iy = tl.y + (4.0 * vp.zoom).clamp(2.0, 16.0);
                 ((cx + icon_sz * 0.44).round() as i32, (iy + icon_sz * 0.06).round() as i32)
             } else {

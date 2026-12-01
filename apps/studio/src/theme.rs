@@ -1230,18 +1230,18 @@ pub fn draw_symbol_icon(painter: &Painter, rect: Rect, icon: SymbolIcon) {
     let side = rect.width().min(rect.height()).max(14.0);
     let badge = Rect::from_center_size(rect.center(), Vec2::splat(side));
     let accent = symbol_icon_accent(icon);
-    let cr = (side * 0.22).clamp(3.0, 9.0);
+    let cr = (side * 0.22).clamp(3.0, 36.0);
     painter.rect_filled(badge, cr, accent);
     painter.rect_stroke(
         badge,
         cr,
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 55)),
+        Stroke::new((side * 0.015).clamp(1.0, 2.5), Color32::from_rgba_unmultiplied(0, 0, 0, 55)),
         egui::StrokeKind::Inside,
     );
 
     let c = badge.center();
     let u = side * 0.30;
-    let sw = (side * 0.075).clamp(1.2, 2.4);
+    let sw = (side * 0.075).clamp(1.2, 12.0);
     let white = Color32::WHITE;
     let st = Stroke::new(sw, white);
     let thin = Stroke::new((sw * 0.85).max(1.0), white);

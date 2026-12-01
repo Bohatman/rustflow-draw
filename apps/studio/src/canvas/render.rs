@@ -1059,7 +1059,7 @@ pub(super) fn draw_node(
         let has_body = node_supports_body(&node.shape) && !node.body.trim().is_empty();
         if let Some(icon) = node.icon {
             let icon_sz = (srect.width().min(srect.height() * if has_body { 0.50 } else { 0.68 }))
-                .clamp(22.0, 72.0);
+                .max(16.0);
             let icon_center_y = srect.min.y + icon_sz * 0.5 + (4.0 * app.bridge.viewport.zoom).clamp(2.0, 8.0);
             let icon_rect = EguiRect::from_center_size(
                 Pos2::new(srect.center().x, icon_center_y),
@@ -1468,7 +1468,7 @@ fn symbol_top_right_corner(srect: EguiRect, node: &Node, zoom: f32) -> Pos2 {
     if node.icon.is_some() {
         let has_body = node_supports_body(&node.shape) && !node.body.trim().is_empty();
         let icon_sz = (srect.width().min(srect.height() * if has_body { 0.50 } else { 0.68 }))
-            .clamp(22.0, 72.0);
+            .max(16.0);
         let iy = srect.min.y + (4.0 * zoom).clamp(2.0, 8.0);
         Pos2::new(srect.center().x + icon_sz * 0.44, iy + icon_sz * 0.06)
     } else {
