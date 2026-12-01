@@ -1355,37 +1355,44 @@ pub(super) fn draw_node(
     }
 
     if !busy_dragging {
+        let is_touch_ui = canvas_rect.width() <= 900.0;
         let reveal_margin = if app.connecting_from.is_some() {
-            42.0_f32
+            48.0_f32
         } else {
             28.0_f32
         };
-        let show_all_ports_on_node = pointer_pos
-            .is_some_and(|p| srect.expand(reveal_margin).contains(p))
+        let show_all_ports_on_node = is_selected
+            || pointer_pos.is_some_and(|p| srect.expand(reveal_margin).contains(p))
             || hovered_port.is_some_and(|(hnid, _)| hnid == node.id)
             || app.connecting_from.is_some_and(|(snid, _)| snid == node.id);
 
         if show_all_ports_on_node {
+            let r_idle = if is_touch_ui { 7.0_f32 } else { 4.2_f32 };
+            let r_hot = if is_touch_ui { 9.0_f32 } else { 5.8_f32 };
             for port in &node.ports {
                 let (edge_s, handle_s) = port_handle_screen_pos(canvas_rect, app, &draw_bounds, port);
                 let is_src = app.connecting_from == Some((node.id, port.id));
                 let is_hot = hovered_port == Some((node.id, port.id));
                 // Subtle stem connecting the node border to the outward port handle
                 let stem_col = if is_hot || is_src {
-                    Color32::from_rgba_unmultiplied(16, 185, 129, 210)
+                    Color32::from_rgba_unmultiplied(16, 185, 129, 230)
                 } else {
-                    Color32::from_rgba_unmultiplied(100, 116, 139, 120)
+                    Color32::from_rgba_unmultiplied(100, 116, 139, 145)
                 };
-                painter.line_segment([edge_s, handle_s], Stroke::new(1.1_f32, stem_col));
+                painter.line_segment([edge_s, handle_s], Stroke::new(if is_touch_ui { 1.6_f32 } else { 1.1_f32 }, stem_col));
                 if is_hot || is_src {
-                    painter.circle_filled(handle_s, 5.5, Color32::from_rgb(16, 185, 129));
-                    painter.circle_stroke(handle_s, 5.5, Stroke::new(1.5_f32, Color32::WHITE));
+                    painter.circle_filled(handle_s, r_hot + 3.5, Color32::from_rgba_unmultiplied(16, 185, 129, 75));
+                    painter.circle_filled(handle_s, r_hot, Color32::from_rgb(16, 185, 129));
+                    painter.circle_stroke(handle_s, r_hot, Stroke::new(1.8_f32, Color32::WHITE));
                 } else {
-                    painter.circle_filled(handle_s, 4.0, Color32::from_rgba_unmultiplied(236, 253, 245, 240));
+                    if is_touch_ui {
+                        painter.circle_filled(handle_s, r_idle + 2.5, Color32::from_rgba_unmultiplied(16, 185, 129, 45));
+                    }
+                    painter.circle_filled(handle_s, r_idle, Color32::from_rgba_unmultiplied(236, 253, 245, 248));
                     painter.circle_stroke(
                         handle_s,
-                        4.0,
-                        Stroke::new(1.3_f32, Color32::from_rgb(16, 185, 129)),
+                        r_idle,
+                        Stroke::new(if is_touch_ui { 1.8_f32 } else { 1.3_f32 }, Color32::from_rgb(16, 185, 129)),
                     );
                 }
             }

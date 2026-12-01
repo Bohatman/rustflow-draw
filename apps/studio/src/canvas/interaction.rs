@@ -42,10 +42,13 @@ fn dist_point_to_segment(p: Point, a: Point, b: Point) -> f32 {
 
 pub(super) fn hit_test_port(app: &BohatDrawApp, canvas_rect: EguiRect, screen_pos: Pos2) -> Option<(NodeId, PortId)> {
     let is_3d = app.camera_3d.is_active();
+    let is_touch_ui = canvas_rect.width() <= 900.0;
     // Resize handles on the selection border always take priority over nearby ports in 2D
     if !is_3d && hit_test_resize_handle(app, canvas_rect, screen_pos).is_some() {
         return None;
     }
+    let hit_r_3d = if is_touch_ui { 24.0_f32 } else { 11.5_f32 };
+    let hit_r_2d = if is_touch_ui { 22.0_f32 } else { 10.5_f32 };
     let mut best: Option<(f32, NodeId, PortId)> = None;
     for node in app.bridge.scene.nodes().iter().rev() {
         if !node.visible {
@@ -57,7 +60,7 @@ pub(super) fn hit_test_port(app: &BohatDrawApp, canvas_rect: EguiRect, screen_po
                     render3d::port_handle_screen_pos_3d(canvas_rect, app, node, port)
                 {
                     let d = handle_s.distance(screen_pos);
-                    if d <= 11.5 && best.is_none_or(|(bd, ..)| d < bd) {
+                    if d <= hit_r_3d && best.is_none_or(|(bd, ..)| d < bd) {
                         best = Some((d, node.id, port.id));
                     }
                 }
@@ -70,7 +73,7 @@ pub(super) fn hit_test_port(app: &BohatDrawApp, canvas_rect: EguiRect, screen_po
             for port in &node.ports {
                 let (_, handle_s) = port_handle_screen_pos(canvas_rect, app, &draw_bounds, port);
                 let d = handle_s.distance(screen_pos);
-                if d <= 10.5 && best.is_none_or(|(bd, ..)| d < bd) {
+                if d <= hit_r_2d && best.is_none_or(|(bd, ..)| d < bd) {
                     best = Some((d, node.id, port.id));
                 }
             }
@@ -454,6 +457,7 @@ pub(super) fn handle_canvas_input(
                 }
             } else if let Some((nid, pid)) = hit_test_port(app, canvas_rect, start_pos) {
                 app.connecting_from = Some((nid, pid));
+                app.tap_connecting = false;
             } else {
                 let hit_nid = if is_3d {
                     render3d::hit_test_node_3d(canvas_rect, app, start_pos)
@@ -1148,49 +1152,52 @@ pub(super) fn handle_canvas_input(
     }
 
     if response.drag_stopped() || (!primary_down && !middle_down && !secondary_down && app.is_interacting()) {
-        if let Some((src_nid, src_pid)) = app.connecting_from.take() {
-            if let Some(pos) = response.interact_pointer_pos().or(pointer_pos) {
-                let wp = if is_3d {
-                    let plane_z = app
+        if !app.tap_connecting {
+            if let Some((src_nid, src_pid)) = app.connecting_from.take() {
+                if let Some(pos) = response.interact_pointer_pos().or(pointer_pos) {
+                    let wp = if is_3d {
+                        let plane_z = app
+                            .bridge
+                            .scene
+                            .get_node(src_nid)
+                            .map(|n| n.style.elevation_z)
+                            .unwrap_or(0.0);
+                        render3d::unproject_3d_plane(canvas_rect, app, pos, plane_z)
+                            .unwrap_or_else(|| screen_to_world(canvas_rect, app, pos))
+                    } else {
+                        screen_to_world(canvas_rect, app, pos)
+                    };
+                    let snap_r = (if canvas_rect.width() <= 900.0 { 56.0 } else { 34.0 }) / app.bridge.viewport.zoom;
+                    if let Some((dst_nid, dst_pid, _)) = app
                         .bridge
                         .scene
-                        .get_node(src_nid)
-                        .map(|n| n.style.elevation_z)
-                        .unwrap_or(0.0);
-                    render3d::unproject_3d_plane(canvas_rect, app, pos, plane_z)
-                        .unwrap_or_else(|| screen_to_world(canvas_rect, app, pos))
-                } else {
-                    screen_to_world(canvas_rect, app, pos)
-                };
-                if let Some((dst_nid, dst_pid, _)) = app
-                    .bridge
-                    .scene
-                    .resolve_connection_target_from_port(
-                        wp,
-                        34.0 / app.bridge.viewport.zoom,
-                        src_nid,
-                        src_pid,
-                    )
-                {
-                    app.push_undo();
-                    let eid = app.bridge.scene.allocate_id();
-                    let mut edge = Edge::new_bezier(eid, src_nid, dst_nid);
-                    edge.source_port = Some(src_pid);
-                    edge.target_port = dst_pid;
-                    edge.kind = app.default_edge_kind;
-                    edge.arrow = app.default_edge_arrow;
-                    edge.animation = app.default_edge_animation(edge.stroke);
-                    match edge.animation {
-                        EdgeAnimation::ErrorPacket { .. } => {
-                            edge.hit_effect = rustflow_core::NodeHitEffect::ErrorShake;
+                        .resolve_connection_target_from_port(
+                            wp,
+                            snap_r,
+                            src_nid,
+                            src_pid,
+                        )
+                    {
+                        app.push_undo();
+                        let eid = app.bridge.scene.allocate_id();
+                        let mut edge = Edge::new_bezier(eid, src_nid, dst_nid);
+                        edge.source_port = Some(src_pid);
+                        edge.target_port = dst_pid;
+                        edge.kind = app.default_edge_kind;
+                        edge.arrow = app.default_edge_arrow;
+                        edge.animation = app.default_edge_animation(edge.stroke);
+                        match edge.animation {
+                            EdgeAnimation::ErrorPacket { .. } => {
+                                edge.hit_effect = rustflow_core::NodeHitEffect::ErrorShake;
+                            }
+                            EdgeAnimation::WarningIssue { .. } => {
+                                edge.hit_effect = rustflow_core::NodeHitEffect::WarningAlert;
+                            }
+                            _ => {}
                         }
-                        EdgeAnimation::WarningIssue { .. } => {
-                            edge.hit_effect = rustflow_core::NodeHitEffect::WarningAlert;
-                        }
-                        _ => {}
+                        app.bridge.scene.insert_edge(edge);
+                        app.broadcast_scene_snapshot();
                     }
-                    app.bridge.scene.insert_edge(edge);
-                    app.broadcast_scene_snapshot();
                 }
             }
         }
@@ -1295,6 +1302,81 @@ pub(super) fn handle_canvas_input(
             } else {
                 screen_to_world(canvas_rect, app, pos)
             };
+
+            // Tap-to-Connect (ideal for smartphones & touchscreens):
+            // 1. If already armed, tapping any target port or node creates the edge immediately.
+            // 2. If not armed, tapping a green port arms Tap-to-Connect mode.
+            if app.tap_connecting {
+                if let Some((src_nid, src_pid)) = app.connecting_from.take() {
+                    app.tap_connecting = false;
+                    let target = if let Some((pnid, ppid)) = hit_test_port(app, canvas_rect, pos) {
+                        if pnid != src_nid {
+                            Some((pnid, Some(ppid)))
+                        } else {
+                            None
+                        }
+                    } else {
+                        let hit_nid = if is_3d {
+                            render3d::hit_test_node_3d(canvas_rect, app, pos)
+                        } else {
+                            app.bridge.scene.hit_test_node(wp)
+                        };
+                        if let Some(dst_nid) = hit_nid.filter(|&id| id != src_nid) {
+                            let best_port = app.bridge.scene.get_node(dst_nid).and_then(|dn| {
+                                let src_pt = app
+                                    .bridge
+                                    .scene
+                                    .get_node(src_nid)
+                                    .and_then(|sn| sn.port_position(src_pid))
+                                    .unwrap_or(wp);
+                                dn.ports
+                                    .iter()
+                                    .min_by(|a, b| {
+                                        a.world_position(&dn.bounds)
+                                            .distance_to(src_pt)
+                                            .total_cmp(&b.world_position(&dn.bounds).distance_to(src_pt))
+                                    })
+                                    .map(|p| p.id)
+                            });
+                            Some((dst_nid, best_port))
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some((dst_nid, dst_pid)) = target {
+                        app.push_undo();
+                        let eid = app.bridge.scene.allocate_id();
+                        let mut edge = Edge::new_bezier(eid, src_nid, dst_nid);
+                        edge.source_port = Some(src_pid);
+                        edge.target_port = dst_pid;
+                        edge.kind = app.default_edge_kind;
+                        edge.arrow = app.default_edge_arrow;
+                        edge.animation = app.default_edge_animation(edge.stroke);
+                        match edge.animation {
+                            EdgeAnimation::ErrorPacket { .. } => {
+                                edge.hit_effect = rustflow_core::NodeHitEffect::ErrorShake;
+                            }
+                            EdgeAnimation::WarningIssue { .. } => {
+                                edge.hit_effect = rustflow_core::NodeHitEffect::WarningAlert;
+                            }
+                            _ => {}
+                        }
+                        app.bridge.scene.insert_edge(edge);
+                        app.broadcast_scene_snapshot();
+                        app.set_status("Connected!");
+                    } else {
+                        app.set_status("Connection cancelled");
+                    }
+                    return;
+                }
+                app.tap_connecting = false;
+            } else if let Some((nid, pid)) = hit_test_port(app, canvas_rect, pos) {
+                app.connecting_from = Some((nid, pid));
+                app.tap_connecting = true;
+                app.set_status("Tap a target symbol or port to connect");
+                return;
+            }
+
             let hit_nid = if is_3d {
                 render3d::hit_test_node_3d(canvas_rect, app, pos)
             } else {

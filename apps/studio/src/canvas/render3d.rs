@@ -1675,22 +1675,35 @@ fn draw_node_3d(
         }
     }
 
-    // 5. Projected outward port handles when hovered or connecting
-    if is_hovered || app.connecting_from.is_some() {
+    // 5. Projected outward port handles when hovered, selected, or connecting (touch-friendly sizing)
+    let is_touch_ui = canvas_rect.width() <= 900.0;
+    if is_hovered || is_selected || app.connecting_from.is_some() {
+        let r_idle = if is_touch_ui { 7.0_f32 } else { 4.2_f32 };
+        let r_hot = if is_touch_ui { 9.0_f32 } else { 5.8_f32 };
         for port in &node.ports {
             if let Some((edge_s, handle_s)) = port_handle_screen_pos_3d(canvas_rect, app, node, port) {
-                let is_hp = hovered_port == Some((node.id, port.id));
+                let is_hp = hovered_port == Some((node.id, port.id))
+                    || app.connecting_from == Some((node.id, port.id));
                 let pcol = if is_hp {
                     Color32::from_rgb(16, 185, 129)
                 } else {
-                    Color32::from_rgb(59, 130, 246)
+                    Color32::from_rgb(16, 185, 129)
                 };
                 painter.line_segment(
                     [edge_s, handle_s],
-                    Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), 150)),
+                    Stroke::new(if is_touch_ui { 1.6_f32 } else { 1.2_f32 }, Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), 175)),
                 );
-                painter.circle_filled(handle_s, if is_hp { 5.5 } else { 4.0 }, pcol);
-                painter.circle_stroke(handle_s, if is_hp { 5.5 } else { 4.0 }, Stroke::new(1.2_f32, Color32::WHITE));
+                if is_hp {
+                    painter.circle_filled(handle_s, r_hot + 3.5, Color32::from_rgba_unmultiplied(16, 185, 129, 75));
+                    painter.circle_filled(handle_s, r_hot, pcol);
+                    painter.circle_stroke(handle_s, r_hot, Stroke::new(1.8_f32, Color32::WHITE));
+                } else {
+                    if is_touch_ui {
+                        painter.circle_filled(handle_s, r_idle + 2.5, Color32::from_rgba_unmultiplied(16, 185, 129, 45));
+                    }
+                    painter.circle_filled(handle_s, r_idle, Color32::from_rgba_unmultiplied(236, 253, 245, 248));
+                    painter.circle_stroke(handle_s, r_idle, Stroke::new(if is_touch_ui { 1.8_f32 } else { 1.3_f32 }, pcol));
+                }
             }
         }
     }
