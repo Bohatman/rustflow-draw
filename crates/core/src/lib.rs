@@ -19,7 +19,8 @@ pub use plugin::{
 pub use scene::{
     BorderStyle, ColorRgba, Edge, EdgeAnimation, EdgeArrowStyle, EdgeId, EdgeKind,
     EdgeLabelPlacement, EdgeLabelStyle, FolderTreeItem, GroupId, LayerRow, Node, NodeHitEffect,
-    NodeId, NodeStyle, PageId, Port, PortDensity, PortDirection, PortId, PortSide,
+    NodeId, NodeStatusEffect, NodeStyle, PageId, Port, PortDensity, PortDirection, PortId,
+    PortSide,
     QuickConnectDirection, SceneGraph, ShapeKind, SymbolIcon, SymbolLayer, TextAlign, TextStyle,
     ThemeMode,
 };

@@ -672,6 +672,23 @@ fn render_text_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
             {
                 changed = true;
             }
+            ui.add_space(4.0);
+            ui.label("Status Blink");
+            ui.horizontal(|ui| {
+                use rustflow_core::NodeStatusEffect;
+                let gap = ui.spacing().item_spacing.x;
+                let bw = ((ui.available_width() - gap * 2.0) / 3.0).floor().max(48.0);
+                for (lbl, st) in [
+                    ("None", NodeStatusEffect::None),
+                    ("Error", NodeStatusEffect::ErrorBlink),
+                    ("Warning", NodeStatusEffect::WarningBlink),
+                ] {
+                    if seg_btn(ui, node.style.status_effect == st, lbl, bw).clicked() {
+                        node.style.status_effect = st;
+                        changed = true;
+                    }
+                }
+            });
             ui.horizontal(|ui| {
                 ui.label("Text Color");
                 let mut c = to_color32(node.text_style.color);

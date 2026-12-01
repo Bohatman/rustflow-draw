@@ -157,7 +157,9 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         if !rect_to_screen(canvas_rect, app, node.bounds).intersects(cull_rect) {
             continue;
         }
-        if node.style.border_anim {
+        if node.style.border_anim
+            || !matches!(node.style.status_effect, rustflow_core::NodeStatusEffect::None)
+        {
             has_visible_anim = true;
         }
         let is_selected = app.bridge.selection.selected_nodes.contains(&node.id);
@@ -206,7 +208,9 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         if !rect_to_screen(canvas_rect, app, node.bounds).intersects(cull_rect) {
             continue;
         }
-        if node.style.border_anim {
+        if node.style.border_anim
+            || !matches!(node.style.status_effect, rustflow_core::NodeStatusEffect::None)
+        {
             has_visible_anim = true;
         }
         let is_selected = app.bridge.selection.selected_nodes.contains(&node.id);

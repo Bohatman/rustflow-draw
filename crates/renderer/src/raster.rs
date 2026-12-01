@@ -931,6 +931,38 @@ impl HeadlessFramebuffer {
                 }
             }
         }
+
+        if !matches!(node.style.status_effect, rustflow_core::NodeStatusEffect::None) {
+            use rustflow_core::NodeStatusEffect;
+            let blink = 0.35 + 0.65 * (time_seconds * 5.2).sin().abs();
+            let br_r = (8.5 * vp.zoom).round().clamp(5.0, 14.0) as i32;
+            let bx = (br.x - 2.0).round() as i32;
+            let by = (tl.y + 2.0).round() as i32;
+            match node.style.status_effect {
+                NodeStatusEffect::None => {}
+                NodeStatusEffect::ErrorBlink => {
+                    let red = [220, 38, 38, (235.0 * blink).round() as u8];
+                    self.stroke_rect_aa(tl.x as i32 - 2, tl.y as i32 - 2, br.x as i32 + 2, br.y as i32 + 2, red, 2);
+                    self.fill_circle_aa(bx, by, br_r, [220, 38, 38, 255]);
+                    let xr = br_r as f32 * 0.44;
+                    self.draw_thick_line_aa(Point::new(bx as f32 - xr, by as f32 - xr), Point::new(bx as f32 + xr, by as f32 + xr), [255, 255, 255, 255], 2);
+                    self.draw_thick_line_aa(Point::new(bx as f32 + xr, by as f32 - xr), Point::new(bx as f32 - xr, by as f32 + xr), [255, 255, 255, 255], 2);
+                }
+                NodeStatusEffect::WarningBlink => {
+                    let amber = [217, 119, 6, (230.0 * blink).round() as u8];
+                    self.stroke_rect_aa(tl.x as i32 - 2, tl.y as i32 - 2, br.x as i32 + 2, br.y as i32 + 2, amber, 2);
+                    let r = br_r as f32;
+                    let tri = [
+                        Point::new(bx as f32, by as f32 - r),
+                        Point::new(bx as f32 + r * 0.94, by as f32 + r * 0.72),
+                        Point::new(bx as f32 - r * 0.94, by as f32 + r * 0.72),
+                    ];
+                    self.fill_polygon(&tri, [245, 158, 11, 255]);
+                    self.draw_thick_line_aa(Point::new(bx as f32, by as f32 - r * 0.40), Point::new(bx as f32, by as f32 + r * 0.14), [24, 24, 27, 255], 2);
+                    self.fill_circle_aa(bx, (by as f32 + r * 0.42).round() as i32, 1, [24, 24, 27, 255]);
+                }
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

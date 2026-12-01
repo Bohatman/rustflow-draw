@@ -403,6 +403,15 @@ impl Port {
     }
 }
 
+/// Optional persistent blinking status indicator on a symbol/node (off by default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum NodeStatusEffect {
+    #[default]
+    None,
+    ErrorBlink,
+    WarningBlink,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeStyle {
     pub fill: ColorRgba,
@@ -421,6 +430,9 @@ pub struct NodeStyle {
     /// Optional 2.5D extrusion depth in world px (0.0 = flat, > 0 = extruded 3D faces).
     #[serde(default)]
     pub depth_25d: f32,
+    /// Optional blinking Error / Warning status indicator on the symbol.
+    #[serde(default)]
+    pub status_effect: NodeStatusEffect,
 }
 
 impl Default for NodeStyle {
@@ -438,6 +450,7 @@ impl Default for NodeStyle {
             border_style: BorderStyle::Solid,
             border_anim: false,
             depth_25d: 0.0,
+            status_effect: NodeStatusEffect::None,
         }
     }
 }

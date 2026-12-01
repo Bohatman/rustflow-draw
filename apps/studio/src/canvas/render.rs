@@ -1157,6 +1157,75 @@ pub(super) fn draw_node(
         }
     }
 
+    if !matches!(node.style.status_effect, rustflow_core::NodeStatusEffect::None) {
+        use rustflow_core::NodeStatusEffect;
+        let phase = (node.id.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as f32 / (u32::MAX as f32) * 6.0;
+        let blink = 0.25 + 0.75 * (now_sec * 5.2 + phase).sin().abs();
+        let cr = (node.style.corner_radius * app.bridge.viewport.zoom + 3.0).clamp(4.0, 22.0);
+        match node.style.status_effect {
+            NodeStatusEffect::None => {}
+            NodeStatusEffect::ErrorBlink => {
+                let red = Color32::from_rgb(220, 38, 38);
+                let glow_r = srect.expand(2.0 + blink * 4.5);
+                painter.rect_filled(
+                    glow_r,
+                    cr,
+                    Color32::from_rgba_unmultiplied(red.r(), red.g(), red.b(), (64.0 * blink) as u8),
+                );
+                painter.rect_stroke(
+                    srect.expand(1.5),
+                    cr,
+                    Stroke::new(2.2_f32, Color32::from_rgba_unmultiplied(red.r(), red.g(), red.b(), (245.0 * blink) as u8)),
+                    egui::StrokeKind::Outside,
+                );
+                let br = (8.5 * app.bridge.viewport.zoom).clamp(6.0, 14.0);
+                let bc = Pos2::new(srect.max.x - 2.0, srect.min.y + 2.0);
+                let ba = (140.0 + 115.0 * blink).round() as u8;
+                painter.circle_filled(bc, br, Color32::from_rgba_unmultiplied(220, 38, 38, ba));
+                painter.circle_stroke(bc, br, Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(255, 255, 255, ba)));
+                let xr = br * 0.44;
+                let xst = Stroke::new(1.7_f32, Color32::from_rgba_unmultiplied(255, 255, 255, ba));
+                painter.line_segment([Pos2::new(bc.x - xr, bc.y - xr), Pos2::new(bc.x + xr, bc.y + xr)], xst);
+                painter.line_segment([Pos2::new(bc.x + xr, bc.y - xr), Pos2::new(bc.x - xr, bc.y + xr)], xst);
+            }
+            NodeStatusEffect::WarningBlink => {
+                let amber = Color32::from_rgb(245, 158, 11);
+                let dark_amber = Color32::from_rgb(217, 119, 6);
+                let glow_r = srect.expand(2.0 + blink * 4.0);
+                painter.rect_filled(
+                    glow_r,
+                    cr,
+                    Color32::from_rgba_unmultiplied(amber.r(), amber.g(), amber.b(), (56.0 * blink) as u8),
+                );
+                painter.rect_stroke(
+                    srect.expand(1.5),
+                    cr,
+                    Stroke::new(2.0_f32, Color32::from_rgba_unmultiplied(dark_amber.r(), dark_amber.g(), dark_amber.b(), (240.0 * blink) as u8)),
+                    egui::StrokeKind::Outside,
+                );
+                let br = (9.0 * app.bridge.viewport.zoom).clamp(6.5, 15.0);
+                let bc = Pos2::new(srect.max.x - 1.0, srect.min.y + 1.0);
+                let ba = (145.0 + 110.0 * blink).round() as u8;
+                let tri = vec![
+                    Pos2::new(bc.x, bc.y - br),
+                    Pos2::new(bc.x + br * 0.94, bc.y + br * 0.72),
+                    Pos2::new(bc.x - br * 0.94, bc.y + br * 0.72),
+                ];
+                painter.add(egui::Shape::convex_polygon(
+                    tri,
+                    Color32::from_rgba_unmultiplied(245, 158, 11, ba),
+                    Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(120, 53, 15, ba)),
+                ));
+                let ex_col = Color32::from_rgba_unmultiplied(24, 24, 27, ba);
+                painter.line_segment(
+                    [Pos2::new(bc.x, bc.y - br * 0.40), Pos2::new(bc.x, bc.y + br * 0.14)],
+                    Stroke::new(1.7_f32, ex_col),
+                );
+                painter.circle_filled(Pos2::new(bc.x, bc.y + br * 0.42), (br * 0.13).max(1.2), ex_col);
+            }
+        }
+    }
+
     if let Some(owner) = app.collab.locked_by_other(node.id) {
         let badge_pos = Pos2::new(srect.min.x + 4.0, srect.min.y - 16.0);
         painter.text(

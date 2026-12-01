@@ -883,6 +883,25 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
                 app.broadcast_scene_snapshot();
                 ui.close_menu();
             }
+            ui.menu_button("Status Blink", |ui| {
+                use rustflow_core::NodeStatusEffect;
+                for (lbl, st) in [
+                    ("None (Off)", NodeStatusEffect::None),
+                    ("Error Blink (X)", NodeStatusEffect::ErrorBlink),
+                    ("Warning Blink (!)", NodeStatusEffect::WarningBlink),
+                ] {
+                    if ui.button(lbl).clicked() {
+                        app.push_undo();
+                        for &id in &ids {
+                            if let Some(n) = app.bridge.scene.get_node_mut(id) {
+                                n.style.status_effect = st;
+                            }
+                        }
+                        app.broadcast_scene_snapshot();
+                        ui.close_menu();
+                    }
+                }
+            });
             if ui.button("Copy").clicked() {
                 app.copy_selection(ui.ctx());
                 ui.close_menu();
