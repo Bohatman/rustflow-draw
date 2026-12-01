@@ -238,6 +238,11 @@ pub fn set_browser_dirty_flag(_dirty: bool) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn hide_browser_splash() {}
 
+#[cfg(not(target_arch = "wasm32"))]
+pub fn is_page_hidden() -> bool {
+    false
+}
+
 #[cfg(target_arch = "wasm32")]
 fn trigger_browser_download(filename: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
     use wasm_bindgen::JsCast;
@@ -527,4 +532,12 @@ pub fn hide_browser_splash() {
         "if (typeof window.__bohatHideSplash === 'function') window.__bohatHideSplash();",
     );
     let _ = func.call0(&wasm_bindgen::JsValue::NULL);
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn is_page_hidden() -> bool {
+    web_sys::window()
+        .and_then(|w| w.document())
+        .map(|d| d.hidden())
+        .unwrap_or(false)
 }

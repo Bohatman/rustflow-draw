@@ -849,9 +849,11 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
 
     // With vsync=true, request_repaint() locks directly onto the display's exact VSync cadence
     // without missing the 16.67ms deadline (which a 16ms sleep timer can cause).
-    if has_visible_anim
-        || app.collab.active_duel.is_some()
-        || app.bridge.active_transition.is_some()
+    // Skip repaint requests while browser tab is hidden to avoid background WebGL crashes.
+    if !crate::platform::is_page_hidden()
+        && (has_visible_anim
+            || app.collab.active_duel.is_some()
+            || app.bridge.active_transition.is_some())
     {
         ui.ctx().request_repaint();
     }

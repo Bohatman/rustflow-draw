@@ -1700,6 +1700,18 @@ impl eframe::App for BohatDrawApp {
             self.theme_applied = true;
         }
 
+        // On Web/WASM, when the browser tab is hidden/out-of-focus, pause GPU/WebGL rendering
+        // and stop requesting repaints so the browser never kills the background tab (OOM / context loss).
+        if platform::is_page_hidden() {
+            if self.is_dirty && (self.last_time - self.last_local_autosave_at >= 1.0) {
+                if let Ok(json) = self.serialize_full_document_json() {
+                    platform::save_local_autosave(&json);
+                    self.last_local_autosave_at = self.last_time;
+                }
+            }
+            return;
+        }
+
         let (dt, now) = ctx.input(|i| (i.stable_dt.clamp(0.004, 0.05), i.time));
         let raw_frame_dt = if self.last_time > 0.0 {
             (now - self.last_time) as f32
@@ -1818,7 +1830,7 @@ impl eframe::App for BohatDrawApp {
                 }
             }
             self.frame_pacing_anchor = Some(std::time::Instant::now());
+            ctx.request_repaint();
         }
-        ctx.request_repaint();
     }
 }

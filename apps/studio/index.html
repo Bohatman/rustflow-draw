@@ -169,7 +169,46 @@
           setTimeout(function() { if (el.parentNode) el.parentNode.removeChild(el); }, 300);
         }
       };
-      document.addEventListener('DOMContentLoaded', syncViewport);
+
+      // Protect against WebGL context loss & background tab suspension crashes
+      var webglLost = false;
+      var reloadTimer = null;
+      function attachCanvasRecovery() {
+        var canvas = document.getElementById('bohat_canvas');
+        if (!canvas || canvas.__bohatRecoveryAttached) return;
+        canvas.__bohatRecoveryAttached = true;
+        canvas.addEventListener('webglcontextlost', function(e) {
+          e.preventDefault();
+          webglLost = true;
+        }, false);
+        canvas.addEventListener('webglcontextrestored', function() {
+          webglLost = false;
+          if (reloadTimer) { clearTimeout(reloadTimer); reloadTimer = null; }
+          applyViewportNow(true);
+          window.dispatchEvent(new Event('resize'));
+        }, false);
+      }
+      document.addEventListener('visibilitychange', function() {
+        if (!document.hidden) {
+          applyViewportNow(true);
+          window.dispatchEvent(new Event('resize'));
+          if (webglLost) {
+            // If OS permanently reclaimed the WebGL context while backgrounded and doesn't restore it,
+            // reload cleanly (autosaved draft in localStorage restores work automatically).
+            if (reloadTimer) clearTimeout(reloadTimer);
+            reloadTimer = setTimeout(function() {
+              if (webglLost && !document.hidden) {
+                window.__bohatDirty = false;
+                window.location.reload();
+              }
+            }, 900);
+          }
+        }
+      });
+      document.addEventListener('DOMContentLoaded', function() {
+        attachCanvasRecovery();
+        syncViewport();
+      });
       syncViewport();
     })();
   </script>
