@@ -380,12 +380,14 @@ pub(super) fn node_top_screen_bounds_3d(
     Some((srect, corner, scale))
 }
 
-/// Effective world bounds of the 3D object itself: for symbol-icon nodes, the 3D object IS the
-/// symbol icon (no extra outer card/base), leaving space below for the title label.
+/// Effective world bounds of the 3D object itself: for symbol-icon nodes and 2.5D models
+/// (except full-area IsoPlatform), the 3D object sits cleanly above the title label.
 fn node_3d_body_rect(node: &Node) -> rustflow_core::Rect {
     let b = node.bounds;
-    if node.icon.is_some() {
-        let side = b.width.min(b.height * 0.74).max(26.0);
+    if node.icon.is_some()
+        || (node.shape.is_isometric_25d() && !matches!(node.shape, ShapeKind::IsoPlatform))
+    {
+        let side = b.width.min(b.height * 0.76).max(28.0);
         let cx = b.center().x;
         let cy = b.y + side * 0.5 + 2.0;
         rustflow_core::Rect::new(cx - side * 0.5, cy - side * 0.5, side, side)
@@ -1280,7 +1282,10 @@ fn draw_node_3d(
     }
 
     let form = node_3d_form(node);
-    // For symbol-icon nodes, the 3D object ITSELF is colored with the symbol's brand accent (no separate base plinth!)
+    // Color 3D objects authentically:
+    // - Symbol-icon nodes use their brand accent color
+    // - 2.5D Isometric models use their signature 2.5D palette when fill is default white
+    let is_default_white = node.style.fill.r > 0.94 && node.style.fill.g > 0.94 && node.style.fill.b > 0.94;
     let base_fill = if let Some(icon) = node.icon {
         let ac = symbol_icon_accent(icon);
         ColorRgba::new(
@@ -1289,6 +1294,20 @@ fn draw_node_3d(
             ac.b() as f32 / 255.0,
             1.0,
         )
+    } else if node.shape.is_isometric_25d() && is_default_white {
+        let (r, g, b) = match node.shape {
+            ShapeKind::IsoServer => (71.0, 85.0, 105.0),
+            ShapeKind::IsoDatabase => (59.0, 130.0, 246.0),
+            ShapeKind::IsoPlatform => (165.0, 180.0, 252.0),
+            ShapeKind::IsoRouter => (14.0, 165.0, 233.0),
+            ShapeKind::IsoLoadBalancer => (16.0, 185.0, 129.0),
+            ShapeKind::IsoFirewall => (239.0, 68.0, 68.0),
+            ShapeKind::IsoDisk => (100.0, 116.0, 139.0),
+            ShapeKind::IsoLaptop => (59.0, 130.0, 246.0),
+            ShapeKind::IsoCloud => (125.0, 211.0, 252.0),
+            _ => (99.0, 102.0, 241.0), // IsoCube
+        };
+        ColorRgba::new(r / 255.0, g / 255.0, b / 255.0, node.style.fill.a)
     } else {
         node.style.fill
     };
@@ -1299,6 +1318,13 @@ fn draw_node_3d(
             (ac.g() as f32 * 0.62) as u8,
             (ac.b() as f32 * 0.62) as u8,
             220,
+        )
+    } else if node.shape.is_isometric_25d() && is_default_white {
+        Color32::from_rgba_unmultiplied(
+            (base_fill.r * 255.0 * 0.55) as u8,
+            (base_fill.g * 255.0 * 0.55) as u8,
+            (base_fill.b * 255.0 * 0.55) as u8,
+            230,
         )
     } else {
         color_with_opacity(node.style.stroke, node.style.opacity)
@@ -1437,11 +1463,12 @@ fn draw_node_3d(
     match node.shape {
         ShapeKind::IsoLaptop => {
             // Standing angled 3D laptop screen rising from back edge of the keyboard base
-            let sx0 = b.x + b.width * 0.10;
-            let sx1 = b.right() - b.width * 0.10;
-            let sy_base = b.y + b.height * 0.18;
-            let sy_top = b.y - b.height * 0.06;
-            let sh = (b.height * 0.62).clamp(24.0, 56.0) * blend;
+            let lb = node_3d_body_rect(node);
+            let sx0 = lb.x + lb.width * 0.10;
+            let sx1 = lb.right() - lb.width * 0.10;
+            let sy_base = lb.y + lb.height * 0.18;
+            let sy_top = lb.y - lb.height * 0.06;
+            let sh = (lb.height * 0.68).clamp(24.0, 56.0) * blend;
             if let (Some((p0, _, _)), Some((p1, _, _)), Some((p2, _, _)), Some((p3, _, _))) = (
                 project_3d(canvas_rect, app, Vec3::new(sx0, sy_base, z1)),
                 project_3d(canvas_rect, app, Vec3::new(sx1, sy_base, z1)),
@@ -1555,19 +1582,38 @@ fn draw_node_3d(
             }
         }
         ShapeKind::IsoDisk | ShapeKind::Interface => {
-            let c = b.center();
+            let br = node_3d_body_rect(node);
+            let c = br.center();
             if let Some((cp, _, sc)) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z1)) {
-                let r = (b.width.min(b.height) * 0.16 * sc).clamp(4.0, 14.0);
-                painter.circle_stroke(cp, r, Stroke::new(1.3_f32, stroke_col));
+                let r = (br.width.min(br.height) * 0.18 * sc).clamp(4.0, 16.0);
+                let col = if matches!(node.shape, ShapeKind::IsoDisk) { Color32::WHITE } else { stroke_col };
+                painter.circle_stroke(cp, r, Stroke::new(1.5_f32, col));
+                if matches!(node.shape, ShapeKind::IsoDisk) {
+                    painter.circle_filled(cp, (r * 0.35).max(1.8), col);
+                }
             }
         }
         ShapeKind::IsoRouter | ShapeKind::IsoLoadBalancer => {
-            let c = b.center();
+            let br = node_3d_body_rect(node);
+            let c = br.center();
             if let Some((cp, _, sc)) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z1)) {
-                let r = (b.width.min(b.height) * 0.24 * sc).clamp(6.0, 18.0);
-                let ast = Stroke::new(1.5_f32, stroke_col);
+                let r = (br.width.min(br.height) * 0.25 * sc).clamp(6.0, 18.0);
+                let ast = Stroke::new(1.8_f32, Color32::WHITE);
                 painter.line_segment([Pos2::new(cp.x - r, cp.y), Pos2::new(cp.x + r, cp.y)], ast);
                 painter.line_segment([Pos2::new(cp.x, cp.y - r * 0.7), Pos2::new(cp.x, cp.y + r * 0.7)], ast);
+            }
+            if matches!(node.shape, ShapeKind::IsoRouter) {
+                let ant_h = 20.0 * blend;
+                for ox in [-br.width * 0.24, br.width * 0.24] {
+                    let ay = br.y + br.height * 0.22;
+                    if let (Some((p0, _, _)), Some((p1, _, _))) = (
+                        project_3d(canvas_rect, app, Vec3::new(c.x + ox, ay, z1)),
+                        project_3d(canvas_rect, app, Vec3::new(c.x + ox, ay, z1 + ant_h)),
+                    ) {
+                        painter.line_segment([p0, p1], Stroke::new(1.8_f32, Color32::from_rgb(30, 41, 59)));
+                        painter.circle_filled(p1, 2.2, Color32::from_rgb(56, 189, 248));
+                    }
+                }
             }
         }
         ShapeKind::BrowserWindow => {
@@ -1633,6 +1679,27 @@ fn draw_node_3d(
             let glyph_rect = EguiRect::from_center_size(top_c, Vec2::splat(glyph_sz));
             draw_symbol_icon_glyph(painter, glyph_rect, icon);
 
+            if !editing_title && !node.title.trim().is_empty() {
+                if let Some((lbl_c, _, _)) = project_3d(
+                    canvas_rect,
+                    app,
+                    Vec3::new(node.bounds.center().x, node.bounds.bottom() - 4.0, z0),
+                ) {
+                    painter.text(
+                        Pos2::new(lbl_c.x, lbl_c.y + font_size * 0.45),
+                        Align2::CENTER_CENTER,
+                        &node.title,
+                        FontId::proportional(font_size),
+                        text_col,
+                    );
+                }
+            }
+            if !matches!(node.style.status_effect, NodeStatusEffect::None) {
+                if let Some((_, corner, _)) = node_top_screen_bounds_3d(canvas_rect, app, node) {
+                    draw_status_badge_3d(painter, corner, node.style.status_effect, scale, now_sec);
+                }
+            }
+        } else if node.shape.is_isometric_25d() && !matches!(node.shape, ShapeKind::IsoPlatform) {
             if !editing_title && !node.title.trim().is_empty() {
                 if let Some((lbl_c, _, _)) = project_3d(
                     canvas_rect,
