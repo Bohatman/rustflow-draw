@@ -12,7 +12,7 @@ use rustflow_renderer::{
     tessellate_smooth_step_oriented,
 };
 
-use super::{node_supports_body, rect_to_screen, screen_to_world, world_to_screen};
+use super::{node_supports_body, port_handle_screen_pos, rect_to_screen, screen_to_world, world_to_screen};
 use super::minimap::{minimap_rects, minimap_restore_pill_rect, pan_viewport_from_minimap};
 use super::render::{EdgeHandleHit, hit_test_selected_edge_handle};
 
@@ -40,6 +40,10 @@ fn dist_point_to_segment(p: Point, a: Point, b: Point) -> f32 {
 }
 
 pub(super) fn hit_test_port(app: &BohatDrawApp, canvas_rect: EguiRect, screen_pos: Pos2) -> Option<(NodeId, PortId)> {
+    // Resize handles on the selection border always take priority over nearby ports
+    if hit_test_resize_handle(app, canvas_rect, screen_pos).is_some() {
+        return None;
+    }
     let mut best: Option<(f32, NodeId, PortId)> = None;
     for node in app.bridge.scene.nodes().iter().rev() {
         if !node.visible {
@@ -50,9 +54,9 @@ pub(super) fn hit_test_port(app: &BohatDrawApp, canvas_rect: EguiRect, screen_po
             draw_bounds.height = 34.0;
         }
         for port in &node.ports {
-            let pt_s = world_to_screen(canvas_rect, app, port.world_position(&draw_bounds));
-            let d = pt_s.distance(screen_pos);
-            if d <= 14.0 && best.is_none_or(|(bd, ..)| d < bd) {
+            let (_, handle_s) = port_handle_screen_pos(canvas_rect, app, &draw_bounds, port);
+            let d = handle_s.distance(screen_pos);
+            if d <= 10.5 && best.is_none_or(|(bd, ..)| d < bd) {
                 best = Some((d, node.id, port.id));
             }
         }
@@ -338,15 +342,16 @@ pub(super) fn handle_canvas_input(
                         }
                     }
                 }
+            } else if let Some((rid, handle, orig_bounds)) =
+                hit_test_resize_handle(app, canvas_rect, start_pos)
+            {
+                app.push_undo();
+                app.resizing_node = Some((rid, handle, orig_bounds));
+                app.drag_origin_world = wp;
             } else if let Some((nid, pid)) = hit_test_port(app, canvas_rect, start_pos) {
                 app.connecting_from = Some((nid, pid));
             } else {
-                let hit_resize = hit_test_resize_handle(app, canvas_rect, start_pos);
-                if let Some((rid, handle, orig_bounds)) = hit_resize {
-                    app.push_undo();
-                    app.resizing_node = Some((rid, handle, orig_bounds));
-                    app.drag_origin_world = wp;
-                } else if let Some(nid) = app.bridge.scene.hit_test_node(wp) {
+                if let Some(nid) = app.bridge.scene.hit_test_node(wp) {
                     if app.collab.locked_by_other(nid).is_some() {
                         let label = app
                             .bridge

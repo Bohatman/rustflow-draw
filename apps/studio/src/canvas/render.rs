@@ -12,7 +12,7 @@ use rustflow_renderer::{
     tessellate_smooth_step_oriented,
 };
 
-use super::{node_supports_body, rect_to_screen, world_to_screen};
+use super::{node_supports_body, port_handle_screen_pos, rect_to_screen, world_to_screen};
 use super::interaction::resize_handle_positions;
 
 pub(super) fn draw_smart_guides(painter: &Painter, canvas_rect: EguiRect, app: &BohatDrawApp) {
@@ -1190,24 +1190,30 @@ pub(super) fn draw_node(
             {
                 continue;
             }
-            let r = if matches!(
+            let half = if matches!(
                 kind,
                 ResizeHandle::NW | ResizeHandle::NE | ResizeHandle::SE | ResizeHandle::SW
             ) {
                 3.8
             } else {
-                3.0
+                3.2
             };
-            painter.circle_filled(pos, r, Color32::WHITE);
-            painter.circle_stroke(pos, r, Stroke::new(1.4_f32, sel_col));
+            let hrect = EguiRect::from_center_size(pos, Vec2::splat(half * 2.0));
+            painter.rect_filled(hrect, CornerRadius::same(1), Color32::WHITE);
+            painter.rect_stroke(
+                hrect,
+                CornerRadius::same(1),
+                Stroke::new(1.4_f32, sel_col),
+                egui::StrokeKind::Outside,
+            );
         }
     }
 
     if !busy_dragging {
         let reveal_margin = if app.connecting_from.is_some() {
-            36.0_f32
+            42.0_f32
         } else {
-            20.0_f32
+            28.0_f32
         };
         let show_all_ports_on_node = pointer_pos
             .is_some_and(|p| srect.expand(reveal_margin).contains(p))
@@ -1216,19 +1222,25 @@ pub(super) fn draw_node(
 
         if show_all_ports_on_node {
             for port in &node.ports {
-                let pt_w = port.world_position(&draw_bounds);
-                let pt_s = world_to_screen(canvas_rect, app, pt_w);
+                let (edge_s, handle_s) = port_handle_screen_pos(canvas_rect, app, &draw_bounds, port);
                 let is_src = app.connecting_from == Some((node.id, port.id));
                 let is_hot = hovered_port == Some((node.id, port.id));
-                if is_hot || is_src {
-                    painter.circle_filled(pt_s, 5.0, Color32::from_rgb(16, 185, 129));
-                    painter.circle_stroke(pt_s, 5.0, Stroke::new(1.5_f32, Color32::WHITE));
+                // Subtle stem connecting the node border to the outward port handle
+                let stem_col = if is_hot || is_src {
+                    Color32::from_rgba_unmultiplied(16, 185, 129, 210)
                 } else {
-                    painter.circle_filled(pt_s, 3.2, Color32::WHITE);
+                    Color32::from_rgba_unmultiplied(100, 116, 139, 120)
+                };
+                painter.line_segment([edge_s, handle_s], Stroke::new(1.1_f32, stem_col));
+                if is_hot || is_src {
+                    painter.circle_filled(handle_s, 5.5, Color32::from_rgb(16, 185, 129));
+                    painter.circle_stroke(handle_s, 5.5, Stroke::new(1.5_f32, Color32::WHITE));
+                } else {
+                    painter.circle_filled(handle_s, 4.0, Color32::from_rgba_unmultiplied(236, 253, 245, 240));
                     painter.circle_stroke(
-                        pt_s,
-                        3.2,
-                        Stroke::new(1.25_f32, Color32::from_rgb(0, 0, 140)),
+                        handle_s,
+                        4.0,
+                        Stroke::new(1.3_f32, Color32::from_rgb(16, 185, 129)),
                     );
                 }
             }

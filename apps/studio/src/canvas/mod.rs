@@ -65,6 +65,25 @@ pub fn rect_to_screen(canvas_rect: EguiRect, app: &BohatDrawApp, r: Rect) -> Egu
     EguiRect::from_min_max(min, max)
 }
 
+/// Interactive screen position of a node's connection port handle, offset outward from the
+/// node border so it never overlaps the N/S/E/W resize handles on the selection box.
+pub(super) fn port_handle_screen_pos(
+    canvas_rect: EguiRect,
+    app: &BohatDrawApp,
+    draw_bounds: &Rect,
+    port: &rustflow_core::Port,
+) -> (Pos2, Pos2) {
+    let edge_s = world_to_screen(canvas_rect, app, port.world_position(draw_bounds));
+    let offset = 16.0_f32;
+    let handle_s = match port.side {
+        PortSide::Top => Pos2::new(edge_s.x, edge_s.y - offset),
+        PortSide::Right => Pos2::new(edge_s.x + offset, edge_s.y),
+        PortSide::Bottom => Pos2::new(edge_s.x, edge_s.y + offset),
+        PortSide::Left => Pos2::new(edge_s.x - offset, edge_s.y),
+    };
+    (edge_s, handle_s)
+}
+
 pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
     let available = ui.available_size();
     let (response, painter) = ui.allocate_painter(available, Sense::click_and_drag());
