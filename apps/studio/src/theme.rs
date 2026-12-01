@@ -1412,18 +1412,102 @@ pub fn symbol_icon_accent(icon: SymbolIcon) -> Color32 {
 }
 
 pub fn draw_symbol_icon(painter: &Painter, rect: Rect, icon: SymbolIcon) {
+    use rustflow_core::SymbolShape;
     let side = rect.width().min(rect.height()).max(14.0);
     let badge = Rect::from_center_size(rect.center(), Vec2::splat(side));
     let accent = symbol_icon_accent(icon);
-    let cr = (side * 0.22).clamp(3.0, 36.0);
-    painter.rect_filled(badge, cr, accent);
-    painter.rect_stroke(
-        badge,
-        cr,
-        Stroke::new((side * 0.015).clamp(1.0, 2.5), Color32::from_rgba_unmultiplied(0, 0, 0, 55)),
-        egui::StrokeKind::Inside,
+    let border = Stroke::new(
+        (side * 0.015).clamp(1.0, 2.5),
+        Color32::from_rgba_unmultiplied(0, 0, 0, 65),
     );
-    draw_symbol_icon_glyph(painter, badge, icon);
+    let c = badge.center();
+    let r = side * 0.5;
+
+    match icon.canonical_shape() {
+        SymbolShape::Cylinder | SymbolShape::Circle => {
+            painter.circle_filled(c, r, accent);
+            painter.circle_stroke(c, r, border);
+            if matches!(icon.canonical_shape(), SymbolShape::Cylinder) {
+                // Subtle inner rim hint for cylinder top-down look
+                painter.circle_stroke(
+                    c,
+                    r * 0.86,
+                    Stroke::new((side * 0.014).clamp(0.7, 1.5), Color32::from_rgba_unmultiplied(255, 255, 255, 70)),
+                );
+            }
+        }
+        SymbolShape::Shield => {
+            let x0 = badge.min.x;
+            let x1 = badge.max.x;
+            let y0 = badge.min.y;
+            let y1 = badge.max.y;
+            let inset = side * 0.12;
+            let pts = vec![
+                Pos2::new(x0, y0 + side * 0.14),
+                Pos2::new(c.x, y0),
+                Pos2::new(x1, y0 + side * 0.14),
+                Pos2::new(x1 - inset * 0.5, y0 + side * 0.68),
+                Pos2::new(c.x, y1),
+                Pos2::new(x0 + inset * 0.5, y0 + side * 0.68),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, accent, border));
+        }
+        SymbolShape::Hexagon => {
+            let x0 = badge.min.x;
+            let x1 = badge.max.x;
+            let y0 = badge.min.y;
+            let y1 = badge.max.y;
+            let inset = side * 0.23;
+            let pts = vec![
+                Pos2::new(x0 + inset, y0),
+                Pos2::new(x1 - inset, y0),
+                Pos2::new(x1, c.y),
+                Pos2::new(x1 - inset, y1),
+                Pos2::new(x0 + inset, y1),
+                Pos2::new(x0, c.y),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, accent, border));
+        }
+        SymbolShape::Diamond => {
+            let pts = vec![
+                Pos2::new(c.x, badge.min.y),
+                Pos2::new(badge.max.x, c.y),
+                Pos2::new(c.x, badge.max.y),
+                Pos2::new(badge.min.x, c.y),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, accent, border));
+        }
+        SymbolShape::Cloud => {
+            // Soft puffy cloud badge matching 3D sculpted cloud
+            let base = Rect::from_center_size(
+                Pos2::new(c.x, c.y + side * 0.12),
+                Vec2::new(side * 0.96, side * 0.56),
+            );
+            painter.rect_filled(base, side * 0.28, accent);
+            for (ox, oy, rf) in [
+                (-side * 0.20, -side * 0.02, 0.26_f32),
+                (side * 0.20, 0.0, 0.24_f32),
+                (0.0, -side * 0.12, 0.30_f32),
+            ] {
+                painter.circle_filled(Pos2::new(c.x + ox, c.y + oy), side * rf, accent);
+            }
+        }
+        SymbolShape::ServerSquare | SymbolShape::RoundedSquare => {
+            let cr = (side * 0.22).clamp(3.0, 36.0);
+            painter.rect_filled(badge, cr, accent);
+            painter.rect_stroke(badge, cr, border, egui::StrokeKind::Inside);
+        }
+    }
+
+    // Scale glyph slightly inside narrower silhouettes (Diamond / Shield / Cloud) so it never clips
+    let glyph_scale = match icon.canonical_shape() {
+        SymbolShape::Diamond => 0.72,
+        SymbolShape::Shield | SymbolShape::Cloud => 0.80,
+        SymbolShape::Hexagon | SymbolShape::Cylinder | SymbolShape::Circle => 0.86,
+        _ => 1.0,
+    };
+    let glyph_rect = Rect::from_center_size(c, Vec2::splat(side * glyph_scale));
+    draw_symbol_icon_glyph(painter, glyph_rect, icon);
 }
 
 /// Draws only the white vector glyph of a `SymbolIcon` with no background square badge.

@@ -899,13 +899,65 @@ impl HeadlessFramebuffer {
                 let iy = tl.y + (4.0 * vp.zoom).clamp(2.0, 16.0);
                 let ix = cx - icon_sz * 0.5;
                 let badge_col = raster_icon_accent(icon);
-                let badge_poly = rounded_rect_polygon(
-                    ix,
-                    iy,
-                    icon_sz,
-                    icon_sz,
-                    (icon_sz * 0.22).clamp(3.0, 48.0),
-                );
+                let icx = ix + icon_sz * 0.5;
+                let icy = iy + icon_sz * 0.5;
+                let badge_poly = match icon.canonical_shape() {
+                    rustflow_core::SymbolShape::Cylinder | rustflow_core::SymbolShape::Circle => {
+                        let r = icon_sz * 0.5;
+                        (0..20)
+                            .map(|i| {
+                                let a = (i as f32) * std::f32::consts::TAU / 20.0;
+                                Point::new(icx + r * a.cos(), icy + r * a.sin())
+                            })
+                            .collect()
+                    }
+                    rustflow_core::SymbolShape::Shield => {
+                        let inset = icon_sz * 0.12;
+                        vec![
+                            Point::new(ix, iy + icon_sz * 0.14),
+                            Point::new(icx, iy),
+                            Point::new(ix + icon_sz, iy + icon_sz * 0.14),
+                            Point::new(ix + icon_sz - inset * 0.5, iy + icon_sz * 0.68),
+                            Point::new(icx, iy + icon_sz),
+                            Point::new(ix + inset * 0.5, iy + icon_sz * 0.68),
+                        ]
+                    }
+                    rustflow_core::SymbolShape::Hexagon => {
+                        let inset = icon_sz * 0.23;
+                        vec![
+                            Point::new(ix + inset, iy),
+                            Point::new(ix + icon_sz - inset, iy),
+                            Point::new(ix + icon_sz, icy),
+                            Point::new(ix + icon_sz - inset, iy + icon_sz),
+                            Point::new(ix + inset, iy + icon_sz),
+                            Point::new(ix, icy),
+                        ]
+                    }
+                    rustflow_core::SymbolShape::Diamond => vec![
+                        Point::new(icx, iy),
+                        Point::new(ix + icon_sz, icy),
+                        Point::new(icx, iy + icon_sz),
+                        Point::new(ix, icy),
+                    ],
+                    rustflow_core::SymbolShape::Cloud => {
+                        let rx = icon_sz * 0.5;
+                        let ry = icon_sz * 0.38;
+                        (0..16)
+                            .map(|i| {
+                                let a = (i as f32) * std::f32::consts::TAU / 16.0;
+                                Point::new(icx + rx * a.cos(), icy + ry * a.sin())
+                            })
+                            .collect()
+                    }
+                    rustflow_core::SymbolShape::ServerSquare
+                    | rustflow_core::SymbolShape::RoundedSquare => rounded_rect_polygon(
+                        ix,
+                        iy,
+                        icon_sz,
+                        icon_sz,
+                        (icon_sz * 0.22).clamp(3.0, 48.0),
+                    ),
+                };
                 self.fill_polygon(&badge_poly, badge_col);
                 let mut badge_border = badge_poly;
                 if let Some(&first) = badge_border.first() {

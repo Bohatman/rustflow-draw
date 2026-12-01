@@ -279,6 +279,182 @@ pub enum SymbolIcon {
     Swagger,
 }
 
+/// Canonical silhouette shared by 2D symbol badges, 3D extruded symbols, and PNG/GIF exports
+/// so every symbol has the exact same shape in both 2D and 3D modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SymbolShape {
+    Cylinder,
+    ServerSquare,
+    Shield,
+    Hexagon,
+    Cloud,
+    Diamond,
+    Circle,
+    RoundedSquare,
+}
+
+impl SymbolIcon {
+    pub fn canonical_shape(self) -> SymbolShape {
+        match self {
+            // Databases, Storage, Caches, Disks -> Circle (2D) / Cylinder (3D)
+            SymbolIcon::AwsS3
+            | SymbolIcon::AwsEbs
+            | SymbolIcon::AwsEfs
+            | SymbolIcon::AwsGlacier
+            | SymbolIcon::AwsBackup
+            | SymbolIcon::AwsRds
+            | SymbolIcon::AwsDynamoDb
+            | SymbolIcon::AwsAurora
+            | SymbolIcon::AwsElastiCache
+            | SymbolIcon::AwsRedshift
+            | SymbolIcon::AwsDocumentDb
+            | SymbolIcon::AwsNeptune
+            | SymbolIcon::AwsTimestream
+            | SymbolIcon::AwsMemoryDb
+            | SymbolIcon::AwsKeyspaces
+            | SymbolIcon::AzureBlob
+            | SymbolIcon::AzureFiles
+            | SymbolIcon::AzureDisk
+            | SymbolIcon::AzureDataLake
+            | SymbolIcon::AzureSql
+            | SymbolIcon::AzureCosmosDb
+            | SymbolIcon::AzurePostgres
+            | SymbolIcon::AzureRedis
+            | SymbolIcon::AzureSynapse
+            | SymbolIcon::GcpBigQuery
+            | SymbolIcon::GcpCloudStorage
+            | SymbolIcon::GcpCloudSql
+            | SymbolIcon::Postgres
+            | SymbolIcon::Redis
+            | SymbolIcon::Disk
+            | SymbolIcon::Cache
+            | SymbolIcon::Storage
+            | SymbolIcon::Elasticsearch => SymbolShape::Cylinder,
+
+            // Servers, Compute, Containers, Brokers -> Square (2D) / Server Rack Tower (3D)
+            SymbolIcon::AwsEc2
+            | SymbolIcon::AwsEcs
+            | SymbolIcon::AwsEks
+            | SymbolIcon::AwsEcr
+            | SymbolIcon::AwsFargate
+            | SymbolIcon::AwsAppRunner
+            | SymbolIcon::AwsElasticBeanstalk
+            | SymbolIcon::AwsLightsail
+            | SymbolIcon::AwsBatch
+            | SymbolIcon::AwsOutposts
+            | SymbolIcon::AzureVm
+            | SymbolIcon::AzureAks
+            | SymbolIcon::AzureContainerApps
+            | SymbolIcon::AzureContainerInstances
+            | SymbolIcon::AzureAppService
+            | SymbolIcon::AzureSpringApps
+            | SymbolIcon::GcpCloudRun
+            | SymbolIcon::GcpGke
+            | SymbolIcon::Kubernetes
+            | SymbolIcon::Docker
+            | SymbolIcon::Kafka
+            | SymbolIcon::Nginx
+            | SymbolIcon::VirtualMachine
+            | SymbolIcon::ServerNode
+            | SymbolIcon::Microservice
+            | SymbolIcon::RabbitMq
+            | SymbolIcon::MessageQueue
+            | SymbolIcon::AwsMsk
+            | SymbolIcon::AwsMq
+            | SymbolIcon::AzureServiceBus
+            | SymbolIcon::AzureEventHubs => SymbolShape::ServerSquare,
+
+            // Security, Firewalls, Auth, Secrets, Locks -> Shield (2D & 3D)
+            SymbolIcon::AwsIam
+            | SymbolIcon::AwsCognito
+            | SymbolIcon::AwsKms
+            | SymbolIcon::AwsWaf
+            | SymbolIcon::AwsShield
+            | SymbolIcon::AwsGuardDuty
+            | SymbolIcon::AwsSecretsManager
+            | SymbolIcon::AzureFirewall
+            | SymbolIcon::AzureEntraId
+            | SymbolIcon::AzureKeyVault
+            | SymbolIcon::Firewall
+            | SymbolIcon::Vpn
+            | SymbolIcon::Lock
+            | SymbolIcon::Key => SymbolShape::Shield,
+
+            // Clouds, CDNs, Global Edge -> Cloud (2D & 3D)
+            SymbolIcon::AwsCloudFront
+            | SymbolIcon::AzureFrontDoor
+            | SymbolIcon::Cdn
+            | SymbolIcon::Globe => SymbolShape::Cloud,
+
+            // Networking, Gateways, Load Balancers, APIs, Serverless -> Hexagon (2D & 3D)
+            SymbolIcon::AwsVpc
+            | SymbolIcon::AwsApiGateway
+            | SymbolIcon::AwsRoute53
+            | SymbolIcon::AwsElb
+            | SymbolIcon::AwsDirectConnect
+            | SymbolIcon::AwsTransitGateway
+            | SymbolIcon::AwsPrivateLink
+            | SymbolIcon::AwsGlobalAccelerator
+            | SymbolIcon::AwsNatGateway
+            | SymbolIcon::AwsLambda
+            | SymbolIcon::AwsStepFunctions
+            | SymbolIcon::AwsAppSync
+            | SymbolIcon::AwsEventBridge
+            | SymbolIcon::AwsSqs
+            | SymbolIcon::AwsSns
+            | SymbolIcon::AzureVnet
+            | SymbolIcon::AzureAppGateway
+            | SymbolIcon::AzureLoadBalancer
+            | SymbolIcon::AzureDns
+            | SymbolIcon::AzureApiManagement
+            | SymbolIcon::AzureFunctions
+            | SymbolIcon::AzureLogicApps
+            | SymbolIcon::AzureEventGrid
+            | SymbolIcon::GcpPubSub
+            | SymbolIcon::LoadBalancer
+            | SymbolIcon::Router
+            | SymbolIcon::Switch
+            | SymbolIcon::Dns
+            | SymbolIcon::Api
+            | SymbolIcon::Webhook
+            | SymbolIcon::Postman
+            | SymbolIcon::Swagger => SymbolShape::Hexagon,
+
+            // AI / ML / Analytics / Monitoring -> Diamond (2D & 3D)
+            SymbolIcon::AwsBedrock
+            | SymbolIcon::AwsSageMaker
+            | SymbolIcon::AwsRekognition
+            | SymbolIcon::AwsTextract
+            | SymbolIcon::AwsPolly
+            | SymbolIcon::AwsQ
+            | SymbolIcon::AzureOpenAi
+            | SymbolIcon::AzureAiSearch
+            | SymbolIcon::AiModel
+            | SymbolIcon::AwsAthena
+            | SymbolIcon::AwsGlue
+            | SymbolIcon::AwsEmr
+            | SymbolIcon::AwsKinesis
+            | SymbolIcon::AwsDataFirehose
+            | SymbolIcon::AwsFlink
+            | SymbolIcon::AwsQuickSight
+            | SymbolIcon::AwsLakeFormation
+            | SymbolIcon::AwsOpenSearch
+            | SymbolIcon::AwsCloudWatch
+            | SymbolIcon::AwsCloudTrail
+            | SymbolIcon::AwsXRay
+            | SymbolIcon::Grafana
+            | SymbolIcon::Prometheus
+            | SymbolIcon::AzureMonitor => SymbolShape::Diamond,
+
+            // Users / Actors -> Circle (2D & 3D Disc)
+            SymbolIcon::User | SymbolIcon::Users => SymbolShape::Circle,
+
+            // IDEs, Browsers, Dev Tools, Mobile, Ops -> Rounded Square (2D & 3D)
+            _ => SymbolShape::RoundedSquare,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ShapeKind {
     ReactFlowCard,

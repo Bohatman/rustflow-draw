@@ -3,8 +3,7 @@ use crate::theme::{draw_symbol_icon_glyph, symbol_icon_accent, to_color32};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect as EguiRect, Shape, Stroke, Vec2};
 use rustflow_core::{
     BorderStyle, Camera3D, ColorRgba, EdgeAnimation, EdgeArrowStyle, Node, NodeId,
-    NodeStatusEffect, Point, Port, PortId, PortSide, ProjectionMode, ShapeKind, SymbolIcon,
-    ThemeMode, Vec3,
+    NodeStatusEffect, Point, Port, PortId, PortSide, ProjectionMode, ShapeKind, ThemeMode, Vec3,
 };
 use rustflow_renderer::tessellate_edge_path;
 
@@ -70,162 +69,16 @@ enum Node3DForm {
 
 fn node_3d_form(node: &Node) -> Node3DForm {
     if let Some(icon) = node.icon {
-        return match icon {
-            // Databases, Storage, Caches, Disks -> 3D Cylinder
-            SymbolIcon::AwsS3
-            | SymbolIcon::AwsEbs
-            | SymbolIcon::AwsEfs
-            | SymbolIcon::AwsGlacier
-            | SymbolIcon::AwsBackup
-            | SymbolIcon::AwsRds
-            | SymbolIcon::AwsDynamoDb
-            | SymbolIcon::AwsAurora
-            | SymbolIcon::AwsElastiCache
-            | SymbolIcon::AwsRedshift
-            | SymbolIcon::AwsDocumentDb
-            | SymbolIcon::AwsNeptune
-            | SymbolIcon::AwsTimestream
-            | SymbolIcon::AwsMemoryDb
-            | SymbolIcon::AwsKeyspaces
-            | SymbolIcon::AzureBlob
-            | SymbolIcon::AzureFiles
-            | SymbolIcon::AzureDisk
-            | SymbolIcon::AzureDataLake
-            | SymbolIcon::AzureSql
-            | SymbolIcon::AzureCosmosDb
-            | SymbolIcon::AzurePostgres
-            | SymbolIcon::AzureRedis
-            | SymbolIcon::AzureSynapse
-            | SymbolIcon::GcpBigQuery
-            | SymbolIcon::GcpCloudStorage
-            | SymbolIcon::GcpCloudSql
-            | SymbolIcon::Postgres
-            | SymbolIcon::Redis
-            | SymbolIcon::Disk
-            | SymbolIcon::Cache
-            | SymbolIcon::Storage
-            | SymbolIcon::Elasticsearch => Node3DForm::Cylinder,
-
-            // Servers, Compute, Containers, Brokers -> Tall 3D Server Rack Tower
-            SymbolIcon::AwsEc2
-            | SymbolIcon::AwsEcs
-            | SymbolIcon::AwsEks
-            | SymbolIcon::AwsEcr
-            | SymbolIcon::AwsFargate
-            | SymbolIcon::AwsAppRunner
-            | SymbolIcon::AwsElasticBeanstalk
-            | SymbolIcon::AwsLightsail
-            | SymbolIcon::AwsBatch
-            | SymbolIcon::AwsOutposts
-            | SymbolIcon::AzureVm
-            | SymbolIcon::AzureAks
-            | SymbolIcon::AzureContainerApps
-            | SymbolIcon::AzureContainerInstances
-            | SymbolIcon::AzureAppService
-            | SymbolIcon::AzureSpringApps
-            | SymbolIcon::GcpCloudRun
-            | SymbolIcon::GcpGke
-            | SymbolIcon::Kubernetes
-            | SymbolIcon::Docker
-            | SymbolIcon::Kafka
-            | SymbolIcon::Nginx
-            | SymbolIcon::VirtualMachine
-            | SymbolIcon::ServerNode
-            | SymbolIcon::Microservice
-            | SymbolIcon::RabbitMq
-            | SymbolIcon::MessageQueue
-            | SymbolIcon::AwsMsk
-            | SymbolIcon::AwsMq
-            | SymbolIcon::AzureServiceBus
-            | SymbolIcon::AzureEventHubs => Node3DForm::ServerTower,
-
-            // Security, Firewalls, Auth -> 3D Extruded Shield
-            SymbolIcon::AwsIam
-            | SymbolIcon::AwsCognito
-            | SymbolIcon::AwsKms
-            | SymbolIcon::AwsWaf
-            | SymbolIcon::AwsShield
-            | SymbolIcon::AwsGuardDuty
-            | SymbolIcon::AwsSecretsManager
-            | SymbolIcon::AzureFirewall
-            | SymbolIcon::AzureEntraId
-            | SymbolIcon::AzureKeyVault
-            | SymbolIcon::Firewall
-            | SymbolIcon::Vpn
-            | SymbolIcon::Lock
-            | SymbolIcon::Key => Node3DForm::Shield,
-
-            // Clouds, CDNs, Global Edge -> 3D Sculpted Cloud
-            SymbolIcon::AwsCloudFront
-            | SymbolIcon::AzureFrontDoor
-            | SymbolIcon::Cdn
-            | SymbolIcon::Globe => Node3DForm::Cloud,
-
-            // Networking, Gateways, Load Balancers, APIs, Serverless -> 3D Hexagonal Hub
-            SymbolIcon::AwsVpc
-            | SymbolIcon::AwsApiGateway
-            | SymbolIcon::AwsRoute53
-            | SymbolIcon::AwsElb
-            | SymbolIcon::AwsDirectConnect
-            | SymbolIcon::AwsTransitGateway
-            | SymbolIcon::AwsPrivateLink
-            | SymbolIcon::AwsGlobalAccelerator
-            | SymbolIcon::AwsNatGateway
-            | SymbolIcon::AwsLambda
-            | SymbolIcon::AwsStepFunctions
-            | SymbolIcon::AwsAppSync
-            | SymbolIcon::AwsEventBridge
-            | SymbolIcon::AwsSqs
-            | SymbolIcon::AwsSns
-            | SymbolIcon::AzureVnet
-            | SymbolIcon::AzureAppGateway
-            | SymbolIcon::AzureLoadBalancer
-            | SymbolIcon::AzureDns
-            | SymbolIcon::AzureApiManagement
-            | SymbolIcon::AzureFunctions
-            | SymbolIcon::AzureLogicApps
-            | SymbolIcon::AzureEventGrid
-            | SymbolIcon::GcpPubSub
-            | SymbolIcon::LoadBalancer
-            | SymbolIcon::Router
-            | SymbolIcon::Switch
-            | SymbolIcon::Dns
-            | SymbolIcon::Api
-            | SymbolIcon::Webhook
-            | SymbolIcon::Postman
-            | SymbolIcon::Swagger => Node3DForm::HexHub,
-
-            // AI / ML / Analytics / Monitoring -> 3D Faceted Diamond
-            SymbolIcon::AwsBedrock
-            | SymbolIcon::AwsSageMaker
-            | SymbolIcon::AwsRekognition
-            | SymbolIcon::AwsTextract
-            | SymbolIcon::AwsPolly
-            | SymbolIcon::AwsQ
-            | SymbolIcon::AzureOpenAi
-            | SymbolIcon::AzureAiSearch
-            | SymbolIcon::AiModel
-            | SymbolIcon::AwsAthena
-            | SymbolIcon::AwsGlue
-            | SymbolIcon::AwsEmr
-            | SymbolIcon::AwsKinesis
-            | SymbolIcon::AwsDataFirehose
-            | SymbolIcon::AwsFlink
-            | SymbolIcon::AwsQuickSight
-            | SymbolIcon::AwsLakeFormation
-            | SymbolIcon::AwsOpenSearch
-            | SymbolIcon::AwsCloudWatch
-            | SymbolIcon::AwsCloudTrail
-            | SymbolIcon::AwsXRay
-            | SymbolIcon::Grafana
-            | SymbolIcon::Prometheus
-            | SymbolIcon::AzureMonitor => Node3DForm::Diamond,
-
-            // Users / Actors -> 3D Circular Pedestal Disc
-            SymbolIcon::User | SymbolIcon::Users => Node3DForm::UserDisc,
-
-            // IDEs, Browsers, Dev Tools, Mobile, Apps -> 3D Beveled Octagon Device Plinth
-            _ => Node3DForm::BevelDevice,
+        use rustflow_core::SymbolShape;
+        return match icon.canonical_shape() {
+            SymbolShape::Cylinder => Node3DForm::Cylinder,
+            SymbolShape::ServerSquare => Node3DForm::ServerTower,
+            SymbolShape::Shield => Node3DForm::Shield,
+            SymbolShape::Hexagon => Node3DForm::HexHub,
+            SymbolShape::Cloud => Node3DForm::Cloud,
+            SymbolShape::Diamond => Node3DForm::Diamond,
+            SymbolShape::Circle => Node3DForm::UserDisc,
+            SymbolShape::RoundedSquare => Node3DForm::BevelDevice,
         };
     }
 

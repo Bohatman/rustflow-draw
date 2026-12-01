@@ -23,8 +23,8 @@ pub use scene::{
     EdgeLabelPlacement, EdgeLabelStyle, FolderTreeItem, GroupId, LayerRow, Node, NodeHitEffect,
     NodeId, NodeStatusEffect, NodeStyle, PageId, Port, PortDensity, PortDirection, PortId,
     PortSide,
-    QuickConnectDirection, SceneGraph, ShapeKind, SymbolIcon, SymbolLayer, TextAlign, TextStyle,
-    ThemeMode,
+    QuickConnectDirection, SceneGraph, ShapeKind, SymbolIcon, SymbolLayer, SymbolShape, TextAlign,
+    TextStyle, ThemeMode,
 };
 pub use selection::{
     compute_smart_guides, AlignmentGuide, GuideOrientation, SelectionState, SmartSnapResult,
