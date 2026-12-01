@@ -505,6 +505,7 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                             speed: 55.0,
                             packet_count: 3,
                         };
+                        edge.hit_effect = rustflow_core::NodeHitEffect::ErrorShake;
                         changed = true;
                     }
                     if seg_btn(ui, is_issue, "Issue", bw2).clicked() {
@@ -512,6 +513,7 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                             speed: 42.0,
                             packet_count: 2,
                         };
+                        edge.hit_effect = rustflow_core::NodeHitEffect::WarningAlert;
                         changed = true;
                     }
                 });

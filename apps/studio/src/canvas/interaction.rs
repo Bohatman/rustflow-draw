@@ -669,6 +669,15 @@ pub(super) fn handle_canvas_input(
                     edge.kind = app.default_edge_kind;
                     edge.arrow = app.default_edge_arrow;
                     edge.animation = app.default_edge_animation(edge.stroke);
+                    match edge.animation {
+                        EdgeAnimation::ErrorPacket { .. } => {
+                            edge.hit_effect = rustflow_core::NodeHitEffect::ErrorShake;
+                        }
+                        EdgeAnimation::WarningIssue { .. } => {
+                            edge.hit_effect = rustflow_core::NodeHitEffect::WarningAlert;
+                        }
+                        _ => {}
+                    }
                     app.bridge.scene.insert_edge(edge);
                     app.broadcast_scene_snapshot();
                 }
@@ -1006,6 +1015,7 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
                             speed: 55.0,
                             packet_count: 3,
                         };
+                        e.hit_effect = rustflow_core::NodeHitEffect::ErrorShake;
                     }
                     ui.close_menu();
                 }
@@ -1015,6 +1025,7 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
                             speed: 42.0,
                             packet_count: 2,
                         };
+                        e.hit_effect = rustflow_core::NodeHitEffect::WarningAlert;
                     }
                     ui.close_menu();
                 }
@@ -1320,14 +1331,20 @@ pub(super) fn render_selection_floating_bar(app: &mut BohatDrawApp, ui: &mut egu
                                                     beam_length: 0.22,
                                                     color: st,
                                                 },
-                                                5 => EdgeAnimation::ErrorPacket {
-                                                    speed: 55.0,
-                                                    packet_count: 3,
-                                                },
-                                                6 => EdgeAnimation::WarningIssue {
-                                                    speed: 42.0,
-                                                    packet_count: 2,
-                                                },
+                                                5 => {
+                                                    e.hit_effect = rustflow_core::NodeHitEffect::ErrorShake;
+                                                    EdgeAnimation::ErrorPacket {
+                                                        speed: 55.0,
+                                                        packet_count: 3,
+                                                    }
+                                                }
+                                                6 => {
+                                                    e.hit_effect = rustflow_core::NodeHitEffect::WarningAlert;
+                                                    EdgeAnimation::WarningIssue {
+                                                        speed: 42.0,
+                                                        packet_count: 2,
+                                                    }
+                                                }
                                                 _ => EdgeAnimation::None,
                                             };
                                         }
