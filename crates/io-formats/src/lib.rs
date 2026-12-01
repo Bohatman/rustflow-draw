@@ -733,15 +733,20 @@ pub fn export_animated_svg(scene: &SceneGraph) -> String {
                         d
                     ));
                 }
-                EdgeAnimation::ErrorPacket { speed, .. } => {
+                EdgeAnimation::ErrorPacket { .. } => {
                     svg.push_str(&format!(
-                        "  <path id=\"edge-path-{}\" class=\"rfd-edge-ants\" d=\"{}\" fill=\"none\" stroke=\"#DC2626\" stroke-width=\"{:.1}\" stroke-dasharray=\"7 5\"/>\n",
+                        "  <path id=\"edge-path-{}\" d=\"{}\" fill=\"none\" stroke=\"#DC2626\" stroke-width=\"{:.1}\" stroke-dasharray=\"7 5\"/>\n",
                         edge.id, d, edge.stroke_width
                     ));
-                    let dur = (1.0 / (speed / 55.0).max(0.15)).clamp(0.4, 8.0);
+                    let mid = pts[pts.len() / 2];
                     svg.push_str(&format!(
-                        "  <circle r=\"4.5\" fill=\"#DC2626\"><animateMotion dur=\"{:.2}s\" repeatCount=\"indefinite\" path=\"{}\"/></circle>\n",
-                        dur, d
+                        "  <circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"6.5\" fill=\"#DC2626\" stroke=\"#FFFFFF\" stroke-width=\"1.2\"/>\n",
+                        mid.x, mid.y
+                    ));
+                    svg.push_str(&format!(
+                        "  <path d=\"M {:.2} {:.2} L {:.2} {:.2} M {:.2} {:.2} L {:.2} {:.2}\" stroke=\"#FFFFFF\" stroke-width=\"1.6\"/>\n",
+                        mid.x - 2.8, mid.y - 2.8, mid.x + 2.8, mid.y + 2.8,
+                        mid.x + 2.8, mid.y - 2.8, mid.x - 2.8, mid.y + 2.8
                     ));
                 }
                 EdgeAnimation::WarningIssue { speed, .. } => {
