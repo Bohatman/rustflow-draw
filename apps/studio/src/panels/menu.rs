@@ -814,9 +814,30 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 draw_prism_badge(ui);
 
-                // Unified Menu button (File / Edit / View / Pages / Help)
-                ui.menu_button(RichText::new("Menu").strong().size(12.0), |ui| {
-                    ui.set_min_width(185.0);
+                // High-contrast Menu button (File / Edit / View / Pages / Help)
+                ui.scope(|ui| {
+                    let v = ui.visuals_mut();
+                    v.button_frame = true;
+                    let menu_fill = Color32::from_rgb(30, 64, 175);
+                    let menu_hover = Color32::from_rgb(37, 99, 235);
+                    let menu_border = Stroke::new(1.2_f32, Color32::from_rgb(23, 37, 84));
+                    v.widgets.inactive.bg_fill = menu_fill;
+                    v.widgets.inactive.weak_bg_fill = menu_fill;
+                    v.widgets.inactive.bg_stroke = menu_border;
+                    v.widgets.inactive.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE);
+                    v.widgets.hovered.bg_fill = menu_hover;
+                    v.widgets.hovered.weak_bg_fill = menu_hover;
+                    v.widgets.hovered.bg_stroke = menu_border;
+                    v.widgets.hovered.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE);
+                    v.widgets.open.bg_fill = menu_hover;
+                    v.widgets.open.weak_bg_fill = menu_hover;
+                    v.widgets.open.bg_stroke = menu_border;
+                    v.widgets.open.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE);
+                    ui.menu_button(
+                        RichText::new("  Menu  ").strong().size(12.0).color(Color32::WHITE),
+                        |ui| {
+                            *ui.visuals_mut() = ctx.style().visuals.clone();
+                            ui.set_min_width(185.0);
                     ui.menu_button("File", |ui| {
                         if ui.button("New Empty Space").clicked() {
                             app.new_blank_diagram();
@@ -983,27 +1004,46 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                         app.show_shortcuts = true;
                         ui.close_menu();
                     }
+                    });
                 });
 
                 // Right-aligned essential 1-tap controls
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
 
-                    // Quick 3D toggle pill
+                    // Quick 3D toggle pill (crisp high-contrast border & fill)
                     let is_3d_on = app.camera_3d.enabled;
                     let btn_3d = egui::Button::new(
                         RichText::new("3D")
                             .size(11.5)
                             .strong()
-                            .color(if is_3d_on { Color32::WHITE } else { ui.visuals().text_color() }),
+                            .color(if is_3d_on {
+                                Color32::WHITE
+                            } else if dark {
+                                Color32::from_rgb(241, 245, 249)
+                            } else {
+                                Color32::from_rgb(15, 23, 42)
+                            }),
                     )
                     .fill(if is_3d_on {
                         Color32::from_rgb(37, 99, 235)
+                    } else if dark {
+                        Color32::from_rgb(51, 58, 74)
                     } else {
-                        ui.visuals().widgets.inactive.weak_bg_fill
+                        Color32::WHITE
                     })
-                    .corner_radius(4.0);
-                    if ui.add_sized([34.0, 26.0], btn_3d).clicked() {
+                    .stroke(Stroke::new(
+                        1.2_f32,
+                        if is_3d_on {
+                            Color32::from_rgb(29, 78, 216)
+                        } else if dark {
+                            Color32::from_rgb(100, 116, 139)
+                        } else {
+                            Color32::from_rgb(148, 163, 184)
+                        },
+                    ))
+                    .corner_radius(5.0);
+                    if ui.add_sized([36.0, 26.0], btn_3d).clicked() {
                         app.camera_3d.enabled = !app.camera_3d.enabled;
                     }
 
@@ -1044,19 +1084,20 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
             let bw = ((ui.available_width() - gap * 4.0) / 5.0).floor().max(52.0);
             let bh = 32.0_f32;
             let dock_btn = |ui: &mut egui::Ui, label: &str, active: bool, danger: bool| -> egui::Response {
-                let (fill, txt) = if danger {
-                    (Color32::from_rgb(220, 38, 38), Color32::WHITE)
+                let (fill, border, txt) = if danger {
+                    (Color32::from_rgb(220, 38, 38), Color32::from_rgb(153, 27, 27), Color32::WHITE)
                 } else if active {
-                    (Color32::from_rgb(37, 99, 235), Color32::WHITE)
+                    (Color32::from_rgb(37, 99, 235), Color32::from_rgb(29, 78, 216), Color32::WHITE)
                 } else if dark {
-                    (Color32::from_rgb(45, 50, 64), Color32::from_rgb(226, 232, 240))
+                    (Color32::from_rgb(51, 58, 74), Color32::from_rgb(100, 116, 139), Color32::from_rgb(241, 245, 249))
                 } else {
-                    (Color32::from_rgb(248, 249, 252), Color32::from_rgb(24, 28, 40))
+                    (Color32::WHITE, Color32::from_rgb(148, 163, 184), Color32::from_rgb(15, 23, 42))
                 };
                 ui.add_sized(
                     [bw, bh],
                     egui::Button::new(RichText::new(label).size(11.5).strong().color(txt))
                         .fill(fill)
+                        .stroke(Stroke::new(1.1_f32, border))
                         .corner_radius(6.0),
                 )
             };
