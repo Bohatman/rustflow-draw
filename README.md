@@ -1,6 +1,19 @@
-# Bohat Draw.io (RustFlow Draw) — 100% Rust
+# Bohat Draw (RustFlow Draw) — 100% Rust 2D & 3D Diagram Studio
 
-A 100% Rust, 120fps Retro 90s Platinum diagramming studio built with `egui`/`eframe` (Native Desktop + WebAssembly) and an `axum` HTTP/WebSocket collaboration server. Features 170+ vector cloud & architecture symbols (AWS, Azure, GCP, Kubernetes, Docker, ISO Flowchart), manual & auto edge routing, animated edge flows, Photoshop-style hierarchical layers, and realtime cooperative editing with an **Ownership Duel Minigame**.
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-draw.bohat.info-1d4ed8?style=for-the-badge)](https://draw.bohat.info/)
+
+![Bohat Draw 2D & 3D Animated Architecture Diagram Studio](apps/studio/assets/og-preview.png)
+
+> **Try it live right now (no signup required):** **https://draw.bohat.info/**
+
+A **100% Rust**, 120 FPS diagramming studio built with `egui`/`eframe` (Native Desktop + WebAssembly) and an `axum` HTTP/WebSocket collaboration server—**zero JS frameworks, 100% offline/airgap-ready**.
+
+### Key Features
+- **Interactive 2D ↔ 3D Mode (`Ctrl+3`):** Smoothly switch any diagram between 2D and interactive 3D with orbit/pan/zoom, multi-tier Z-elevation layers, per-symbol 3D shapes, and physical grounded cables.
+- **Live Flow Animations & Incident States:** Marching ants, pulse particles, data packets, neon beams, and static broken-link **Error** / stuttered **Issue** states with always-visible blinking corner badges and hit effects.
+- **1-Click Export:** Export **Animated GIF** (2D or 3D), **2x PNG**, **SVG**, **.drawio XML**, **Mermaid**, or native JSON straight into slides, PRs, and docs.
+- **200+ Cloud, DevOps, UML & Tool Symbols:** AWS, Azure, GCP, Kubernetes, Docker, UML, BPMN, 2.5D Isometric models, and developer tools (VS Code, Postman, GitHub, Grafana, etc.).
+- **Fast Editing UX:** Direct in-place text editing on symbols & edges, mirror symmetry snapping for nodes & edge bends, smart port routing, realtime WebSocket co-op rooms, and a thumb-friendly smartphone dock.
 
 - **Targets:** Native Desktop (`bohat-draw`) & WebAssembly (`apps/studio/dist`) across **PC, Mac, Smartphone, and Tablet**
 - **100% Rust Architecture:** Zero Node.js, zero JavaScript/TypeScript framework dependencies.

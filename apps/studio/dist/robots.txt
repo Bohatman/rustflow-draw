@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://draw.bohat.info/sitemap.xml
