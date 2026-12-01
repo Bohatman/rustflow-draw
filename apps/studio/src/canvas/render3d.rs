@@ -49,13 +49,23 @@ pub(super) fn unproject_3d_plane(
 enum Node3DForm {
     Box,
     Cylinder,
+    FlatDisk,
     ServerTower,
+    FirewallWall,
     Shield,
     HexHub,
     Cloud,
     Diamond,
+    Triangle,
+    Parallelogram,
+    ManualInput,
+    OffPage,
+    DelayCapsule,
+    FoldedNote,
     BevelDevice,
+    Laptop,
     UserDisc,
+    ActorFigure,
 }
 
 fn node_3d_form(node: &Node) -> Node3DForm {
@@ -221,13 +231,29 @@ fn node_3d_form(node: &Node) -> Node3DForm {
 
     match node.shape {
         ShapeKind::Cylinder | ShapeKind::IsoDatabase => Node3DForm::Cylinder,
-        ShapeKind::IsoServer => Node3DForm::ServerTower,
-        ShapeKind::Shield | ShapeKind::IsoFirewall => Node3DForm::Shield,
-        ShapeKind::Hexagon | ShapeKind::IsoCube => Node3DForm::HexHub,
+        ShapeKind::IsoDisk | ShapeKind::IsoRouter | ShapeKind::TimerEvent | ShapeKind::Interface => {
+            Node3DForm::FlatDisk
+        }
+        ShapeKind::Server | ShapeKind::IsoServer => Node3DForm::ServerTower,
+        ShapeKind::Firewall | ShapeKind::IsoFirewall => Node3DForm::FirewallWall,
+        ShapeKind::Shield => Node3DForm::Shield,
+        ShapeKind::Hexagon | ShapeKind::IsoLoadBalancer => Node3DForm::HexHub,
         ShapeKind::Cloud | ShapeKind::IsoCloud => Node3DForm::Cloud,
-        ShapeKind::Diamond => Node3DForm::Diamond,
-        ShapeKind::Actor | ShapeKind::Ellipse => Node3DForm::UserDisc,
-        ShapeKind::IsoLaptop => Node3DForm::BevelDevice,
+        ShapeKind::Diamond | ShapeKind::GatewayXor | ShapeKind::GatewayParallel => {
+            Node3DForm::Diamond
+        }
+        ShapeKind::Triangle => Node3DForm::Triangle,
+        ShapeKind::Parallelogram => Node3DForm::Parallelogram,
+        ShapeKind::ManualInput => Node3DForm::ManualInput,
+        ShapeKind::OffPage => Node3DForm::OffPage,
+        ShapeKind::Delay | ShapeKind::Queue => Node3DForm::DelayCapsule,
+        ShapeKind::Note | ShapeKind::Document => Node3DForm::FoldedNote,
+        ShapeKind::Actor => Node3DForm::ActorFigure,
+        ShapeKind::Ellipse => Node3DForm::UserDisc,
+        ShapeKind::IsoLaptop => Node3DForm::Laptop,
+        ShapeKind::MobileScreen | ShapeKind::BrowserWindow | ShapeKind::Callout => {
+            Node3DForm::BevelDevice
+        }
         _ => Node3DForm::Box,
     }
 }
@@ -241,16 +267,24 @@ pub(super) fn effective_node_height_3d(node: &Node) -> f32 {
         6.0
     } else if matches!(node.shape, ShapeKind::IsoPlatform) {
         10.0
+    } else if matches!(node.shape, ShapeKind::IsoCube) {
+        node.bounds.width.min(node.bounds.height).clamp(36.0, 72.0) * 0.72
     } else {
         match node_3d_form(node) {
             Node3DForm::ServerTower => 48.0,
+            Node3DForm::FirewallWall => 38.0,
             Node3DForm::Cylinder => 38.0,
             Node3DForm::Shield => 34.0,
             Node3DForm::Diamond => 28.0,
             Node3DForm::HexHub => 26.0,
+            Node3DForm::Triangle | Node3DForm::Parallelogram | Node3DForm::ManualInput | Node3DForm::OffPage => 24.0,
             Node3DForm::Cloud => 22.0,
-            Node3DForm::BevelDevice => 20.0,
+            Node3DForm::DelayCapsule | Node3DForm::FoldedNote => 20.0,
+            Node3DForm::BevelDevice => 18.0,
+            Node3DForm::Laptop => 10.0,
+            Node3DForm::FlatDisk => 14.0,
             Node3DForm::UserDisc => 18.0,
+            Node3DForm::ActorFigure => 12.0,
             Node3DForm::Box => 24.0,
         }
     }
@@ -375,6 +409,56 @@ fn node_footprint_points(node: &Node) -> Vec<Point> {
             Point::new(cx, y1),
             Point::new(x0, cy),
         ],
+        Node3DForm::Triangle => vec![
+            Point::new(cx, y0),
+            Point::new(x1, y1),
+            Point::new(x0, y1),
+        ],
+        Node3DForm::Parallelogram => {
+            let skew = b.width * 0.18;
+            vec![
+                Point::new(x0 + skew, y0),
+                Point::new(x1, y0),
+                Point::new(x1 - skew, y1),
+                Point::new(x0, y1),
+            ]
+        }
+        Node3DForm::ManualInput => vec![
+            Point::new(x0, y0 + b.height * 0.22),
+            Point::new(x1, y0),
+            Point::new(x1, y1),
+            Point::new(x0, y1),
+        ],
+        Node3DForm::OffPage => vec![
+            Point::new(x0, y0),
+            Point::new(x1, y0),
+            Point::new(x1, y0 + b.height * 0.65),
+            Point::new(cx, y1),
+            Point::new(x0, y0 + b.height * 0.65),
+        ],
+        Node3DForm::DelayCapsule => {
+            let rx = b.width * 0.26;
+            let ry = b.height * 0.5;
+            let arc_cx = x1 - rx;
+            let mut pts = vec![Point::new(x0, y0), Point::new(arc_cx, y0)];
+            for i in 1..8 {
+                let a = -std::f32::consts::FRAC_PI_2 + (i as f32) * std::f32::consts::PI / 8.0;
+                pts.push(Point::new(arc_cx + rx * a.cos(), cy + ry * a.sin()));
+            }
+            pts.push(Point::new(arc_cx, y1));
+            pts.push(Point::new(x0, y1));
+            pts
+        }
+        Node3DForm::FoldedNote => {
+            let fold = (b.width.min(b.height) * 0.24).clamp(10.0, 24.0);
+            vec![
+                Point::new(x0, y0),
+                Point::new(x1 - fold, y0),
+                Point::new(x1, y0 + fold),
+                Point::new(x1, y1),
+                Point::new(x0, y1),
+            ]
+        }
         Node3DForm::HexHub => {
             let inset = b.width * 0.23;
             vec![
@@ -397,9 +481,10 @@ fn node_footprint_points(node: &Node) -> Vec<Point> {
                 Point::new(x0 + inset * 0.5, y0 + b.height * 0.68),
             ]
         }
-        Node3DForm::Cylinder | Node3DForm::UserDisc => {
-            let rx = b.width * 0.46;
-            let ry = b.height * 0.46;
+        Node3DForm::Cylinder | Node3DForm::FlatDisk | Node3DForm::UserDisc | Node3DForm::ActorFigure => {
+            let scale_r = if matches!(node_3d_form(node), Node3DForm::ActorFigure) { 0.36 } else { 0.46 };
+            let rx = b.width * scale_r;
+            let ry = b.height * scale_r;
             let segs = 16usize;
             (0..segs)
                 .map(|i| {
@@ -409,7 +494,6 @@ fn node_footprint_points(node: &Node) -> Vec<Point> {
                 .collect()
         }
         Node3DForm::Cloud => {
-            // Smooth 14-point stadium/oval cloud base (top sculpted cloud domes added in draw_node_3d)
             let rx = b.width * 0.49;
             let ry = b.height * 0.36;
             let segs = 14usize;
@@ -430,8 +514,18 @@ fn node_footprint_points(node: &Node) -> Vec<Point> {
                 Point::new(cx - hw, cy + hh),
             ]
         }
-        Node3DForm::BevelDevice => {
-            let ch = (b.width.min(b.height) * 0.22).clamp(6.0, 22.0);
+        Node3DForm::FirewallWall => {
+            let hw = b.width * 0.46;
+            let hh = b.height * 0.24;
+            vec![
+                Point::new(cx - hw, cy - hh),
+                Point::new(cx + hw, cy - hh),
+                Point::new(cx + hw, cy + hh),
+                Point::new(cx - hw, cy + hh),
+            ]
+        }
+        Node3DForm::BevelDevice | Node3DForm::Laptop => {
+            let ch = (b.width.min(b.height) * 0.18).clamp(5.0, 18.0);
             vec![
                 Point::new(x0 + ch, y0),
                 Point::new(x1 - ch, y0),
@@ -1210,8 +1304,12 @@ fn draw_node_3d(
         color_with_opacity(node.style.stroke, node.style.opacity)
     };
     let stroke_w = (node.style.stroke_width * app.bridge.viewport.zoom).clamp(0.8, 4.0);
-    let is_cylinder = matches!(form, Node3DForm::Cylinder | Node3DForm::UserDisc | Node3DForm::Cloud);
+    let is_cylinder = matches!(
+        form,
+        Node3DForm::Cylinder | Node3DForm::FlatDisk | Node3DForm::UserDisc | Node3DForm::ActorFigure | Node3DForm::Cloud | Node3DForm::DelayCapsule
+    );
     let is_server = matches!(form, Node3DForm::ServerTower);
+    let is_firewall = matches!(form, Node3DForm::FirewallWall);
 
     // 1. Backface-culled shaded side faces
     let n = footprint.len();
@@ -1266,6 +1364,17 @@ fn draw_node_3d(
                 painter.circle_filled(led_p, 2.2, led_col);
             }
         }
+
+        // Firewall brick masonry mortar lines on front-facing side faces
+        if is_firewall && h > 14.0 {
+            let mortar = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 115));
+            for row in 1..=3 {
+                let frac = row as f32 / 4.0;
+                let p0 = Pos2::new(b0.x + (t0.x - b0.x) * frac, b0.y + (t0.y - b0.y) * frac);
+                let p1 = Pos2::new(b1.x + (t1.x - b1.x) * frac, b1.y + (t1.y - b1.y) * frac);
+                painter.line_segment([p0, p1], mortar);
+            }
+        }
     }
 
     // Subtle horizontal disk rings for 3D cylinders (Database / Storage / Cache)
@@ -1307,9 +1416,9 @@ fn draw_node_3d(
 
     // Sculpted 3D cloud puffs on top for Cloud / CDN / Globe nodes
     if matches!(form, Node3DForm::Cloud) {
-        let c = node.bounds.center();
-        let w = node.bounds.width;
-        let bh = node.bounds.height;
+        let c = node_3d_body_rect(node).center();
+        let w = node_3d_body_rect(node).width;
+        let bh = node_3d_body_rect(node).height;
         for (ox, oy, rad_f, z_off) in [
             (-w * 0.18, -bh * 0.04, 0.24_f32, h * 0.35),
             (w * 0.18, -bh * 0.02, 0.22_f32, h * 0.30),
@@ -1321,6 +1430,183 @@ fn draw_node_3d(
                 painter.circle_stroke(cp, r, Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(stroke_col.r(), stroke_col.g(), stroke_col.b(), 110)));
             }
         }
+    }
+
+    // 3D shape-specific structural details for 2.5D Isometric, UML, BPMN, Flowchart & Wireframe shapes
+    let b = node.bounds;
+    match node.shape {
+        ShapeKind::IsoLaptop => {
+            // Standing angled 3D laptop screen rising from back edge of the keyboard base
+            let sx0 = b.x + b.width * 0.10;
+            let sx1 = b.right() - b.width * 0.10;
+            let sy_base = b.y + b.height * 0.18;
+            let sy_top = b.y - b.height * 0.06;
+            let sh = (b.height * 0.62).clamp(24.0, 56.0) * blend;
+            if let (Some((p0, _, _)), Some((p1, _, _)), Some((p2, _, _)), Some((p3, _, _))) = (
+                project_3d(canvas_rect, app, Vec3::new(sx0, sy_base, z1)),
+                project_3d(canvas_rect, app, Vec3::new(sx1, sy_base, z1)),
+                project_3d(canvas_rect, app, Vec3::new(sx1, sy_top, z1 + sh)),
+                project_3d(canvas_rect, app, Vec3::new(sx0, sy_top, z1 + sh)),
+            ) {
+                painter.add(Shape::convex_polygon(
+                    vec![p0, p1, p2, p3],
+                    Color32::from_rgb(30, 41, 59),
+                    Stroke::new(1.4_f32, stroke_col),
+                ));
+                let inset = |a: Pos2, c: Pos2| Pos2::new(a.x + (c.x - a.x) * 0.10, a.y + (c.y - a.y) * 0.10);
+                let sc = Pos2::new((p0.x + p1.x + p2.x + p3.x) * 0.25, (p0.y + p1.y + p2.y + p3.y) * 0.25);
+                painter.add(Shape::convex_polygon(
+                    vec![inset(p0, sc), inset(p1, sc), inset(p2, sc), inset(p3, sc)],
+                    Color32::from_rgb(56, 189, 248),
+                    Stroke::NONE,
+                ));
+            }
+        }
+        ShapeKind::Actor => {
+            // Standing 3D humanoid figure (torso + head sphere) rising above the circular pedestal
+            let c = b.center();
+            let fig_h = (b.height * 0.55).clamp(22.0, 48.0) * blend;
+            if let (Some((base_p, _, sc)), Some((sh_p, _, _)), Some((hd_p, _, _))) = (
+                project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z1)),
+                project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z1 + fig_h * 0.62)),
+                project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z1 + fig_h)),
+            ) {
+                let torso_w = (12.0 * sc).clamp(6.0, 22.0);
+                let head_r = (8.0 * sc).clamp(4.5, 16.0);
+                let body_col = color_with_opacity(Camera3D::shade_face(base_fill, Vec3::new(0.0, -0.4, 0.9)), node.style.opacity);
+                painter.add(Shape::convex_polygon(
+                    vec![
+                        Pos2::new(base_p.x - torso_w * 0.75, base_p.y),
+                        Pos2::new(base_p.x + torso_w * 0.75, base_p.y),
+                        Pos2::new(sh_p.x + torso_w * 0.45, sh_p.y),
+                        Pos2::new(sh_p.x - torso_w * 0.45, sh_p.y),
+                    ],
+                    body_col,
+                    Stroke::new(1.1_f32, stroke_col),
+                ));
+                painter.circle_filled(hd_p, head_r, top_col);
+                painter.circle_stroke(hd_p, head_r, Stroke::new(1.1_f32, stroke_col));
+            }
+        }
+        ShapeKind::Package => {
+            // Raised 3D UML folder tab on top-left
+            let tx1 = b.x + b.width * 0.42;
+            let ty1 = b.y + b.height * 0.22;
+            let th = 7.0 * blend;
+            if let (Some((p0, _, _)), Some((p1, _, _)), Some((p2, _, _)), Some((p3, _, _))) = (
+                project_3d(canvas_rect, app, Vec3::new(b.x, b.y, z1 + th)),
+                project_3d(canvas_rect, app, Vec3::new(tx1, b.y, z1 + th)),
+                project_3d(canvas_rect, app, Vec3::new(tx1, ty1, z1 + th)),
+                project_3d(canvas_rect, app, Vec3::new(b.x, ty1, z1 + th)),
+            ) {
+                painter.add(Shape::convex_polygon(vec![p0, p1, p2, p3], top_col, Stroke::new(1.1_f32, stroke_col)));
+            }
+        }
+        ShapeKind::Component => {
+            // Two protruding 3D UML component side tabs on the left edge
+            for frac in [0.28_f32, 0.62_f32] {
+                let ty0 = b.y + b.height * frac;
+                let ty1 = ty0 + b.height * 0.16;
+                let tx0 = b.x - 8.0;
+                let tx1 = b.x + 8.0;
+                if let (Some((p0, _, _)), Some((p1, _, _)), Some((p2, _, _)), Some((p3, _, _))) = (
+                    project_3d(canvas_rect, app, Vec3::new(tx0, ty0, z1 + 3.0 * blend)),
+                    project_3d(canvas_rect, app, Vec3::new(tx1, ty0, z1 + 3.0 * blend)),
+                    project_3d(canvas_rect, app, Vec3::new(tx1, ty1, z1 + 3.0 * blend)),
+                    project_3d(canvas_rect, app, Vec3::new(tx0, ty1, z1 + 3.0 * blend)),
+                ) {
+                    painter.add(Shape::convex_polygon(vec![p0, p1, p2, p3], top_col, Stroke::new(1.1_f32, stroke_col)));
+                }
+            }
+        }
+        ShapeKind::Note | ShapeKind::Document => {
+            // Crisp dog-eared folded corner crease on top-right
+            let fold = (b.width.min(b.height) * 0.24).clamp(10.0, 24.0);
+            if let (Some((p0, _, _)), Some((p1, _, _)), Some((p2, _, _))) = (
+                project_3d(canvas_rect, app, Vec3::new(b.right() - fold, b.y, z1)),
+                project_3d(canvas_rect, app, Vec3::new(b.right(), b.y + fold, z1)),
+                project_3d(canvas_rect, app, Vec3::new(b.right() - fold, b.y + fold, z1)),
+            ) {
+                let fold_col = color_with_opacity(Camera3D::shade_face(base_fill, Vec3::new(0.4, 0.4, 0.5)), node.style.opacity);
+                painter.add(Shape::convex_polygon(vec![p0, p1, p2], fold_col, Stroke::new(1.0_f32, stroke_col)));
+            }
+        }
+        ShapeKind::GatewayXor | ShapeKind::GatewayParallel => {
+            let c = b.center();
+            if let Some((cp, _, sc)) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z1)) {
+                let r = (b.width.min(b.height) * 0.22 * sc).clamp(6.0, 18.0);
+                let gst = Stroke::new((2.2 * sc).clamp(1.4, 3.5), stroke_col);
+                if matches!(node.shape, ShapeKind::GatewayXor) {
+                    painter.line_segment([Pos2::new(cp.x - r, cp.y - r), Pos2::new(cp.x + r, cp.y + r)], gst);
+                    painter.line_segment([Pos2::new(cp.x + r, cp.y - r), Pos2::new(cp.x - r, cp.y + r)], gst);
+                } else {
+                    painter.line_segment([Pos2::new(cp.x - r, cp.y), Pos2::new(cp.x + r, cp.y)], gst);
+                    painter.line_segment([Pos2::new(cp.x, cp.y - r), Pos2::new(cp.x, cp.y + r)], gst);
+                }
+            }
+        }
+        ShapeKind::TimerEvent => {
+            let c = b.center();
+            if let Some((cp, _, sc)) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z1)) {
+                let r = (b.width.min(b.height) * 0.30 * sc).clamp(7.0, 22.0);
+                painter.circle_stroke(cp, r, Stroke::new(1.2_f32, stroke_col));
+                painter.line_segment([cp, Pos2::new(cp.x, cp.y - r * 0.65)], Stroke::new(1.5_f32, stroke_col));
+                painter.line_segment([cp, Pos2::new(cp.x + r * 0.50, cp.y + r * 0.20)], Stroke::new(1.3_f32, stroke_col));
+            }
+        }
+        ShapeKind::IsoDisk | ShapeKind::Interface => {
+            let c = b.center();
+            if let Some((cp, _, sc)) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z1)) {
+                let r = (b.width.min(b.height) * 0.16 * sc).clamp(4.0, 14.0);
+                painter.circle_stroke(cp, r, Stroke::new(1.3_f32, stroke_col));
+            }
+        }
+        ShapeKind::IsoRouter | ShapeKind::IsoLoadBalancer => {
+            let c = b.center();
+            if let Some((cp, _, sc)) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z1)) {
+                let r = (b.width.min(b.height) * 0.24 * sc).clamp(6.0, 18.0);
+                let ast = Stroke::new(1.5_f32, stroke_col);
+                painter.line_segment([Pos2::new(cp.x - r, cp.y), Pos2::new(cp.x + r, cp.y)], ast);
+                painter.line_segment([Pos2::new(cp.x, cp.y - r * 0.7), Pos2::new(cp.x, cp.y + r * 0.7)], ast);
+            }
+        }
+        ShapeKind::BrowserWindow => {
+            // Top chrome bar + 3 dots on top face
+            let bar_y = b.y + (b.height * 0.20).clamp(12.0, 22.0);
+            if let (Some((p0, _, _)), Some((p1, _, _))) = (
+                project_3d(canvas_rect, app, Vec3::new(b.x + 6.0, bar_y, z1)),
+                project_3d(canvas_rect, app, Vec3::new(b.right() - 6.0, bar_y, z1)),
+            ) {
+                painter.line_segment([p0, p1], Stroke::new(1.0_f32, stroke_col));
+            }
+            for (idx, col) in [
+                Color32::from_rgb(239, 68, 68),
+                Color32::from_rgb(245, 158, 11),
+                Color32::from_rgb(34, 197, 94),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if let Some((dp, _, sc)) = project_3d(
+                    canvas_rect,
+                    app,
+                    Vec3::new(b.x + 14.0 + idx as f32 * 10.0, b.y + 8.0, z1),
+                ) {
+                    painter.circle_filled(dp, (2.4 * sc).clamp(1.5, 4.0), col);
+                }
+            }
+        }
+        ShapeKind::Subprocess => {
+            for dx in [b.width * 0.12, b.width * 0.88] {
+                if let (Some((p0, _, _)), Some((p1, _, _))) = (
+                    project_3d(canvas_rect, app, Vec3::new(b.x + dx, b.y, z1)),
+                    project_3d(canvas_rect, app, Vec3::new(b.x + dx, b.bottom(), z1)),
+                ) {
+                    painter.line_segment([p0, p1], Stroke::new(1.1_f32, stroke_col));
+                }
+            }
+        }
+        _ => {}
     }
 
     // Selection glow ring on top face
