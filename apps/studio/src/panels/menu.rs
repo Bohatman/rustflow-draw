@@ -147,7 +147,7 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                             }
                             ui.separator();
                             if ui.button("Copy (Ctrl+C)").clicked() {
-                                app.copy_selection();
+                                app.copy_selection(ui.ctx());
                                 ui.close_menu();
                             }
                             if ui.button("Paste (Ctrl+V)").clicked() {
@@ -457,7 +457,7 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                 ui.separator();
 
                 if icon_button(ui, ToolIcon::Copy, None, "Copy (Ctrl+C)", true, false).clicked() {
-                    app.copy_selection();
+                    app.copy_selection(ui.ctx());
                 }
                 if icon_button(ui, ToolIcon::Paste, None, "Paste (Ctrl+V)", !app.clipboard_nodes.is_empty(), false).clicked() {
                     app.paste_clipboard();

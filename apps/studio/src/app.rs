@@ -166,6 +166,8 @@ pub struct BohatDrawApp {
     pub edge_path_cache: HashMap<EdgeId, (u64, std::sync::Arc<Vec<Point>>, Rect)>,
     pub scratch_screen_pts: Vec<Pos2>,
     pub anim_time: f32,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub frame_pacing_anchor: Option<std::time::Instant>,
     pub palette_cache_key: (String, u16, String),
     pub palette_cache: Vec<rustflow_ui_bridge::StencilItem>,
     pub pending_image_upload: Rc<RefCell<Option<(Option<NodeId>, String, Vec<u8>)>>>,
@@ -291,6 +293,8 @@ impl BohatDrawApp {
             edge_path_cache: HashMap::new(),
             scratch_screen_pts: Vec::with_capacity(64),
             anim_time: 0.0,
+            #[cfg(not(target_arch = "wasm32"))]
+            frame_pacing_anchor: None,
             palette_cache_key: (String::new(), 0, String::new()),
             palette_cache: Vec::new(),
             pending_image_upload: Rc::new(RefCell::new(None)),
@@ -417,7 +421,7 @@ impl BohatDrawApp {
         }
     }
 
-    pub fn copy_selection(&mut self) {
+    pub fn copy_selection(&mut self, ctx: &egui::Context) {
         let mut selected_ids: Vec<NodeId> = self.bridge.selection.selected_nodes.clone();
         for &id in &self.bridge.selection.selected_nodes {
             for desc in self.bridge.scene.descendant_ids(id) {
@@ -442,50 +446,33 @@ impl BohatDrawApp {
             .collect();
 
         if !copied.is_empty() {
-            let mut sub_scene = SceneGraph::new();
-            let mut bounds: Option<Rect> = None;
-            for n in &copied {
-                if n.visible {
-                    bounds = Some(match bounds {
-                        Some(acc) => acc.union(&n.bounds),
-                        None => n.bounds,
-                    });
-                }
-                sub_scene.insert_node(n.clone());
-            }
-            for e in &copied_edges {
-                sub_scene.insert_edge(e.clone());
-            }
-            sub_scene.normalize_layer_order();
-
-            let rect = bounds.unwrap_or_else(|| Rect::new(0.0, 0.0, 400.0, 260.0));
-            let padded = rect.expand(36.0);
-            let export_w = ((padded.width * 2.0).round() as u32).clamp(320, 2560);
-            let export_h = ((padded.height * 2.0).round() as u32).clamp(200, 1920);
-            let clear = match self.theme_mode {
-                ThemeMode::Dark => canvas_clear_rgba(self.theme_mode),
-                _ => [255, 255, 255, 255],
-            };
-            if let Ok(png_bytes) = export_png_bytes_with_bg(
-                &sub_scene,
-                export_w,
-                export_h,
-                0.0,
-                clear,
-                ExportBgStyle::None,
-            ) {
-                let _ = platform::copy_png_to_system_clipboard(&png_bytes);
-            }
-
             let count = copied.len();
-            self.clipboard_nodes = copied;
-            self.clipboard_edges = copied_edges;
-            self.set_status(format!(
-                "Copied {count} item(s) as 2x PNG picture (paste into PowerPoint, Slides, or canvas)"
-            ));
+            self.clipboard_nodes = copied.clone();
+            self.clipboard_edges = copied_edges.clone();
+            // Put a text marker/payload on the OS clipboard via egui so egui-winit ALWAYS
+            // delivers Event::Paste on Ctrl/Cmd+V (and enables cross-window paste).
+            let payload = serde_json::to_string(&(&copied, &copied_edges))
+                .map(|j| format!("BOHAT_CLIP_V1:{j}"))
+                .unwrap_or_else(|_| format!("BOHAT_CLIP_V1:{count}"));
+            ctx.copy_text(payload);
+            self.set_status(format!("Copied {count} item(s) — press Ctrl/Cmd+V to paste"));
         } else if !self.bridge.scene.nodes().is_empty() {
             self.copy_diagram_png();
         }
+    }
+
+    pub fn paste_clipboard_with_text(&mut self, pasted_text: Option<&str>) {
+        if let Some(raw) = pasted_text {
+            if let Some(json) = raw.strip_prefix("BOHAT_CLIP_V1:") {
+                if let Ok((nodes, edges)) = serde_json::from_str::<(Vec<Node>, Vec<Edge>)>(json) {
+                    if !nodes.is_empty() {
+                        self.clipboard_nodes = nodes;
+                        self.clipboard_edges = edges;
+                    }
+                }
+            }
+        }
+        self.paste_clipboard();
     }
 
     pub fn paste_clipboard(&mut self) {
@@ -1265,20 +1252,20 @@ impl BohatDrawApp {
             }
             let has_copy_ev = i.events.iter().any(|ev| matches!(ev, egui::Event::Copy));
             let has_cut_ev = i.events.iter().any(|ev| matches!(ev, egui::Event::Cut));
-            let has_paste_ev = i
-                .events
-                .iter()
-                .any(|ev| matches!(ev, egui::Event::Paste(_)));
+            let pasted_text: Option<String> = i.events.iter().find_map(|ev| match ev {
+                egui::Event::Paste(text) => Some(text.clone()),
+                _ => None,
+            });
 
             if has_copy_ev || (cmd && i.key_pressed(egui::Key::C)) {
-                self.copy_selection();
+                self.copy_selection(ctx);
             }
             if has_cut_ev || (cmd && i.key_pressed(egui::Key::X)) {
-                self.copy_selection();
+                self.copy_selection(ctx);
                 self.delete_selection();
             }
-            if has_paste_ev || (cmd && i.key_pressed(egui::Key::V)) {
-                self.paste_clipboard();
+            if pasted_text.is_some() || (cmd && i.key_pressed(egui::Key::V)) {
+                self.paste_clipboard_with_text(pasted_text.as_deref());
             }
             if cmd && i.key_pressed(egui::Key::S) {
                 self.quick_save(ctx);
@@ -1659,5 +1646,26 @@ impl eframe::App for BohatDrawApp {
         render_collab_and_duel_modals(self, ctx);
         render_extra_modals(self, ctx);
         render_inventory_modals(self, ctx);
+
+        // Fixed 120 FPS frame pacer on desktop (8,333 us per frame)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            const TARGET_FRAME: std::time::Duration = std::time::Duration::from_micros(8_333);
+            let now_inst = std::time::Instant::now();
+            if let Some(prev) = self.frame_pacing_anchor {
+                let target = prev + TARGET_FRAME;
+                if target > now_inst {
+                    let rem = target - now_inst;
+                    if rem > std::time::Duration::from_millis(2) {
+                        std::thread::sleep(rem - std::time::Duration::from_millis(1));
+                    }
+                    while std::time::Instant::now() < target {
+                        std::hint::spin_loop();
+                    }
+                }
+            }
+            self.frame_pacing_anchor = Some(std::time::Instant::now());
+        }
+        ctx.request_repaint();
     }
 }

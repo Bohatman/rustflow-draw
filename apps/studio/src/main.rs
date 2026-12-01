@@ -51,7 +51,7 @@ fn main() {
             .with_title("Bohat Draw.io — 100% Rust")
             .with_inner_size([1360.0, 840.0])
             .with_min_inner_size([640.0, 480.0]),
-        vsync: true,
+        vsync: false,
         multisampling: 0,
         ..Default::default()
     };

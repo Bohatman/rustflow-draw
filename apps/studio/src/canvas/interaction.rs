@@ -879,7 +879,7 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
                 ui.close_menu();
             }
             if ui.button("Copy").clicked() {
-                app.copy_selection();
+                app.copy_selection(ui.ctx());
                 ui.close_menu();
             }
             if ui.button("Duplicate").clicked() {
