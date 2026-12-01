@@ -82,7 +82,7 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
     }
 
     let now_sec = ui.input(|i| i.time);
-    let now_f32 = now_sec as f32;
+    let now_f32 = app.anim_time;
     let pointer_pos = ui.input(|i| i.pointer.latest_pos().or(i.pointer.hover_pos()));
     let busy_dragging = app.dragging_nodes
         || app.panning
@@ -595,12 +595,13 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
 
     render_context_menu(app, &response, canvas_rect);
 
+    // With vsync=true, request_repaint() locks directly onto the display's exact VSync cadence
+    // without missing the 16.67ms deadline (which a 16ms sleep timer can cause).
     if has_visible_anim
         || app.collab.active_duel.is_some()
         || app.bridge.active_transition.is_some()
     {
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(16));
+        ui.ctx().request_repaint();
     }
 }
 

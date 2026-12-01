@@ -1214,22 +1214,27 @@ pub(super) fn draw_edge(
         } else {
             Rect::new(0.0, 0.0, 0.0, 0.0)
         };
-        app.edge_path_cache.insert(edge_id, (fp, pts, bounds));
+        app.edge_path_cache
+            .insert(edge_id, (fp, std::sync::Arc::new(pts), bounds));
     }
-    let (_, world_pts_ref, world_bounds) = &app.edge_path_cache[&edge_id];
-    if world_pts_ref.len() < 2 {
+    let (world_pts, world_bounds) = {
+        let (_, pts, bounds) = &app.edge_path_cache[&edge_id];
+        if pts.len() < 2 {
+            return false;
+        }
+        (std::sync::Arc::clone(pts), *bounds)
+    };
+    if !rect_to_screen(canvas_rect, app, world_bounds).intersects(cull_rect) {
         return false;
     }
-    if !rect_to_screen(canvas_rect, app, *world_bounds).intersects(cull_rect) {
-        return false;
+    let mut screen_pts = std::mem::take(&mut app.scratch_screen_pts);
+    screen_pts.clear();
+    screen_pts.reserve(world_pts.len());
+    for &p in world_pts.iter() {
+        screen_pts.push(world_to_screen(canvas_rect, app, p));
     }
-    let world_pts = world_pts_ref.clone();
     let edge = &app.bridge.scene.edges()[edge_idx];
     let is_animated = !matches!(edge.animation, EdgeAnimation::None);
-    let screen_pts: Vec<Pos2> = world_pts
-        .iter()
-        .map(|&p| world_to_screen(canvas_rect, app, p))
-        .collect();
     let is_selected = app.bridge.selection.selected_edges.contains(&edge.id);
     let color = if is_selected {
         Color32::from_rgb(0, 0, 180)
@@ -1408,6 +1413,7 @@ pub(super) fn draw_edge(
             painter.circle_stroke(wpos, 5.5, Stroke::new(1.8_f32, Color32::from_rgb(0, 0, 160)));
         }
     }
+    app.scratch_screen_pts = screen_pts;
     is_animated
 }
 

@@ -163,7 +163,9 @@ pub struct BohatDrawApp {
     pub image_textures: HashMap<NodeId, egui::TextureHandle>,
     pub bg_tile_tex: Option<(CanvasBgStyle, ThemeMode, egui::TextureHandle)>,
     pub glyph_cache: HashMap<(char, u16, Color32), (std::sync::Arc<egui::Galley>, f32)>,
-    pub edge_path_cache: HashMap<EdgeId, (u64, Vec<Point>, Rect)>,
+    pub edge_path_cache: HashMap<EdgeId, (u64, std::sync::Arc<Vec<Point>>, Rect)>,
+    pub scratch_screen_pts: Vec<Pos2>,
+    pub anim_time: f32,
     pub palette_cache_key: (String, u16, String),
     pub palette_cache: Vec<rustflow_ui_bridge::StencilItem>,
     pub pending_image_upload: Rc<RefCell<Option<(Option<NodeId>, String, Vec<u8>)>>>,
@@ -287,6 +289,8 @@ impl BohatDrawApp {
             bg_tile_tex: None,
             glyph_cache: HashMap::new(),
             edge_path_cache: HashMap::new(),
+            scratch_screen_pts: Vec::with_capacity(64),
+            anim_time: 0.0,
             palette_cache_key: (String::new(), 0, String::new()),
             palette_cache: Vec::new(),
             pending_image_upload: Rc::new(RefCell::new(None)),
@@ -1556,14 +1560,19 @@ impl eframe::App for BohatDrawApp {
             self.theme_applied = true;
         }
 
-        let (dt, now) = ctx.input(|i| (i.stable_dt.clamp(0.002, 0.1), i.time));
-        let frame_dt = if self.last_time > 0.0 {
-            ((now - self.last_time) as f32).clamp(0.002, 0.1)
+        let (dt, now) = ctx.input(|i| (i.stable_dt.clamp(0.004, 0.05), i.time));
+        let raw_frame_dt = if self.last_time > 0.0 {
+            (now - self.last_time) as f32
         } else {
             dt
         };
         self.last_time = now;
-        self.fps = self.fps * 0.92 + (1.0 / frame_dt).clamp(1.0, 240.0) * 0.08;
+        // Advance animation clock by clamped dt (max 33ms) so OS hiccups never cause visual jumps
+        self.anim_time += raw_frame_dt.clamp(0.0, 0.033);
+        // Only update FPS EMA on active frames (ignore idle wakeups > 120ms)
+        if raw_frame_dt > 0.001 && raw_frame_dt < 0.12 {
+            self.fps = self.fps * 0.90 + (1.0 / raw_frame_dt).clamp(1.0, 240.0) * 0.10;
+        }
 
         if let Some((tz, sx, sy)) = self.target_zoom {
             let cur = self.bridge.viewport.zoom;
