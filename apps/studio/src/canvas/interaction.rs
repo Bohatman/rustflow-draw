@@ -401,7 +401,208 @@ pub(super) fn handle_canvas_input(
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if let Some((eid, wp_idx)) = app.dragging_waypoint {
             if let Some(cur_pos) = pointer_pos.or(response.interact_pointer_pos()) {
-                let cur_w = screen_to_world(canvas_rect, app, cur_pos);
+                let mut cur_w = screen_to_world(canvas_rect, app, cur_pos);
+                app.active_guides.clear();
+                app.active_symmetry_guides.clear();
+
+                let drag_speed = ui.input(|i| i.pointer.velocity().length());
+                if !modifiers.alt && drag_speed < 420.0 {
+                    let thresh = (4.5 / app.bridge.viewport.zoom).clamp(3.0, 7.0);
+                    let sym_thresh = (5.5 / app.bridge.viewport.zoom).clamp(4.0, 9.0);
+                    let mut best_x: Option<(f32, f32, bool)> = None;
+                    let mut best_y: Option<(f32, f32, bool)> = None;
+                    let mut best_sym_x: Option<(f32, f32, crate::app::SymmetryGuide)> = None;
+                    let mut best_sym_y: Option<(f32, f32, crate::app::SymmetryGuide)> = None;
+
+                    if let Some(edge) = app.bridge.scene.get_edge(eid) {
+                        let src_pt = app.bridge.scene.get_node(edge.source_node).map(|n| {
+                            edge.source_port
+                                .and_then(|pid| n.port_position(pid))
+                                .unwrap_or_else(|| n.bounds.center())
+                        });
+                        let dst_pt = app.bridge.scene.get_node(edge.target_node).map(|n| {
+                            edge.target_port
+                                .and_then(|pid| n.port_position(pid))
+                                .unwrap_or_else(|| n.bounds.center())
+                        });
+                        let prev_pt = if wp_idx > 0 {
+                            edge.waypoints.get(wp_idx - 1).copied()
+                        } else {
+                            src_pt
+                        };
+                        let next_pt = edge.waypoints.get(wp_idx + 1).copied().or(dst_pt);
+
+                        // 1. Direct alignment to adjacent anchors (prev/next port or waypoint)
+                        for anchor in [prev_pt, next_pt].into_iter().flatten() {
+                            let dx = anchor.x - cur_w.x;
+                            if dx.abs() <= thresh && best_x.is_none_or(|(bd, ..)| dx.abs() < bd) {
+                                best_x = Some((dx.abs(), anchor.x, false));
+                            }
+                            let dy = anchor.y - cur_w.y;
+                            if dy.abs() <= thresh && best_y.is_none_or(|(bd, ..)| dy.abs() < bd) {
+                                best_y = Some((dy.abs(), anchor.y, false));
+                            }
+                        }
+
+                        // 2. Symmetry midpoint between prev & next anchor
+                        if let (Some(p0), Some(p1)) = (prev_pt, next_pt) {
+                            let half_x = (p1.x - p0.x).abs() * 0.5;
+                            if half_x >= 18.0 {
+                                let mid_x = (p0.x + p1.x) * 0.5;
+                                let ad = (mid_x - cur_w.x).abs();
+                                let sc = ad * 0.7;
+                                if ad <= sym_thresh && best_sym_x.is_none_or(|(bd, ..)| sc < bd) {
+                                    best_sym_x = Some((
+                                        sc,
+                                        mid_x,
+                                        crate::app::SymmetryGuide {
+                                            is_vertical_axis: true,
+                                            axis_coord: mid_x,
+                                            cross_coord: cur_w.y,
+                                            distance: half_x,
+                                            axis_ref_cross: (p0.y + p1.y) * 0.5,
+                                        },
+                                    ));
+                                }
+                            }
+                            let half_y = (p1.y - p0.y).abs() * 0.5;
+                            if half_y >= 18.0 {
+                                let mid_y = (p0.y + p1.y) * 0.5;
+                                let ad = (mid_y - cur_w.y).abs();
+                                let sc = ad * 0.7;
+                                if ad <= sym_thresh && best_sym_y.is_none_or(|(bd, ..)| sc < bd) {
+                                    best_sym_y = Some((
+                                        sc,
+                                        mid_y,
+                                        crate::app::SymmetryGuide {
+                                            is_vertical_axis: false,
+                                            axis_coord: mid_y,
+                                            cross_coord: cur_w.x,
+                                            distance: half_y,
+                                            axis_ref_cross: (p0.x + p1.x) * 0.5,
+                                        },
+                                    ));
+                                }
+                            }
+                        }
+
+                        // 3. Direct alignment & mirror symmetry against other edges' waypoints across hub/nearby node axes
+                        let mut other_wps: Vec<Point> = Vec::new();
+                        for oe in app.bridge.scene.edges() {
+                            for (wi, &wp) in oe.waypoints.iter().enumerate() {
+                                if oe.id == eid && wi == wp_idx {
+                                    continue;
+                                }
+                                if (wp.x - cur_w.x).abs() <= 720.0 && (wp.y - cur_w.y).abs() <= 720.0 {
+                                    other_wps.push(wp);
+                                    let adx = (wp.x - cur_w.x).abs();
+                                    if adx <= thresh && best_x.is_none_or(|(bd, ..)| adx < bd) {
+                                        best_x = Some((adx, wp.x, true));
+                                    }
+                                    let ady = (wp.y - cur_w.y).abs();
+                                    if ady <= thresh && best_y.is_none_or(|(bd, ..)| ady < bd) {
+                                        best_y = Some((ady, wp.y, true));
+                                    }
+                                }
+                            }
+                        }
+
+                        if !other_wps.is_empty() && app.bridge.scene.nodes().len() <= 60 {
+                            let mut axis_centers: Vec<Point> = Vec::new();
+                            for n in app.bridge.scene.nodes() {
+                                if !n.visible {
+                                    continue;
+                                }
+                                let nc = n.bounds.center();
+                                if (nc.x - cur_w.x).abs() <= 720.0 && (nc.y - cur_w.y).abs() <= 720.0 {
+                                    axis_centers.push(nc);
+                                }
+                            }
+                            for &m in &axis_centers {
+                                for &w in &other_wps {
+                                    let dist_x = (m.x - w.x).abs();
+                                    if (18.0..=650.0).contains(&dist_x) {
+                                        let mirror_x = 2.0 * m.x - w.x;
+                                        let ad = (mirror_x - cur_w.x).abs();
+                                        let sc = ad * 0.62;
+                                        if ad <= sym_thresh && best_sym_x.is_none_or(|(bd, ..)| sc < bd) {
+                                            best_sym_x = Some((
+                                                sc,
+                                                mirror_x,
+                                                crate::app::SymmetryGuide {
+                                                    is_vertical_axis: true,
+                                                    axis_coord: m.x,
+                                                    cross_coord: cur_w.y,
+                                                    distance: dist_x,
+                                                    axis_ref_cross: m.y,
+                                                },
+                                            ));
+                                        }
+                                    }
+                                    let dist_y = (m.y - w.y).abs();
+                                    if (18.0..=650.0).contains(&dist_y) {
+                                        let mirror_y = 2.0 * m.y - w.y;
+                                        let ad = (mirror_y - cur_w.y).abs();
+                                        let sc = ad * 0.62;
+                                        if ad <= sym_thresh && best_sym_y.is_none_or(|(bd, ..)| sc < bd) {
+                                            best_sym_y = Some((
+                                                sc,
+                                                mirror_y,
+                                                crate::app::SymmetryGuide {
+                                                    is_vertical_axis: false,
+                                                    axis_coord: m.y,
+                                                    cross_coord: cur_w.x,
+                                                    distance: dist_y,
+                                                    axis_ref_cross: m.x,
+                                                },
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    let use_sym_x = match (best_sym_x, best_x) {
+                        (Some((ss, ..)), Some((as_, ..))) => ss < as_,
+                        (Some(_), None) => true,
+                        _ => false,
+                    };
+                    let use_sym_y = match (best_sym_y, best_y) {
+                        (Some((ss, ..)), Some((as_, ..))) => ss < as_,
+                        (Some(_), None) => true,
+                        _ => false,
+                    };
+
+                    if use_sym_x {
+                        if let Some((_, sx, mut sg)) = best_sym_x {
+                            cur_w.x = sx;
+                            if use_sym_y {
+                                if let Some((_, sy, _)) = best_sym_y {
+                                    sg.cross_coord = sy;
+                                }
+                            } else if let Some((_, sy, _)) = best_y {
+                                sg.cross_coord = sy;
+                            }
+                            app.active_symmetry_guides.push(sg);
+                        }
+                    } else if let Some((_, sx, is_c)) = best_x {
+                        cur_w.x = sx;
+                        app.active_guides.push((true, sx, is_c));
+                    }
+
+                    if use_sym_y {
+                        if let Some((_, sy, mut sg)) = best_sym_y {
+                            cur_w.y = sy;
+                            sg.cross_coord = cur_w.x;
+                            app.active_symmetry_guides.push(sg);
+                        }
+                    } else if let Some((_, sy, is_c)) = best_y {
+                        cur_w.y = sy;
+                        app.active_guides.push((false, sy, is_c));
+                    }
+                }
+
                 if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
                     if let Some(pt) = e.waypoints.get_mut(wp_idx) {
                         *pt = cur_w;
@@ -859,7 +1060,11 @@ pub(super) fn handle_canvas_input(
             app.broadcast_scene_snapshot();
         }
         if let Some((eid, wp_idx)) = app.dragging_waypoint.take() {
-            if app.snap_to_grid && !modifiers.alt {
+            if app.snap_to_grid
+                && app.active_guides.is_empty()
+                && app.active_symmetry_guides.is_empty()
+                && !modifiers.alt
+            {
                 let g = app.bridge.viewport.grid_size.max(4.0);
                 if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
                     if let Some(pt) = e.waypoints.get_mut(wp_idx) {

@@ -234,7 +234,7 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         draw_node_hit_effects(&painter, canvas_rect, app, &pending_hits, now_f32);
     }
 
-    if app.dragging_nodes
+    if (app.dragging_nodes || app.dragging_waypoint.is_some())
         && (!app.active_guides.is_empty() || !app.active_symmetry_guides.is_empty())
     {
         draw_smart_guides(&painter, canvas_rect, app);
