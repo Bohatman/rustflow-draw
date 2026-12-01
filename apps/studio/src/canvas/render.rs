@@ -1160,68 +1160,59 @@ pub(super) fn draw_node(
     if !matches!(node.style.status_effect, rustflow_core::NodeStatusEffect::None) {
         use rustflow_core::NodeStatusEffect;
         let phase = (node.id.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as f32 / (u32::MAX as f32) * 6.0;
-        let blink = 0.25 + 0.75 * (now_sec * 5.2 + phase).sin().abs();
-        let cr = (node.style.corner_radius * app.bridge.viewport.zoom + 3.0).clamp(4.0, 22.0);
+        let blink = 0.28 + 0.72 * (now_sec * 5.2 + phase).sin().abs();
+        // Center on the symbol icon if present, otherwise node center (no square box)
+        let center = if node.icon.is_some() {
+            let has_body = node_supports_body(&node.shape) && !node.body.trim().is_empty();
+            let icon_sz = (srect.width().min(srect.height() * if has_body { 0.50 } else { 0.68 }))
+                .clamp(22.0, 72.0);
+            let iy = srect.min.y + icon_sz * 0.5 + (4.0 * app.bridge.viewport.zoom).clamp(2.0, 8.0);
+            Pos2::new(srect.center().x, iy)
+        } else {
+            srect.center()
+        };
+        let br = (srect.width().min(srect.height()) * 0.22).clamp(9.0, 22.0);
+        let ba = (150.0 + 105.0 * blink).round() as u8;
         match node.style.status_effect {
             NodeStatusEffect::None => {}
             NodeStatusEffect::ErrorBlink => {
                 let red = Color32::from_rgb(220, 38, 38);
-                let glow_r = srect.expand(2.0 + blink * 4.5);
-                painter.rect_filled(
-                    glow_r,
-                    cr,
-                    Color32::from_rgba_unmultiplied(red.r(), red.g(), red.b(), (64.0 * blink) as u8),
+                painter.circle_filled(
+                    center,
+                    br * (1.35 + 0.35 * blink),
+                    Color32::from_rgba_unmultiplied(red.r(), red.g(), red.b(), (76.0 * blink) as u8),
                 );
-                painter.rect_stroke(
-                    srect.expand(1.5),
-                    cr,
-                    Stroke::new(2.2_f32, Color32::from_rgba_unmultiplied(red.r(), red.g(), red.b(), (245.0 * blink) as u8)),
-                    egui::StrokeKind::Outside,
-                );
-                let br = (8.5 * app.bridge.viewport.zoom).clamp(6.0, 14.0);
-                let bc = Pos2::new(srect.max.x - 2.0, srect.min.y + 2.0);
-                let ba = (140.0 + 115.0 * blink).round() as u8;
-                painter.circle_filled(bc, br, Color32::from_rgba_unmultiplied(220, 38, 38, ba));
-                painter.circle_stroke(bc, br, Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(255, 255, 255, ba)));
+                painter.circle_filled(center, br, Color32::from_rgba_unmultiplied(220, 38, 38, ba));
+                painter.circle_stroke(center, br, Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(255, 255, 255, ba)));
                 let xr = br * 0.44;
-                let xst = Stroke::new(1.7_f32, Color32::from_rgba_unmultiplied(255, 255, 255, ba));
-                painter.line_segment([Pos2::new(bc.x - xr, bc.y - xr), Pos2::new(bc.x + xr, bc.y + xr)], xst);
-                painter.line_segment([Pos2::new(bc.x + xr, bc.y - xr), Pos2::new(bc.x - xr, bc.y + xr)], xst);
+                let xst = Stroke::new((br * 0.20).clamp(1.8, 3.2), Color32::from_rgba_unmultiplied(255, 255, 255, ba));
+                painter.line_segment([Pos2::new(center.x - xr, center.y - xr), Pos2::new(center.x + xr, center.y + xr)], xst);
+                painter.line_segment([Pos2::new(center.x + xr, center.y - xr), Pos2::new(center.x - xr, center.y + xr)], xst);
             }
             NodeStatusEffect::WarningBlink => {
                 let amber = Color32::from_rgb(245, 158, 11);
-                let dark_amber = Color32::from_rgb(217, 119, 6);
-                let glow_r = srect.expand(2.0 + blink * 4.0);
-                painter.rect_filled(
-                    glow_r,
-                    cr,
-                    Color32::from_rgba_unmultiplied(amber.r(), amber.g(), amber.b(), (56.0 * blink) as u8),
+                painter.circle_filled(
+                    center,
+                    br * (1.35 + 0.35 * blink),
+                    Color32::from_rgba_unmultiplied(amber.r(), amber.g(), amber.b(), (72.0 * blink) as u8),
                 );
-                painter.rect_stroke(
-                    srect.expand(1.5),
-                    cr,
-                    Stroke::new(2.0_f32, Color32::from_rgba_unmultiplied(dark_amber.r(), dark_amber.g(), dark_amber.b(), (240.0 * blink) as u8)),
-                    egui::StrokeKind::Outside,
-                );
-                let br = (9.0 * app.bridge.viewport.zoom).clamp(6.5, 15.0);
-                let bc = Pos2::new(srect.max.x - 1.0, srect.min.y + 1.0);
-                let ba = (145.0 + 110.0 * blink).round() as u8;
+                let tr = br * 1.12;
                 let tri = vec![
-                    Pos2::new(bc.x, bc.y - br),
-                    Pos2::new(bc.x + br * 0.94, bc.y + br * 0.72),
-                    Pos2::new(bc.x - br * 0.94, bc.y + br * 0.72),
+                    Pos2::new(center.x, center.y - tr),
+                    Pos2::new(center.x + tr * 0.94, center.y + tr * 0.72),
+                    Pos2::new(center.x - tr * 0.94, center.y + tr * 0.72),
                 ];
                 painter.add(egui::Shape::convex_polygon(
                     tri,
                     Color32::from_rgba_unmultiplied(245, 158, 11, ba),
-                    Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(120, 53, 15, ba)),
+                    Stroke::new(1.4_f32, Color32::from_rgba_unmultiplied(120, 53, 15, ba)),
                 ));
                 let ex_col = Color32::from_rgba_unmultiplied(24, 24, 27, ba);
                 painter.line_segment(
-                    [Pos2::new(bc.x, bc.y - br * 0.40), Pos2::new(bc.x, bc.y + br * 0.14)],
-                    Stroke::new(1.7_f32, ex_col),
+                    [Pos2::new(center.x, center.y - tr * 0.40), Pos2::new(center.x, center.y + tr * 0.14)],
+                    Stroke::new((tr * 0.18).clamp(1.8, 3.0), ex_col),
                 );
-                painter.circle_filled(Pos2::new(bc.x, bc.y + br * 0.42), (br * 0.13).max(1.2), ex_col);
+                painter.circle_filled(Pos2::new(center.x, center.y + tr * 0.42), (tr * 0.13).max(1.4), ex_col);
             }
         }
     }
@@ -1581,61 +1572,25 @@ pub(super) fn draw_node_hit_effects(
                 );
             }
             NodeHitEffect::ErrorShake => {
-                // Crimson flash + damped horizontal shake outline + red X badge
+                // Centered shaking red X icon with soft circular halo (no square box)
                 let shake_x = (p * std::f32::consts::TAU * 3.0).sin() * 5.0 * (1.0 - p) * app.bridge.viewport.zoom.clamp(0.6, 1.8);
-                let shaken = srect.translate(Vec2::new(shake_x, 0.0)).expand(2.5);
-                let cr = (node.style.corner_radius * app.bridge.viewport.zoom + 3.0).clamp(4.0, 22.0);
-                let red = Color32::from_rgb(220, 38, 38);
-                painter.rect_filled(
-                    shaken,
-                    cr,
-                    Color32::from_rgba_unmultiplied(red.r(), red.g(), red.b(), (76.0 * fade) as u8),
-                );
-                painter.rect_stroke(
-                    shaken,
-                    cr,
-                    Stroke::new(
-                        (2.5 * (1.0 - p * 0.35)).max(1.0),
-                        Color32::from_rgba_unmultiplied(red.r(), red.g(), red.b(), (240.0 * fade) as u8),
-                    ),
-                    egui::StrokeKind::Outside,
-                );
-                // Crisp red X error badge at top-right corner
-                let br = (8.5 * app.bridge.viewport.zoom).clamp(6.0, 14.0);
-                let bc = Pos2::new(shaken.max.x - 2.0, shaken.min.y + 2.0);
+                let bc = Pos2::new(srect.center().x + shake_x, srect.center().y);
+                let br = (srect.width().min(srect.height()) * 0.22).clamp(9.0, 22.0);
                 let ba = (255.0 * (1.0 - p * 0.7)).round() as u8;
+                painter.circle_filled(bc, br * (1.35 + 0.45 * p), Color32::from_rgba_unmultiplied(220, 38, 38, (80.0 * fade) as u8));
                 painter.circle_filled(bc, br, Color32::from_rgba_unmultiplied(220, 38, 38, ba));
-                painter.circle_stroke(bc, br, Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(255, 255, 255, ba)));
+                painter.circle_stroke(bc, br, Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(255, 255, 255, ba)));
                 let xr = br * 0.44;
-                let xst = Stroke::new(1.8_f32, Color32::from_rgba_unmultiplied(255, 255, 255, ba));
+                let xst = Stroke::new((br * 0.20).clamp(1.8, 3.2), Color32::from_rgba_unmultiplied(255, 255, 255, ba));
                 painter.line_segment([Pos2::new(bc.x - xr, bc.y - xr), Pos2::new(bc.x + xr, bc.y + xr)], xst);
                 painter.line_segment([Pos2::new(bc.x + xr, bc.y - xr), Pos2::new(bc.x - xr, bc.y + xr)], xst);
             }
             NodeHitEffect::WarningAlert => {
-                // Amber warning flash + pulsing border + yellow ! triangle badge
-                let amber = Color32::from_rgb(245, 158, 11);
-                let dark_amber = Color32::from_rgb(217, 119, 6);
-                let expand = 2.0 + (p * std::f32::consts::PI).sin() * 5.0 * app.bridge.viewport.zoom.clamp(0.6, 1.8);
-                let wr = srect.expand(expand);
-                let cr = (node.style.corner_radius * app.bridge.viewport.zoom + 3.0).clamp(4.0, 22.0);
-                painter.rect_filled(
-                    wr,
-                    cr,
-                    Color32::from_rgba_unmultiplied(amber.r(), amber.g(), amber.b(), (64.0 * fade) as u8),
-                );
-                painter.rect_stroke(
-                    wr,
-                    cr,
-                    Stroke::new(
-                        (2.2 * (1.0 - p * 0.35)).max(1.0),
-                        Color32::from_rgba_unmultiplied(dark_amber.r(), dark_amber.g(), dark_amber.b(), (235.0 * fade) as u8),
-                    ),
-                    egui::StrokeKind::Outside,
-                );
-                // Crisp warning triangle ! badge at top-right corner
-                let br = (9.5 * app.bridge.viewport.zoom).clamp(7.0, 15.0);
-                let bc = Pos2::new(srect.max.x, srect.min.y);
+                // Centered pulsing warning triangle ! icon with soft circular halo (no square box)
+                let bc = srect.center();
+                let br = (srect.width().min(srect.height()) * 0.24).clamp(10.0, 24.0);
                 let ba = (255.0 * (1.0 - p * 0.65)).round() as u8;
+                painter.circle_filled(bc, br * (1.35 + 0.45 * p), Color32::from_rgba_unmultiplied(245, 158, 11, (76.0 * fade) as u8));
                 let tri = vec![
                     Pos2::new(bc.x, bc.y - br),
                     Pos2::new(bc.x + br * 0.95, bc.y + br * 0.72),
@@ -1644,14 +1599,14 @@ pub(super) fn draw_node_hit_effects(
                 painter.add(egui::Shape::convex_polygon(
                     tri,
                     Color32::from_rgba_unmultiplied(245, 158, 11, ba),
-                    Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(120, 53, 15, ba)),
+                    Stroke::new(1.4_f32, Color32::from_rgba_unmultiplied(120, 53, 15, ba)),
                 ));
                 let ex_col = Color32::from_rgba_unmultiplied(24, 24, 27, ba);
                 painter.line_segment(
                     [Pos2::new(bc.x, bc.y - br * 0.42), Pos2::new(bc.x, bc.y + br * 0.14)],
-                    Stroke::new(1.8_f32, ex_col),
+                    Stroke::new((br * 0.18).clamp(1.8, 3.0), ex_col),
                 );
-                painter.circle_filled(Pos2::new(bc.x, bc.y + br * 0.42), (br * 0.13).max(1.2), ex_col);
+                painter.circle_filled(Pos2::new(bc.x, bc.y + br * 0.42), (br * 0.13).max(1.4), ex_col);
             }
         }
     }
@@ -2012,12 +1967,24 @@ pub(super) fn draw_edge(
         }
     }
 
+    let arrow_color = if is_selected {
+        color
+    } else {
+        match &edge.animation {
+            EdgeAnimation::ErrorPacket { .. } => Color32::from_rgb(220, 38, 38),
+            EdgeAnimation::WarningIssue { .. } => Color32::from_rgb(217, 119, 6),
+            EdgeAnimation::NeonBeam { color: pcol, .. }
+            | EdgeAnimation::DataPackets { color: pcol, .. }
+            | EdgeAnimation::PulseParticles { color: pcol, .. } => to_color32(*pcol),
+            _ => color,
+        }
+    };
     if let Some((tip, prev)) = find_end_tangent(&screen_pts) {
         draw_arrowhead(
             painter,
             tip,
             prev,
-            color,
+            arrow_color,
             edge.arrow,
             app.bridge.viewport.zoom,
         );
@@ -2028,7 +1995,7 @@ pub(super) fn draw_edge(
                 painter,
                 tip,
                 next,
-                color,
+                arrow_color,
                 EdgeArrowStyle::OneWay,
                 app.bridge.viewport.zoom,
             );

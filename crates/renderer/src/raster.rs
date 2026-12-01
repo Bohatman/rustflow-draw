@@ -343,6 +343,16 @@ impl HeadlessFramebuffer {
                 }
             }
 
+            let arrow_color = match edge.animation {
+                EdgeAnimation::ErrorPacket { .. } => [220, 38, 38, 255],
+                EdgeAnimation::WarningIssue { .. } => [217, 119, 6, 255],
+                EdgeAnimation::NeonBeam { color: pcol, .. }
+                | EdgeAnimation::DataPackets { color: pcol, .. }
+                | EdgeAnimation::PulseParticles { color: pcol, .. } => {
+                    rgba_u8(pcol.r, pcol.g, pcol.b, 1.0)
+                }
+                _ => color,
+            };
             if !matches!(edge.arrow, EdgeArrowStyle::None) {
                 let tip = *screen_pts.last().unwrap();
                 if let Some(&prev) = screen_pts
@@ -354,7 +364,7 @@ impl HeadlessFramebuffer {
                     self.draw_arrow_styled(
                         tip,
                         prev,
-                        color,
+                        arrow_color,
                         edge.arrow,
                         (9.5 * vp.zoom).clamp(6.0, 15.0),
                     );
@@ -369,7 +379,7 @@ impl HeadlessFramebuffer {
                         self.draw_arrow_styled(
                             start_tip,
                             next,
-                            color,
+                            arrow_color,
                             EdgeArrowStyle::OneWay,
                             (9.5 * vp.zoom).clamp(6.0, 15.0),
                         );
@@ -935,23 +945,21 @@ impl HeadlessFramebuffer {
         if !matches!(node.style.status_effect, rustflow_core::NodeStatusEffect::None) {
             use rustflow_core::NodeStatusEffect;
             let blink = 0.35 + 0.65 * (time_seconds * 5.2).sin().abs();
-            let br_r = (8.5 * vp.zoom).round().clamp(5.0, 14.0) as i32;
-            let bx = (br.x - 2.0).round() as i32;
-            let by = (tl.y + 2.0).round() as i32;
+            let br_r = (w.min(h) * 0.22).round().clamp(8.0, 22.0) as i32;
+            let bx = cx.round() as i32;
+            let by = cy.round() as i32;
             match node.style.status_effect {
                 NodeStatusEffect::None => {}
                 NodeStatusEffect::ErrorBlink => {
-                    let red = [220, 38, 38, (235.0 * blink).round() as u8];
-                    self.stroke_rect_aa(tl.x as i32 - 2, tl.y as i32 - 2, br.x as i32 + 2, br.y as i32 + 2, red, 2);
+                    self.fill_circle_aa(bx, by, ((br_r as f32) * 1.45).round() as i32, [220, 38, 38, (72.0 * blink).round() as u8]);
                     self.fill_circle_aa(bx, by, br_r, [220, 38, 38, 255]);
                     let xr = br_r as f32 * 0.44;
                     self.draw_thick_line_aa(Point::new(bx as f32 - xr, by as f32 - xr), Point::new(bx as f32 + xr, by as f32 + xr), [255, 255, 255, 255], 2);
                     self.draw_thick_line_aa(Point::new(bx as f32 + xr, by as f32 - xr), Point::new(bx as f32 - xr, by as f32 + xr), [255, 255, 255, 255], 2);
                 }
                 NodeStatusEffect::WarningBlink => {
-                    let amber = [217, 119, 6, (230.0 * blink).round() as u8];
-                    self.stroke_rect_aa(tl.x as i32 - 2, tl.y as i32 - 2, br.x as i32 + 2, br.y as i32 + 2, amber, 2);
-                    let r = br_r as f32;
+                    self.fill_circle_aa(bx, by, ((br_r as f32) * 1.45).round() as i32, [245, 158, 11, (68.0 * blink).round() as u8]);
+                    let r = br_r as f32 * 1.12;
                     let tri = [
                         Point::new(bx as f32, by as f32 - r),
                         Point::new(bx as f32 + r * 0.94, by as f32 + r * 0.72),
@@ -959,7 +967,7 @@ impl HeadlessFramebuffer {
                     ];
                     self.fill_polygon(&tri, [245, 158, 11, 255]);
                     self.draw_thick_line_aa(Point::new(bx as f32, by as f32 - r * 0.40), Point::new(bx as f32, by as f32 + r * 0.14), [24, 24, 27, 255], 2);
-                    self.fill_circle_aa(bx, (by as f32 + r * 0.42).round() as i32, 1, [24, 24, 27, 255]);
+                    self.fill_circle_aa(bx, (by as f32 + r * 0.42).round() as i32, 2, [24, 24, 27, 255]);
                 }
             }
         }
