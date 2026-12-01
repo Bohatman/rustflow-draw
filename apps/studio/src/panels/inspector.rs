@@ -61,6 +61,166 @@ fn seg_btn(ui: &mut egui::Ui, selected: bool, label: &str, width: f32) -> egui::
     ui.add_sized([width, 24.0], btn)
 }
 
+#[derive(Clone, Copy)]
+enum AnimPreviewKind {
+    Static,
+    Ants,
+    Pulse,
+    Packets,
+    NeonBeam,
+    Error,
+    Issue,
+    HitGlow,
+    HitRipple,
+    HitBounce,
+    HitSpark,
+    HitError,
+    HitIssue,
+}
+
+fn anim_tile(
+    ui: &mut egui::Ui,
+    selected: bool,
+    label: &str,
+    tooltip: &str,
+    preview: AnimPreviewKind,
+    accent: Color32,
+    width: f32,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let painter = ui.painter();
+    let bg = if selected {
+        accent
+    } else if resp.hovered() {
+        Color32::from_rgb(235, 239, 248)
+    } else {
+        Color32::from_rgb(246, 247, 250)
+    };
+    let border = if selected {
+        accent
+    } else if resp.hovered() {
+        Color32::from_rgb(130, 142, 168)
+    } else {
+        Color32::from_rgb(186, 192, 206)
+    };
+    painter.rect_filled(rect, 4.0, bg);
+    painter.rect_stroke(rect, 4.0, Stroke::new(if selected { 1.4_f32 } else { 1.0_f32 }, border), egui::StrokeKind::Inside);
+
+    let fg = if selected { Color32::WHITE } else { accent };
+    let text_col = if selected { Color32::WHITE } else { Color32::from_rgb(24, 28, 38) };
+    let ic = egui::Pos2::new(rect.min.x + 15.0, rect.center().y);
+    let st = Stroke::new(1.6_f32, fg);
+
+    match preview {
+        AnimPreviewKind::Static => {
+            painter.line_segment([egui::Pos2::new(ic.x - 8.0, ic.y), egui::Pos2::new(ic.x + 8.0, ic.y)], st);
+        }
+        AnimPreviewKind::Ants => {
+            for dx in [-8.0_f32, -2.0, 4.0] {
+                painter.line_segment([egui::Pos2::new(ic.x + dx, ic.y), egui::Pos2::new(ic.x + dx + 3.5, ic.y)], st);
+            }
+        }
+        AnimPreviewKind::Pulse => {
+            painter.line_segment(
+                [egui::Pos2::new(ic.x - 8.0, ic.y), egui::Pos2::new(ic.x + 8.0, ic.y)],
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 110)),
+            );
+            for (dx, r) in [(-5.0_f32, 2.0_f32), (0.5, 2.7), (6.0, 2.0)] {
+                painter.circle_filled(egui::Pos2::new(ic.x + dx, ic.y), r, fg);
+            }
+        }
+        AnimPreviewKind::Packets => {
+            painter.line_segment(
+                [egui::Pos2::new(ic.x - 8.0, ic.y), egui::Pos2::new(ic.x + 8.0, ic.y)],
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 100)),
+            );
+            painter.line_segment([egui::Pos2::new(ic.x - 7.0, ic.y), egui::Pos2::new(ic.x - 2.0, ic.y)], Stroke::new(3.2_f32, fg));
+            painter.line_segment([egui::Pos2::new(ic.x + 1.5, ic.y), egui::Pos2::new(ic.x + 6.5, ic.y)], Stroke::new(3.2_f32, fg));
+        }
+        AnimPreviewKind::NeonBeam => {
+            painter.line_segment(
+                [egui::Pos2::new(ic.x - 8.0, ic.y), egui::Pos2::new(ic.x + 7.0, ic.y)],
+                Stroke::new(4.2_f32, Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 75)),
+            );
+            painter.line_segment([egui::Pos2::new(ic.x - 6.0, ic.y), egui::Pos2::new(ic.x + 6.5, ic.y)], Stroke::new(1.8_f32, fg));
+            painter.circle_filled(egui::Pos2::new(ic.x + 6.5, ic.y), 2.2, if selected { Color32::WHITE } else { fg });
+        }
+        AnimPreviewKind::Error => {
+            painter.line_segment([egui::Pos2::new(ic.x - 8.0, ic.y), egui::Pos2::new(ic.x - 5.0, ic.y)], Stroke::new(1.3_f32, fg));
+            painter.line_segment([egui::Pos2::new(ic.x + 5.0, ic.y), egui::Pos2::new(ic.x + 8.0, ic.y)], Stroke::new(1.3_f32, fg));
+            painter.circle_filled(ic, 5.2, fg);
+            let xcol = if selected { accent } else { Color32::WHITE };
+            painter.line_segment([egui::Pos2::new(ic.x - 2.3, ic.y - 2.3), egui::Pos2::new(ic.x + 2.3, ic.y + 2.3)], Stroke::new(1.4_f32, xcol));
+            painter.line_segment([egui::Pos2::new(ic.x + 2.3, ic.y - 2.3), egui::Pos2::new(ic.x - 2.3, ic.y + 2.3)], Stroke::new(1.4_f32, xcol));
+        }
+        AnimPreviewKind::Issue => {
+            let tri = vec![
+                egui::Pos2::new(ic.x, ic.y - 5.8),
+                egui::Pos2::new(ic.x + 5.6, ic.y + 4.4),
+                egui::Pos2::new(ic.x - 5.6, ic.y + 4.4),
+            ];
+            painter.add(egui::Shape::convex_polygon(tri, fg, Stroke::NONE));
+            let ex = if selected { accent } else { Color32::from_rgb(24, 24, 27) };
+            painter.line_segment([egui::Pos2::new(ic.x, ic.y - 2.4), egui::Pos2::new(ic.x, ic.y + 0.9)], Stroke::new(1.4_f32, ex));
+            painter.circle_filled(egui::Pos2::new(ic.x, ic.y + 2.7), 0.9, ex);
+        }
+        AnimPreviewKind::HitGlow => {
+            let r = egui::Rect::from_center_size(ic, Vec2::splat(11.0));
+            painter.rect_filled(r.expand(2.2), 3.0, Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 65));
+            painter.rect_stroke(r, 2.0, Stroke::new(1.4_f32, fg), egui::StrokeKind::Inside);
+        }
+        AnimPreviewKind::HitRipple => {
+            painter.circle_stroke(ic, 6.2, Stroke::new(1.1_f32, Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 130)));
+            painter.circle_stroke(ic, 3.3, Stroke::new(1.5_f32, fg));
+        }
+        AnimPreviewKind::HitBounce => {
+            let r = egui::Rect::from_center_size(ic, Vec2::splat(9.5));
+            painter.rect_stroke(r, 2.0, Stroke::new(1.5_f32, fg), egui::StrokeKind::Inside);
+            painter.rect_stroke(r.expand(2.8), 3.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 120)), egui::StrokeKind::Outside);
+        }
+        AnimPreviewKind::HitSpark => {
+            for k in 0..6 {
+                let a = (k as f32) * std::f32::consts::TAU / 6.0;
+                painter.line_segment(
+                    [egui::Pos2::new(ic.x + a.cos() * 2.2, ic.y + a.sin() * 2.2), egui::Pos2::new(ic.x + a.cos() * 6.5, ic.y + a.sin() * 6.5)],
+                    Stroke::new(1.3_f32, fg),
+                );
+            }
+            painter.circle_filled(ic, 1.8, fg);
+        }
+        AnimPreviewKind::HitError => {
+            painter.circle_filled(ic, 5.4, fg);
+            let xcol = if selected { accent } else { Color32::WHITE };
+            painter.line_segment([egui::Pos2::new(ic.x - 2.3, ic.y - 2.3), egui::Pos2::new(ic.x + 2.3, ic.y + 2.3)], Stroke::new(1.4_f32, xcol));
+            painter.line_segment([egui::Pos2::new(ic.x + 2.3, ic.y - 2.3), egui::Pos2::new(ic.x - 2.3, ic.y + 2.3)], Stroke::new(1.4_f32, xcol));
+        }
+        AnimPreviewKind::HitIssue => {
+            let tri = vec![
+                egui::Pos2::new(ic.x, ic.y - 5.6),
+                egui::Pos2::new(ic.x + 5.5, ic.y + 4.4),
+                egui::Pos2::new(ic.x - 5.5, ic.y + 4.4),
+            ];
+            painter.add(egui::Shape::convex_polygon(tri, fg, Stroke::NONE));
+            let ex = if selected { accent } else { Color32::from_rgb(24, 24, 27) };
+            painter.line_segment([egui::Pos2::new(ic.x, ic.y - 2.3), egui::Pos2::new(ic.x, ic.y + 0.9)], Stroke::new(1.4_f32, ex));
+            painter.circle_filled(egui::Pos2::new(ic.x, ic.y + 2.7), 0.9, ex);
+        }
+    }
+
+    painter.text(
+        egui::Pos2::new(rect.min.x + 29.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(11.0),
+        text_col,
+    );
+
+    resp.on_hover_text(tooltip)
+}
+
 pub fn render_inspector_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
     if !app.show_inspector {
         return;
@@ -447,7 +607,13 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
 
             inspector_card(ui, "Flow Animation", |ui| {
                 let gap = ui.spacing().item_spacing.x;
-                let bw = ((ui.available_width() - gap * 2.0) / 3.0).floor().max(52.0);
+                let full_w = ui.available_width().floor().max(120.0);
+                let bw2 = ((full_w - gap) / 2.0).floor().max(64.0);
+                let flow_accent = Color32::from_rgb(29, 78, 216);
+                let err_accent = Color32::from_rgb(220, 38, 38);
+                let warn_accent = Color32::from_rgb(217, 119, 6);
+                let muted_accent = Color32::from_rgb(71, 85, 105);
+
                 let is_none = matches!(edge.animation, EdgeAnimation::None);
                 let is_ants = matches!(edge.animation, EdgeAnimation::MarchingAnts { .. });
                 let is_pulse = matches!(edge.animation, EdgeAnimation::PulseParticles { .. });
@@ -455,12 +621,36 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                 let is_beam = matches!(edge.animation, EdgeAnimation::NeonBeam { .. });
                 let is_error = matches!(edge.animation, EdgeAnimation::ErrorPacket { .. });
                 let is_issue = matches!(edge.animation, EdgeAnimation::WarningIssue { .. });
+
+                if anim_tile(
+                    ui,
+                    is_none,
+                    "Static (No Flow)",
+                    "Plain static connector with no flow animation",
+                    AnimPreviewKind::Static,
+                    muted_accent,
+                    full_w,
+                )
+                .clicked()
+                {
+                    edge.animation = EdgeAnimation::None;
+                    changed = true;
+                }
+
+                ui.add_space(4.0);
+                ui.label(RichText::new("DATA FLOW").size(9.5).strong().color(Color32::from_rgb(95, 104, 122)));
                 ui.horizontal(|ui| {
-                    if seg_btn(ui, is_none, "Static", bw).clicked() {
-                        edge.animation = EdgeAnimation::None;
-                        changed = true;
-                    }
-                    if seg_btn(ui, is_ants, "Ants", bw).clicked() {
+                    if anim_tile(
+                        ui,
+                        is_ants,
+                        "Ants",
+                        "Classic marching dashed line flow",
+                        AnimPreviewKind::Ants,
+                        flow_accent,
+                        bw2,
+                    )
+                    .clicked()
+                    {
                         edge.animation = EdgeAnimation::MarchingAnts {
                             speed: 45.0,
                             dash_length: 8.0,
@@ -469,7 +659,17 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         };
                         changed = true;
                     }
-                    if seg_btn(ui, is_pulse, "Pulse", bw).clicked() {
+                    if anim_tile(
+                        ui,
+                        is_pulse,
+                        "Pulse",
+                        "Glowing particles flowing along the line",
+                        AnimPreviewKind::Pulse,
+                        flow_accent,
+                        bw2,
+                    )
+                    .clicked()
+                    {
                         edge.animation = EdgeAnimation::PulseParticles {
                             speed: 65.0,
                             particle_count: 3,
@@ -480,8 +680,17 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                     }
                 });
                 ui.horizontal(|ui| {
-                    let bw2 = ((ui.available_width() - gap) / 2.0).floor().max(64.0);
-                    if seg_btn(ui, is_packets, "Packets", bw2).clicked() {
+                    if anim_tile(
+                        ui,
+                        is_packets,
+                        "Packets",
+                        "Segmented data packets with bright tips",
+                        AnimPreviewKind::Packets,
+                        flow_accent,
+                        bw2,
+                    )
+                    .clicked()
+                    {
                         edge.animation = EdgeAnimation::DataPackets {
                             speed: 58.0,
                             packet_count: 3,
@@ -489,7 +698,17 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         };
                         changed = true;
                     }
-                    if seg_btn(ui, is_beam, "Neon Beam", bw2).clicked() {
+                    if anim_tile(
+                        ui,
+                        is_beam,
+                        "Neon Beam",
+                        "High-speed glowing laser beam streak",
+                        AnimPreviewKind::NeonBeam,
+                        flow_accent,
+                        bw2,
+                    )
+                    .clicked()
+                    {
                         edge.animation = EdgeAnimation::NeonBeam {
                             speed: 78.0,
                             beam_length: 0.22,
@@ -498,9 +717,21 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         changed = true;
                     }
                 });
+
+                ui.add_space(4.0);
+                ui.label(RichText::new("STATUS / ALERT").size(9.5).strong().color(Color32::from_rgb(95, 104, 122)));
                 ui.horizontal(|ui| {
-                    let bw2 = ((ui.available_width() - gap) / 2.0).floor().max(64.0);
-                    if seg_btn(ui, is_error, "Error", bw2).clicked() {
+                    if anim_tile(
+                        ui,
+                        is_error,
+                        "Error",
+                        "Static broken red line + auto-enables Error badge on target",
+                        AnimPreviewKind::Error,
+                        err_accent,
+                        bw2,
+                    )
+                    .clicked()
+                    {
                         edge.animation = EdgeAnimation::ErrorPacket {
                             speed: 55.0,
                             packet_count: 3,
@@ -508,7 +739,17 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         edge.hit_effect = rustflow_core::NodeHitEffect::ErrorShake;
                         changed = true;
                     }
-                    if seg_btn(ui, is_issue, "Issue", bw2).clicked() {
+                    if anim_tile(
+                        ui,
+                        is_issue,
+                        "Issue",
+                        "Stuttered amber warning flow + auto-enables Issue badge on target",
+                        AnimPreviewKind::Issue,
+                        warn_accent,
+                        bw2,
+                    )
+                    .clicked()
+                    {
                         edge.animation = EdgeAnimation::WarningIssue {
                             speed: 42.0,
                             packet_count: 2,
@@ -517,25 +758,142 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         changed = true;
                     }
                 });
+
+                // Inline live tuning controls for the active animation
+                match &mut edge.animation {
+                    EdgeAnimation::None => {}
+                    EdgeAnimation::MarchingAnts { speed, reverse, .. } => {
+                        ui.add_space(4.0);
+                        ui.separator();
+                        if ui.add(egui::Slider::new(speed, 15.0..=120.0).text("Speed")).changed() {
+                            changed = true;
+                        }
+                        if ui.checkbox(reverse, "Reverse Direction").changed() {
+                            changed = true;
+                        }
+                    }
+                    EdgeAnimation::PulseParticles { speed, particle_count, color, .. } => {
+                        ui.add_space(4.0);
+                        ui.separator();
+                        if ui.add(egui::Slider::new(speed, 20.0..=140.0).text("Speed")).changed() {
+                            changed = true;
+                        }
+                        if ui.add(egui::Slider::new(particle_count, 1..=8).text("Count")).changed() {
+                            changed = true;
+                        }
+                        ui.horizontal(|ui| {
+                            ui.label("Color");
+                            let mut c = to_color32(*color);
+                            if ui.color_edit_button_srgba(&mut c).changed() {
+                                *color = from_color32(c);
+                                changed = true;
+                            }
+                        });
+                    }
+                    EdgeAnimation::DataPackets { speed, packet_count, color } => {
+                        ui.add_space(4.0);
+                        ui.separator();
+                        if ui.add(egui::Slider::new(speed, 20.0..=140.0).text("Speed")).changed() {
+                            changed = true;
+                        }
+                        if ui.add(egui::Slider::new(packet_count, 1..=8).text("Packets")).changed() {
+                            changed = true;
+                        }
+                        ui.horizontal(|ui| {
+                            ui.label("Color");
+                            let mut c = to_color32(*color);
+                            if ui.color_edit_button_srgba(&mut c).changed() {
+                                *color = from_color32(c);
+                                changed = true;
+                            }
+                        });
+                    }
+                    EdgeAnimation::NeonBeam { speed, beam_length, color } => {
+                        ui.add_space(4.0);
+                        ui.separator();
+                        if ui.add(egui::Slider::new(speed, 25.0..=160.0).text("Speed")).changed() {
+                            changed = true;
+                        }
+                        if ui.add(egui::Slider::new(beam_length, 0.10..=0.45).text("Length")).changed() {
+                            changed = true;
+                        }
+                        ui.horizontal(|ui| {
+                            ui.label("Color");
+                            let mut c = to_color32(*color);
+                            if ui.color_edit_button_srgba(&mut c).changed() {
+                                *color = from_color32(c);
+                                changed = true;
+                            }
+                        });
+                    }
+                    EdgeAnimation::ErrorPacket { .. } => {
+                        ui.add_space(3.0);
+                        ui.label(
+                            RichText::new("Broken static red link — target shows persistent Error badge")
+                                .size(10.0)
+                                .color(Color32::from_rgb(185, 28, 28)),
+                        );
+                    }
+                    EdgeAnimation::WarningIssue { speed, packet_count } => {
+                        ui.add_space(4.0);
+                        ui.separator();
+                        if ui.add(egui::Slider::new(speed, 15.0..=100.0).text("Speed")).changed() {
+                            changed = true;
+                        }
+                        if ui.add(egui::Slider::new(packet_count, 1..=6).text("Count")).changed() {
+                            changed = true;
+                        }
+                    }
+                }
             });
 
-            inspector_card(ui, "Symbol Hit Effect (Optional)", |ui| {
+            inspector_card(ui, "Symbol Hit Effect", |ui| {
                 use rustflow_core::NodeHitEffect;
                 let gap = ui.spacing().item_spacing.x;
-                let bw = ((ui.available_width() - gap * 2.0) / 3.0).floor().max(52.0);
+                let full_w = ui.available_width().floor().max(120.0);
+                let bw2 = ((full_w - gap) / 2.0).floor().max(64.0);
+                let hit_accent = Color32::from_rgb(29, 78, 216);
+                let err_accent = Color32::from_rgb(220, 38, 38);
+                let warn_accent = Color32::from_rgb(217, 119, 6);
+                let muted_accent = Color32::from_rgb(71, 85, 105);
+
+                if matches!(edge.animation, EdgeAnimation::None) {
+                    ui.label(
+                        RichText::new("Select a Flow Animation above to trigger hit effects.")
+                            .size(10.0)
+                            .weak(),
+                    );
+                    ui.add_space(3.0);
+                }
+
+                if anim_tile(
+                    ui,
+                    edge.hit_effect == NodeHitEffect::None,
+                    "None (Off)",
+                    "No effect when flow reaches the target symbol",
+                    AnimPreviewKind::Static,
+                    muted_accent,
+                    full_w,
+                )
+                .clicked()
+                {
+                    edge.hit_effect = NodeHitEffect::None;
+                    changed = true;
+                }
+
+                ui.add_space(3.0);
                 let effects = [
-                    ("None", NodeHitEffect::None),
-                    ("Glow", NodeHitEffect::PulseGlow),
-                    ("Ripple", NodeHitEffect::RippleRing),
-                    ("Bounce", NodeHitEffect::Bounce),
-                    ("Spark", NodeHitEffect::SparkBurst),
-                    ("Error", NodeHitEffect::ErrorShake),
-                    ("Issue", NodeHitEffect::WarningAlert),
+                    ("Glow", "Soft outer glow flash on impact", NodeHitEffect::PulseGlow, AnimPreviewKind::HitGlow, hit_accent),
+                    ("Ripple", "Expanding concentric rings on impact", NodeHitEffect::RippleRing, AnimPreviewKind::HitRipple, hit_accent),
+                    ("Bounce", "Border pop/bounce pulse on impact", NodeHitEffect::Bounce, AnimPreviewKind::HitBounce, hit_accent),
+                    ("Spark", "Spark burst at the connection port", NodeHitEffect::SparkBurst, AnimPreviewKind::HitSpark, hit_accent),
+                    ("Error", "Persistent red X badge on top-right corner", NodeHitEffect::ErrorShake, AnimPreviewKind::HitError, err_accent),
+                    ("Issue", "Persistent amber ! badge on top-right corner", NodeHitEffect::WarningAlert, AnimPreviewKind::HitIssue, warn_accent),
                 ];
-                for chunk in effects.chunks(3) {
+                for chunk in effects.chunks(2) {
                     ui.horizontal(|ui| {
-                        for &(lbl, eff) in chunk {
-                            if seg_btn(ui, edge.hit_effect == eff, lbl, bw).clicked() {
+                        for &(lbl, tip, eff, prev, col) in chunk {
+                            if anim_tile(ui, edge.hit_effect == eff, lbl, tip, prev, col, bw2).clicked() {
                                 edge.hit_effect = eff;
                                 changed = true;
                             }
@@ -675,22 +1033,57 @@ fn render_text_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                 changed = true;
             }
             ui.add_space(4.0);
-            ui.label("Status Blink");
-            ui.horizontal(|ui| {
+            ui.label(RichText::new("STATUS BADGE (BLINK)").size(9.5).strong().color(Color32::from_rgb(95, 104, 122)));
+            {
                 use rustflow_core::NodeStatusEffect;
                 let gap = ui.spacing().item_spacing.x;
-                let bw = ((ui.available_width() - gap * 2.0) / 3.0).floor().max(48.0);
-                for (lbl, st) in [
-                    ("None", NodeStatusEffect::None),
-                    ("Error", NodeStatusEffect::ErrorBlink),
-                    ("Warning", NodeStatusEffect::WarningBlink),
-                ] {
-                    if seg_btn(ui, node.style.status_effect == st, lbl, bw).clicked() {
-                        node.style.status_effect = st;
+                let full_w = ui.available_width().floor().max(120.0);
+                let bw2 = ((full_w - gap) / 2.0).floor().max(64.0);
+                if anim_tile(
+                    ui,
+                    node.style.status_effect == NodeStatusEffect::None,
+                    "None (Normal)",
+                    "No status badge on this symbol",
+                    AnimPreviewKind::Static,
+                    Color32::from_rgb(71, 85, 105),
+                    full_w,
+                )
+                .clicked()
+                {
+                    node.style.status_effect = NodeStatusEffect::None;
+                    changed = true;
+                }
+                ui.horizontal(|ui| {
+                    if anim_tile(
+                        ui,
+                        node.style.status_effect == NodeStatusEffect::ErrorBlink,
+                        "Error",
+                        "Persistent pulsing red X badge on top-right corner",
+                        AnimPreviewKind::HitError,
+                        Color32::from_rgb(220, 38, 38),
+                        bw2,
+                    )
+                    .clicked()
+                    {
+                        node.style.status_effect = NodeStatusEffect::ErrorBlink;
                         changed = true;
                     }
-                }
-            });
+                    if anim_tile(
+                        ui,
+                        node.style.status_effect == NodeStatusEffect::WarningBlink,
+                        "Warning",
+                        "Persistent pulsing amber ! badge on top-right corner",
+                        AnimPreviewKind::HitIssue,
+                        Color32::from_rgb(217, 119, 6),
+                        bw2,
+                    )
+                    .clicked()
+                    {
+                        node.style.status_effect = NodeStatusEffect::WarningBlink;
+                        changed = true;
+                    }
+                });
+            }
             ui.horizontal(|ui| {
                 ui.label("Text Color");
                 let mut c = to_color32(node.text_style.color);
