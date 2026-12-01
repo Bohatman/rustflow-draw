@@ -231,7 +231,7 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
     }
 
     if !pending_hits.is_empty() {
-        draw_node_hit_effects(&painter, canvas_rect, app, &pending_hits);
+        draw_node_hit_effects(&painter, canvas_rect, app, &pending_hits, now_f32);
     }
 
     if app.dragging_nodes && !app.active_guides.is_empty() {

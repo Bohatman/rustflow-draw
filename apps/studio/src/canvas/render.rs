@@ -1162,8 +1162,8 @@ pub(super) fn draw_node(
         let phase = (node.id.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as f32 / (u32::MAX as f32) * 6.0;
         let pulse = (now_sec * 5.2 + phase).sin().abs();
         let corner_pos = symbol_top_right_corner(srect, node, app.bridge.viewport.zoom);
-        let base_r = (srect.width().min(srect.height()) * 0.16).clamp(7.5, 14.0);
-        let br = base_r * (0.94 + 0.14 * pulse);
+        let base_r = (srect.width().min(srect.height()) * 0.105).clamp(5.0, 9.0);
+        let br = base_r * (0.94 + 0.12 * pulse);
         // Badge stays fully opaque (never disappears); outer halo & scale pulse smoothly
         match node.style.status_effect {
             NodeStatusEffect::None => {}
@@ -1171,13 +1171,13 @@ pub(super) fn draw_node(
                 let red = Color32::from_rgb(220, 38, 38);
                 painter.circle_filled(
                     corner_pos,
-                    base_r * (1.25 + 0.55 * pulse),
-                    Color32::from_rgba_unmultiplied(red.r(), red.g(), red.b(), (40.0 + 75.0 * pulse) as u8),
+                    base_r * (1.22 + 0.38 * pulse),
+                    Color32::from_rgba_unmultiplied(red.r(), red.g(), red.b(), (45.0 + 80.0 * pulse) as u8),
                 );
                 painter.circle_filled(corner_pos, br, red);
-                painter.circle_stroke(corner_pos, br, Stroke::new(1.4_f32, Color32::WHITE));
-                let xr = br * 0.44;
-                let xst = Stroke::new((br * 0.20).clamp(1.6, 2.8), Color32::WHITE);
+                painter.circle_stroke(corner_pos, br, Stroke::new(1.1_f32, Color32::WHITE));
+                let xr = br * 0.42;
+                let xst = Stroke::new((br * 0.22).clamp(1.2, 2.0), Color32::WHITE);
                 painter.line_segment([Pos2::new(corner_pos.x - xr, corner_pos.y - xr), Pos2::new(corner_pos.x + xr, corner_pos.y + xr)], xst);
                 painter.line_segment([Pos2::new(corner_pos.x + xr, corner_pos.y - xr), Pos2::new(corner_pos.x - xr, corner_pos.y + xr)], xst);
             }
@@ -1185,8 +1185,8 @@ pub(super) fn draw_node(
                 let amber = Color32::from_rgb(245, 158, 11);
                 painter.circle_filled(
                     corner_pos,
-                    base_r * (1.25 + 0.55 * pulse),
-                    Color32::from_rgba_unmultiplied(amber.r(), amber.g(), amber.b(), (38.0 + 72.0 * pulse) as u8),
+                    base_r * (1.22 + 0.38 * pulse),
+                    Color32::from_rgba_unmultiplied(amber.r(), amber.g(), amber.b(), (42.0 + 78.0 * pulse) as u8),
                 );
                 let tr = br * 1.12;
                 let tri = vec![
@@ -1197,14 +1197,14 @@ pub(super) fn draw_node(
                 painter.add(egui::Shape::convex_polygon(
                     tri,
                     amber,
-                    Stroke::new(1.3_f32, Color32::from_rgb(120, 53, 15)),
+                    Stroke::new(1.0_f32, Color32::from_rgb(120, 53, 15)),
                 ));
                 let ex_col = Color32::from_rgb(24, 24, 27);
                 painter.line_segment(
                     [Pos2::new(corner_pos.x, corner_pos.y - tr * 0.40), Pos2::new(corner_pos.x, corner_pos.y + tr * 0.14)],
-                    Stroke::new((tr * 0.18).clamp(1.6, 2.6), ex_col),
+                    Stroke::new((tr * 0.20).clamp(1.2, 1.9), ex_col),
                 );
-                painter.circle_filled(Pos2::new(corner_pos.x, corner_pos.y + tr * 0.42), (tr * 0.13).max(1.3), ex_col);
+                painter.circle_filled(Pos2::new(corner_pos.x, corner_pos.y + tr * 0.42), (tr * 0.13).max(1.0), ex_col);
             }
         }
     }
@@ -1470,17 +1470,24 @@ fn symbol_top_right_corner(srect: EguiRect, node: &Node, zoom: f32) -> Pos2 {
         let icon_sz = (srect.width().min(srect.height() * if has_body { 0.50 } else { 0.68 }))
             .clamp(22.0, 72.0);
         let iy = srect.min.y + (4.0 * zoom).clamp(2.0, 8.0);
-        Pos2::new(srect.center().x + icon_sz * 0.46, iy + icon_sz * 0.08)
+        Pos2::new(srect.center().x + icon_sz * 0.44, iy + icon_sz * 0.06)
     } else {
-        Pos2::new(srect.max.x - 4.0, srect.min.y + 4.0)
+        Pos2::new(srect.max.x - 3.0, srect.min.y + 3.0)
     }
+}
+
+fn is_persistent_corner_hit(effect: rustflow_core::NodeHitEffect) -> bool {
+    matches!(
+        effect,
+        rustflow_core::NodeHitEffect::ErrorShake | rustflow_core::NodeHitEffect::WarningAlert
+    )
 }
 
 pub(super) struct PendingHitEffect {
     pub target_node: NodeId,
     pub effect: rustflow_core::NodeHitEffect,
     pub color: Color32,
-    /// `0.0` at exact impact, `1.0` when faded out.
+    /// `0.0` at exact impact, `1.0` when faded out / resting.
     pub progress: f32,
     pub impact_pos: Pos2,
 }
@@ -1490,6 +1497,7 @@ pub(super) fn draw_node_hit_effects(
     canvas_rect: EguiRect,
     app: &BohatDrawApp,
     hits: &[PendingHitEffect],
+    now_sec: f32,
 ) {
     use rustflow_core::{NodeHitEffect, NodeStatusEffect};
     use std::collections::HashMap;
@@ -1606,37 +1614,43 @@ pub(super) fn draw_node_hit_effects(
                 );
             }
             NodeHitEffect::ErrorShake => {
-                // Top-right corner shaking red X icon (never disappears while active; stacks neatly if multiple)
+                // Compact top-right corner red X icon (always visible & pulsing; shakes on impact; stacks neatly if multiple)
                 let slot = corner_slots
                     .entry(hit.target_node)
                     .or_insert_with(|| if !matches!(node.style.status_effect, NodeStatusEffect::None) { 1 } else { 0 });
                 let slot_idx = *slot;
                 *slot += 1;
-                let base_r = (srect.width().min(srect.height()) * 0.16).clamp(7.5, 14.0);
+                let phase = (node.id.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as f32 / (u32::MAX as f32) * 6.0;
+                let idle_pulse = (now_sec * 5.2 + phase).sin().abs();
+                let pulse = (idle_pulse * 0.65 + fade * 0.35).clamp(0.0, 1.0);
+                let base_r = (srect.width().min(srect.height()) * 0.105).clamp(5.0, 9.0);
                 let base_corner = symbol_top_right_corner(srect, node, app.bridge.viewport.zoom);
-                let shake_x = (p * std::f32::consts::TAU * 3.0).sin() * 3.5 * (1.0 - p) * app.bridge.viewport.zoom.clamp(0.6, 1.8);
-                let bc = Pos2::new(base_corner.x - slot_idx as f32 * (base_r * 2.25) + shake_x, base_corner.y);
-                let br = base_r * (0.95 + 0.15 * (1.0 - p));
-                painter.circle_filled(bc, base_r * (1.30 + 0.50 * (1.0 - p)), Color32::from_rgba_unmultiplied(220, 38, 38, (45.0 + 75.0 * fade) as u8));
+                let shake_x = (p * std::f32::consts::TAU * 3.0).sin() * 2.5 * (1.0 - p) * app.bridge.viewport.zoom.clamp(0.6, 1.8);
+                let bc = Pos2::new(base_corner.x - slot_idx as f32 * (base_r * 2.35) + shake_x, base_corner.y);
+                let br = base_r * (0.94 + 0.12 * pulse);
+                painter.circle_filled(bc, base_r * (1.22 + 0.38 * pulse), Color32::from_rgba_unmultiplied(220, 38, 38, (45.0 + 80.0 * pulse) as u8));
                 painter.circle_filled(bc, br, Color32::from_rgb(220, 38, 38));
-                painter.circle_stroke(bc, br, Stroke::new(1.4_f32, Color32::WHITE));
-                let xr = br * 0.44;
-                let xst = Stroke::new((br * 0.20).clamp(1.6, 2.8), Color32::WHITE);
+                painter.circle_stroke(bc, br, Stroke::new(1.1_f32, Color32::WHITE));
+                let xr = br * 0.42;
+                let xst = Stroke::new((br * 0.22).clamp(1.2, 2.0), Color32::WHITE);
                 painter.line_segment([Pos2::new(bc.x - xr, bc.y - xr), Pos2::new(bc.x + xr, bc.y + xr)], xst);
                 painter.line_segment([Pos2::new(bc.x + xr, bc.y - xr), Pos2::new(bc.x - xr, bc.y + xr)], xst);
             }
             NodeHitEffect::WarningAlert => {
-                // Top-right corner pulsing warning ! icon (never disappears while active; stacks neatly if multiple)
+                // Compact top-right corner pulsing warning ! icon (always visible & pulsing; boosts on impact; stacks neatly if multiple)
                 let slot = corner_slots
                     .entry(hit.target_node)
                     .or_insert_with(|| if !matches!(node.style.status_effect, NodeStatusEffect::None) { 1 } else { 0 });
                 let slot_idx = *slot;
                 *slot += 1;
-                let base_r = (srect.width().min(srect.height()) * 0.16).clamp(7.5, 14.0);
+                let phase = (node.id.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as f32 / (u32::MAX as f32) * 6.0;
+                let idle_pulse = (now_sec * 5.2 + phase).sin().abs();
+                let pulse = (idle_pulse * 0.65 + fade * 0.35).clamp(0.0, 1.0);
+                let base_r = (srect.width().min(srect.height()) * 0.105).clamp(5.0, 9.0);
                 let base_corner = symbol_top_right_corner(srect, node, app.bridge.viewport.zoom);
-                let bc = Pos2::new(base_corner.x - slot_idx as f32 * (base_r * 2.25), base_corner.y);
-                let br = base_r * (0.95 + 0.15 * (1.0 - p)) * 1.12;
-                painter.circle_filled(bc, base_r * (1.30 + 0.50 * (1.0 - p)), Color32::from_rgba_unmultiplied(245, 158, 11, (42.0 + 72.0 * fade) as u8));
+                let bc = Pos2::new(base_corner.x - slot_idx as f32 * (base_r * 2.35), base_corner.y);
+                let br = base_r * (0.94 + 0.12 * pulse) * 1.12;
+                painter.circle_filled(bc, base_r * (1.22 + 0.38 * pulse), Color32::from_rgba_unmultiplied(245, 158, 11, (42.0 + 78.0 * pulse) as u8));
                 let tri = vec![
                     Pos2::new(bc.x, bc.y - br),
                     Pos2::new(bc.x + br * 0.94, bc.y + br * 0.72),
@@ -1645,14 +1659,14 @@ pub(super) fn draw_node_hit_effects(
                 painter.add(egui::Shape::convex_polygon(
                     tri,
                     Color32::from_rgb(245, 158, 11),
-                    Stroke::new(1.3_f32, Color32::from_rgb(120, 53, 15)),
+                    Stroke::new(1.0_f32, Color32::from_rgb(120, 53, 15)),
                 ));
                 let ex_col = Color32::from_rgb(24, 24, 27);
                 painter.line_segment(
                     [Pos2::new(bc.x, bc.y - br * 0.40), Pos2::new(bc.x, bc.y + br * 0.14)],
-                    Stroke::new((br * 0.18).clamp(1.6, 2.6), ex_col),
+                    Stroke::new((br * 0.20).clamp(1.2, 1.9), ex_col),
                 );
-                painter.circle_filled(Pos2::new(bc.x, bc.y + br * 0.42), (br * 0.13).max(1.3), ex_col);
+                painter.circle_filled(Pos2::new(bc.x, bc.y + br * 0.42), (br * 0.13).max(1.0), ex_col);
             }
         }
     }
@@ -2010,6 +2024,20 @@ pub(super) fn draw_edge(
         }
         EdgeAnimation::None => {
             draw_stroked_polyline(painter, &screen_pts, stroke, BorderStyle::Solid, 0.0);
+        }
+    }
+
+    // Keep ErrorShake / WarningAlert corner badges permanently visible while the edge animation is active
+    // (between packet hits, progress=1.0 keeps the badge alive with a gentle halo pulse; on impact, progress<1.0 wins).
+    if is_animated && is_persistent_corner_hit(edge.hit_effect) {
+        if let Some(&impact_pos) = screen_pts.last() {
+            pending_hits.push(PendingHitEffect {
+                target_node: edge.target_node,
+                effect: edge.hit_effect,
+                color,
+                progress: 1.0,
+                impact_pos,
+            });
         }
     }
 

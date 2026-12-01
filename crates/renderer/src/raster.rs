@@ -945,26 +945,26 @@ impl HeadlessFramebuffer {
         if !matches!(node.style.status_effect, rustflow_core::NodeStatusEffect::None) {
             use rustflow_core::NodeStatusEffect;
             let pulse = (time_seconds * 5.2).sin().abs();
-            let br_r = (w.min(h) * 0.16).round().clamp(7.0, 14.0) as i32;
+            let br_r = (w.min(h) * 0.105).round().clamp(5.0, 9.0) as i32;
             let (bx, by) = if node.icon.is_some() {
                 let has_body = !node.body.trim().is_empty();
                 let icon_sz = (w.min(h * if has_body { 0.50 } else { 0.68 })).clamp(22.0, 144.0);
                 let iy = tl.y + (4.0 * vp.zoom).clamp(2.0, 16.0);
-                ((cx + icon_sz * 0.46).round() as i32, (iy + icon_sz * 0.08).round() as i32)
+                ((cx + icon_sz * 0.44).round() as i32, (iy + icon_sz * 0.06).round() as i32)
             } else {
-                ((br.x - 4.0).round() as i32, (tl.y + 4.0).round() as i32)
+                ((br.x - 3.0).round() as i32, (tl.y + 3.0).round() as i32)
             };
             match node.style.status_effect {
                 NodeStatusEffect::None => {}
                 NodeStatusEffect::ErrorBlink => {
-                    self.fill_circle_aa(bx, by, ((br_r as f32) * (1.25 + 0.45 * pulse)).round() as i32, [220, 38, 38, (45.0 + 70.0 * pulse).round() as u8]);
+                    self.fill_circle_aa(bx, by, ((br_r as f32) * (1.22 + 0.38 * pulse)).round() as i32, [220, 38, 38, (45.0 + 80.0 * pulse).round() as u8]);
                     self.fill_circle_aa(bx, by, br_r, [220, 38, 38, 255]);
-                    let xr = br_r as f32 * 0.44;
-                    self.draw_thick_line_aa(Point::new(bx as f32 - xr, by as f32 - xr), Point::new(bx as f32 + xr, by as f32 + xr), [255, 255, 255, 255], 2);
-                    self.draw_thick_line_aa(Point::new(bx as f32 + xr, by as f32 - xr), Point::new(bx as f32 - xr, by as f32 + xr), [255, 255, 255, 255], 2);
+                    let xr = br_r as f32 * 0.42;
+                    self.draw_thick_line_aa(Point::new(bx as f32 - xr, by as f32 - xr), Point::new(bx as f32 + xr, by as f32 + xr), [255, 255, 255, 255], 1);
+                    self.draw_thick_line_aa(Point::new(bx as f32 + xr, by as f32 - xr), Point::new(bx as f32 - xr, by as f32 + xr), [255, 255, 255, 255], 1);
                 }
                 NodeStatusEffect::WarningBlink => {
-                    self.fill_circle_aa(bx, by, ((br_r as f32) * (1.25 + 0.45 * pulse)).round() as i32, [245, 158, 11, (42.0 + 68.0 * pulse).round() as u8]);
+                    self.fill_circle_aa(bx, by, ((br_r as f32) * (1.22 + 0.38 * pulse)).round() as i32, [245, 158, 11, (42.0 + 78.0 * pulse).round() as u8]);
                     let r = br_r as f32 * 1.12;
                     let tri = [
                         Point::new(bx as f32, by as f32 - r),
@@ -972,8 +972,8 @@ impl HeadlessFramebuffer {
                         Point::new(bx as f32 - r * 0.94, by as f32 + r * 0.72),
                     ];
                     self.fill_polygon(&tri, [245, 158, 11, 255]);
-                    self.draw_thick_line_aa(Point::new(bx as f32, by as f32 - r * 0.40), Point::new(bx as f32, by as f32 + r * 0.14), [24, 24, 27, 255], 2);
-                    self.fill_circle_aa(bx, (by as f32 + r * 0.42).round() as i32, 2, [24, 24, 27, 255]);
+                    self.draw_thick_line_aa(Point::new(bx as f32, by as f32 - r * 0.40), Point::new(bx as f32, by as f32 + r * 0.14), [24, 24, 27, 255], 1);
+                    self.fill_circle_aa(bx, (by as f32 + r * 0.42).round() as i32, 1, [24, 24, 27, 255]);
                 }
             }
         }
