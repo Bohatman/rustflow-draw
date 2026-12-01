@@ -944,21 +944,27 @@ impl HeadlessFramebuffer {
 
         if !matches!(node.style.status_effect, rustflow_core::NodeStatusEffect::None) {
             use rustflow_core::NodeStatusEffect;
-            let blink = 0.35 + 0.65 * (time_seconds * 5.2).sin().abs();
-            let br_r = (w.min(h) * 0.22).round().clamp(8.0, 22.0) as i32;
-            let bx = cx.round() as i32;
-            let by = cy.round() as i32;
+            let pulse = (time_seconds * 5.2).sin().abs();
+            let br_r = (w.min(h) * 0.16).round().clamp(7.0, 14.0) as i32;
+            let (bx, by) = if node.icon.is_some() {
+                let has_body = !node.body.trim().is_empty();
+                let icon_sz = (w.min(h * if has_body { 0.50 } else { 0.68 })).clamp(22.0, 144.0);
+                let iy = tl.y + (4.0 * vp.zoom).clamp(2.0, 16.0);
+                ((cx + icon_sz * 0.46).round() as i32, (iy + icon_sz * 0.08).round() as i32)
+            } else {
+                ((br.x - 4.0).round() as i32, (tl.y + 4.0).round() as i32)
+            };
             match node.style.status_effect {
                 NodeStatusEffect::None => {}
                 NodeStatusEffect::ErrorBlink => {
-                    self.fill_circle_aa(bx, by, ((br_r as f32) * 1.45).round() as i32, [220, 38, 38, (72.0 * blink).round() as u8]);
+                    self.fill_circle_aa(bx, by, ((br_r as f32) * (1.25 + 0.45 * pulse)).round() as i32, [220, 38, 38, (45.0 + 70.0 * pulse).round() as u8]);
                     self.fill_circle_aa(bx, by, br_r, [220, 38, 38, 255]);
                     let xr = br_r as f32 * 0.44;
                     self.draw_thick_line_aa(Point::new(bx as f32 - xr, by as f32 - xr), Point::new(bx as f32 + xr, by as f32 + xr), [255, 255, 255, 255], 2);
                     self.draw_thick_line_aa(Point::new(bx as f32 + xr, by as f32 - xr), Point::new(bx as f32 - xr, by as f32 + xr), [255, 255, 255, 255], 2);
                 }
                 NodeStatusEffect::WarningBlink => {
-                    self.fill_circle_aa(bx, by, ((br_r as f32) * 1.45).round() as i32, [245, 158, 11, (68.0 * blink).round() as u8]);
+                    self.fill_circle_aa(bx, by, ((br_r as f32) * (1.25 + 0.45 * pulse)).round() as i32, [245, 158, 11, (42.0 + 68.0 * pulse).round() as u8]);
                     let r = br_r as f32 * 1.12;
                     let tri = [
                         Point::new(bx as f32, by as f32 - r),
