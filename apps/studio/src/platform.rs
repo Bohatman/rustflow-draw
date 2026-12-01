@@ -1,4 +1,26 @@
 #[cfg(not(target_arch = "wasm32"))]
+fn pipe_to_command(program: &str, args: &[&str], data: &[u8]) -> bool {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let Ok(mut child) = Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        if stdin.write_all(data).is_err() {
+            let _ = child.kill();
+            return false;
+        }
+    }
+    child.wait().is_ok_and(|s| s.success())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn copy_png_to_clipboard(png_bytes: &[u8]) -> Result<String, String> {
     copy_png_to_system_clipboard(png_bytes)?;
     Ok("Copied 2x PNG picture to clipboard (ready to paste into PowerPoint / Slides)".to_string())
@@ -6,36 +28,89 @@ pub fn copy_png_to_clipboard(png_bytes: &[u8]) -> Result<String, String> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn copy_png_to_system_clipboard(png_bytes: &[u8]) -> Result<(), String> {
-    let decoder = png::Decoder::new(png_bytes);
-    let mut reader = decoder
-        .read_info()
-        .map_err(|e| format!("PNG decode failed: {e}"))?;
-    let mut buf = vec![0; reader.output_buffer_size()];
-    let info = reader
-        .next_frame(&mut buf)
-        .map_err(|e| format!("PNG frame failed: {e}"))?;
-    let bytes = &buf[..info.buffer_size()];
-    let mut clipboard = arboard::Clipboard::new().map_err(|e| format!("Clipboard error: {e}"))?;
-    clipboard
-        .set_image(arboard::ImageData {
-            width: info.width as usize,
-            height: info.height as usize,
-            bytes: std::borrow::Cow::Borrowed(bytes),
-        })
-        .map_err(|e| format!("Clipboard set_image failed: {e}"))?;
-    Ok(())
+    #[cfg(target_os = "macos")]
+    {
+        let path = std::env::temp_dir().join("bohat-draw-clipboard.png");
+        std::fs::write(&path, png_bytes).map_err(|e| format!("Temp PNG write failed: {e}"))?;
+        let escaped = path.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+        let script = format!("set the clipboard to (read (POSIX file \"{escaped}\") as «class PNGf»)");
+        let ok = std::process::Command::new("osascript")
+            .args(["-e", &script])
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok {
+            return Ok(());
+        }
+        return Err("Clipboard failed (osascript returned an error)".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let path = std::env::temp_dir().join("bohat-draw-clipboard.png");
+        std::fs::write(&path, png_bytes).map_err(|e| format!("Temp PNG write failed: {e}"))?;
+        let escaped = path.to_string_lossy().replace('\'', "''");
+        let ps = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; \
+             $img = [System.Drawing.Image]::FromFile('{escaped}'); \
+             [System.Windows.Forms.Clipboard]::SetImage($img); $img.Dispose()"
+        );
+        let ok = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-STA", "-Command", &ps])
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok {
+            return Ok(());
+        }
+        return Err("Clipboard failed (PowerShell SetImage error)".to_string());
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let on_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        if on_wayland && pipe_to_command("wl-copy", &["--type", "image/png"], png_bytes) {
+            return Ok(());
+        }
+        if pipe_to_command("xclip", &["-selection", "clipboard", "-t", "image/png", "-i"], png_bytes) {
+            return Ok(());
+        }
+        if !on_wayland && pipe_to_command("wl-copy", &["--type", "image/png"], png_bytes) {
+            return Ok(());
+        }
+        let fallback = std::env::temp_dir().join("bohat-draw-clipboard.png");
+        let _ = std::fs::write(&fallback, png_bytes);
+        Err(format!(
+            "Install wl-copy or xclip for clipboard copy (saved PNG to {})",
+            fallback.display()
+        ))
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn copy_animated_gif_or_save(gif_bytes: &[u8]) -> Result<String, String> {
     let path = std::env::temp_dir().join("bohat-draw-animation.gif");
     std::fs::write(&path, gif_bytes).map_err(|e| format!("Write GIF failed: {e}"))?;
-    if let Ok(mut clipboard) = arboard::Clipboard::new() {
-        let html = format!(
-            "<img src=\"data:image/gif;base64,{}\" alt=\"Bohat Draw Animation\"/>",
-            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, gif_bytes)
-        );
-        let _ = clipboard.set_html(html, Some(path.display().to_string()));
+    let html = format!(
+        "<img src=\"data:image/gif;base64,{}\" alt=\"Bohat Draw Animation\"/>",
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, gif_bytes)
+    );
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let on_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        if !(on_wayland && pipe_to_command("wl-copy", &["--type", "text/html"], html.as_bytes())) {
+            let _ = pipe_to_command(
+                "xclip",
+                &["-selection", "clipboard", "-t", "text/html", "-i"],
+                html.as_bytes(),
+            );
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = pipe_to_command("pbcopy", &[], html.as_bytes());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = pipe_to_command("clip", &[], html.as_bytes());
     }
     Ok(format!("Copied animated GIF & saved to {}", path.display()))
 }

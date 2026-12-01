@@ -3118,14 +3118,12 @@ dependencies = [
 name = "rustflow-studio"
 version = "0.1.0"
 dependencies = [
- "arboard",
  "base64 0.22.1",
  "eframe",
  "egui",
  "ewebsock",
  "image",
  "js-sys",
- "png 0.17.16",
  "reqwest",
  "rfd",
  "rustflow-collab-protocol",
