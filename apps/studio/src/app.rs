@@ -1235,62 +1235,47 @@ impl BohatDrawApp {
         {
             return;
         }
-        ctx.input(|i| {
+        let (
+            do_delete,
+            do_undo,
+            do_redo,
+            do_copy,
+            do_cut,
+            do_paste,
+            pasted_text,
+            do_save,
+            do_select_all,
+            do_duplicate,
+            do_cmd_palette,
+            do_fit,
+            do_zoom_in,
+            do_zoom_out,
+            do_shortcuts,
+            nudge_dx,
+            nudge_dy,
+        ) = ctx.input(|i| {
             let cmd = i.modifiers.command || i.modifiers.ctrl;
-            if i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace) {
-                self.delete_selection();
-            }
-            if cmd && i.key_pressed(egui::Key::Z) {
-                if i.modifiers.shift {
-                    self.redo();
-                } else {
-                    self.undo();
-                }
-            }
-            if cmd && i.key_pressed(egui::Key::Y) {
-                self.redo();
-            }
+            let do_delete = i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace);
+            let do_undo = cmd && i.key_pressed(egui::Key::Z) && !i.modifiers.shift;
+            let do_redo =
+                (cmd && i.key_pressed(egui::Key::Z) && i.modifiers.shift) || (cmd && i.key_pressed(egui::Key::Y));
             let has_copy_ev = i.events.iter().any(|ev| matches!(ev, egui::Event::Copy));
             let has_cut_ev = i.events.iter().any(|ev| matches!(ev, egui::Event::Cut));
             let pasted_text: Option<String> = i.events.iter().find_map(|ev| match ev {
                 egui::Event::Paste(text) => Some(text.clone()),
                 _ => None,
             });
-
-            if has_copy_ev || (cmd && i.key_pressed(egui::Key::C)) {
-                self.copy_selection(ctx);
-            }
-            if has_cut_ev || (cmd && i.key_pressed(egui::Key::X)) {
-                self.copy_selection(ctx);
-                self.delete_selection();
-            }
-            if pasted_text.is_some() || (cmd && i.key_pressed(egui::Key::V)) {
-                self.paste_clipboard_with_text(pasted_text.as_deref());
-            }
-            if cmd && i.key_pressed(egui::Key::S) {
-                self.quick_save(ctx);
-            }
-            if cmd && i.key_pressed(egui::Key::A) {
-                self.select_all();
-            }
-            if cmd && i.key_pressed(egui::Key::D) {
-                self.duplicate_selection();
-            }
-            if cmd && i.key_pressed(egui::Key::K) {
-                self.show_cmd_palette = !self.show_cmd_palette;
-            }
-            if cmd && (i.key_pressed(egui::Key::Num0) || i.key_pressed(egui::Key::Num1)) {
-                self.fit_view();
-            }
-            if cmd && i.key_pressed(egui::Key::Plus) {
-                self.zoom_step(1.15);
-            }
-            if cmd && i.key_pressed(egui::Key::Minus) {
-                self.zoom_step(0.85);
-            }
-            if i.key_pressed(egui::Key::Questionmark) {
-                self.show_shortcuts = !self.show_shortcuts;
-            }
+            let do_copy = has_copy_ev || (cmd && i.key_pressed(egui::Key::C));
+            let do_cut = has_cut_ev || (cmd && i.key_pressed(egui::Key::X));
+            let do_paste = pasted_text.is_some() || (cmd && i.key_pressed(egui::Key::V));
+            let do_save = cmd && i.key_pressed(egui::Key::S);
+            let do_select_all = cmd && i.key_pressed(egui::Key::A);
+            let do_duplicate = cmd && i.key_pressed(egui::Key::D);
+            let do_cmd_palette = cmd && i.key_pressed(egui::Key::K);
+            let do_fit = cmd && (i.key_pressed(egui::Key::Num0) || i.key_pressed(egui::Key::Num1));
+            let do_zoom_in = cmd && i.key_pressed(egui::Key::Plus);
+            let do_zoom_out = cmd && i.key_pressed(egui::Key::Minus);
+            let do_shortcuts = i.key_pressed(egui::Key::Questionmark);
             let step = if i.modifiers.shift { 10.0 } else { 2.0 };
             let mut dx = 0.0;
             let mut dy = 0.0;
@@ -1306,13 +1291,77 @@ impl BohatDrawApp {
             if i.key_pressed(egui::Key::ArrowDown) {
                 dy += step;
             }
-            if dx != 0.0 || dy != 0.0 {
-                let ids = self.bridge.selection.selected_nodes.clone();
-                for id in ids {
-                    self.bridge.scene.move_node_with_descendants(id, dx, dy);
-                }
-            }
+            (
+                do_delete,
+                do_undo,
+                do_redo,
+                do_copy,
+                do_cut,
+                do_paste,
+                pasted_text,
+                do_save,
+                do_select_all,
+                do_duplicate,
+                do_cmd_palette,
+                do_fit,
+                do_zoom_in,
+                do_zoom_out,
+                do_shortcuts,
+                dx,
+                dy,
+            )
         });
+
+        // Execute actions AFTER ctx.input() releases the egui::Context RwLock (prevents deadlock on ctx.copy_text).
+        if do_delete {
+            self.delete_selection();
+        }
+        if do_undo {
+            self.undo();
+        }
+        if do_redo {
+            self.redo();
+        }
+        if do_copy {
+            self.copy_selection(ctx);
+        }
+        if do_cut {
+            self.copy_selection(ctx);
+            self.delete_selection();
+        }
+        if do_paste {
+            self.paste_clipboard_with_text(pasted_text.as_deref());
+        }
+        if do_save {
+            self.quick_save(ctx);
+        }
+        if do_select_all {
+            self.select_all();
+        }
+        if do_duplicate {
+            self.duplicate_selection();
+        }
+        if do_cmd_palette {
+            self.show_cmd_palette = !self.show_cmd_palette;
+        }
+        if do_fit {
+            self.fit_view();
+        }
+        if do_zoom_in {
+            self.zoom_step(1.15);
+        }
+        if do_zoom_out {
+            self.zoom_step(0.85);
+        }
+        if do_shortcuts {
+            self.show_shortcuts = !self.show_shortcuts;
+        }
+        if nudge_dx != 0.0 || nudge_dy != 0.0 {
+            let ids = self.bridge.selection.selected_nodes.clone();
+            for id in ids {
+                self.bridge.scene.move_node_with_descendants(id, nudge_dx, nudge_dy);
+            }
+        }
     }
 
     fn poll_collab(&mut self) {
