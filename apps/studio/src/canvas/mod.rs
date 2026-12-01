@@ -374,25 +374,26 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
             .map(|n| (n.bounds, node_supports_body(&n.shape)))
         {
             let srect = rect_to_screen(canvas_rect, app, bounds);
-            let editor_w = if supports_body {
+            let show_body = supports_body && app.editing_focus_body;
+            let editor_w = if show_body {
                 srect.width().clamp(200.0, 290.0)
             } else {
-                srect.width().clamp(160.0, 240.0)
+                srect.width().clamp(170.0, 250.0)
             };
-            let est_h = if supports_body { 150.0 } else { 36.0 };
+            let est_h = if show_body { 150.0 } else if supports_body { 60.0 } else { 36.0 };
             let px = (srect.center().x - editor_w * 0.5)
                 .clamp(canvas_rect.min.x + 8.0, (canvas_rect.max.x - editor_w - 8.0).max(canvas_rect.min.x + 8.0));
-            let py = (if supports_body {
+            let py = (if show_body {
                 srect.min.y - 4.0
             } else {
-                srect.center().y - 16.0
+                srect.center().y - est_h * 0.5
             })
             .clamp(canvas_rect.min.y + 8.0, (canvas_rect.max.y - est_h - 8.0).max(canvas_rect.min.y + 8.0));
 
             let mut commit = false;
             let mut cancel = false;
+            let mut open_advanced = false;
             let needs_focus = app.editing_needs_focus;
-            let focus_body = app.editing_focus_body;
             let mut focused_now = false;
 
             egui::Area::new(egui::Id::new("inline_node_editor"))
@@ -409,17 +410,13 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                     let cmd = i.modifiers.command || i.modifiers.ctrl;
                                     (enter, enter && cmd, i.key_pressed(egui::Key::Escape))
                                 });
-                                if supports_body {
+                                if show_body {
                                     ui.label(egui::RichText::new("Title").small().strong());
                                     let title_resp = ui.add_sized(
                                         [editor_w, 24.0],
                                         egui::TextEdit::singleline(&mut node.title)
                                             .hint_text("Title..."),
                                     );
-                                    if needs_focus && !focus_body {
-                                        title_resp.request_focus();
-                                        focused_now = true;
-                                    }
                                     ui.add_space(4.0);
                                     ui.label(egui::RichText::new("Body").small().strong());
                                     let body_resp = ui.add_sized(
@@ -428,7 +425,7 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                             .desired_rows(3)
                                             .hint_text("Body text..."),
                                     );
-                                    if needs_focus && focus_body {
+                                    if needs_focus {
                                         body_resp.request_focus();
                                         focused_now = true;
                                     }
@@ -464,6 +461,26 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                         resp.request_focus();
                                         focused_now = true;
                                     }
+                                    if supports_body {
+                                        ui.add_space(4.0);
+                                        ui.horizontal(|ui| {
+                                            if ui
+                                                .small_button("Advanced...")
+                                                .on_hover_text("Expand to edit body text")
+                                                .clicked()
+                                            {
+                                                open_advanced = true;
+                                            }
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    if ui.small_button("Done").clicked() {
+                                                        commit = true;
+                                                    }
+                                                },
+                                            );
+                                        });
+                                    }
                                     if enter_pressed {
                                         commit = true;
                                     }
@@ -477,7 +494,10 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
             if focused_now {
                 app.editing_needs_focus = false;
             }
-            if commit {
+            if open_advanced {
+                app.editing_focus_body = true;
+                app.editing_needs_focus = true;
+            } else if commit {
                 app.finish_inline_edit(true);
             } else if cancel {
                 app.finish_inline_edit(false);

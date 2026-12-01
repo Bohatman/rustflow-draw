@@ -295,17 +295,7 @@ pub(super) fn handle_canvas_input(
             }
             let wp = screen_to_world(canvas_rect, app, pos);
             if let Some(nid) = app.bridge.scene.hit_test_node(wp) {
-                let focus_body = app
-                    .bridge
-                    .scene
-                    .get_node(nid)
-                    .map(|n| {
-                        node_supports_body(&n.shape)
-                            && n.bounds.height > 54.0
-                            && wp.y > n.bounds.y + 32.0
-                    })
-                    .unwrap_or(false);
-                app.start_inline_edit(nid, focus_body);
+                app.start_inline_edit(nid, false);
                 app.bridge.selection.select_node(nid, false);
                 return;
             }
