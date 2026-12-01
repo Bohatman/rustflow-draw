@@ -657,6 +657,14 @@ pub enum EdgeAnimation {
         beam_length: f32,
         color: ColorRgba,
     },
+    ErrorPacket {
+        speed: f32,
+        packet_count: u32,
+    },
+    WarningIssue {
+        speed: f32,
+        packet_count: u32,
+    },
 }
 
 /// Optional visual effect triggered on the target symbol when an animated flow arrives.
@@ -669,6 +677,8 @@ pub enum NodeHitEffect {
     RippleRing,
     Bounce,
     SparkBurst,
+    ErrorShake,
+    WarningAlert,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

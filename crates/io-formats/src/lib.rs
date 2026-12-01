@@ -127,6 +127,14 @@ pub fn export_native_json(scene: &SceneGraph) -> String {
                 beam_length,
                 ..
             } => format!("beam:{speed:.2}:{beam_length:.2}"),
+            EdgeAnimation::ErrorPacket {
+                speed,
+                packet_count,
+            } => format!("error:{speed:.2}:{packet_count}"),
+            EdgeAnimation::WarningIssue {
+                speed,
+                packet_count,
+            } => format!("issue:{speed:.2}:{packet_count}"),
         };
         out.push_str(&format!(
             "    {{\"id\":{},\"source\":{},\"target\":{},\"label\":\"{}\",\"kind\":\"{}\",\"animation\":\"{}\"}}{}\n",
@@ -264,6 +272,14 @@ fn parse_anim_token(token: &str) -> EdgeAnimation {
             beam_length: parts[2].parse().unwrap_or(0.22),
             color: ColorRgba::INDIGO_500,
         },
+        Some("error") if parts.len() >= 3 => EdgeAnimation::ErrorPacket {
+            speed: parts[1].parse().unwrap_or(55.0),
+            packet_count: parts[2].parse().unwrap_or(3),
+        },
+        Some("issue") if parts.len() >= 3 => EdgeAnimation::WarningIssue {
+            speed: parts[1].parse().unwrap_or(42.0),
+            packet_count: parts[2].parse().unwrap_or(2),
+        },
         _ => EdgeAnimation::None,
     }
 }
@@ -331,6 +347,14 @@ pub fn export_drawio_xml(scene: &SceneGraph, diagram_name: &str) -> String {
                 beam_length,
                 ..
             } => format!("beam:{speed:.2}:{beam_length:.2}"),
+            EdgeAnimation::ErrorPacket {
+                speed,
+                packet_count,
+            } => format!("error:{speed:.2}:{packet_count}"),
+            EdgeAnimation::WarningIssue {
+                speed,
+                packet_count,
+            } => format!("issue:{speed:.2}:{packet_count}"),
         };
         let style = format!(
             "curved=1;endArrow=classic;html=1;strokeColor={};fontColor={};fontSize={:.0};rfdAnim={};",
@@ -707,6 +731,28 @@ pub fn export_animated_svg(scene: &SceneGraph) -> String {
                         color.to_css_hex(),
                         dur,
                         d
+                    ));
+                }
+                EdgeAnimation::ErrorPacket { speed, .. } => {
+                    svg.push_str(&format!(
+                        "  <path id=\"edge-path-{}\" class=\"rfd-edge-ants\" d=\"{}\" fill=\"none\" stroke=\"#DC2626\" stroke-width=\"{:.1}\" stroke-dasharray=\"7 5\"/>\n",
+                        edge.id, d, edge.stroke_width
+                    ));
+                    let dur = (1.0 / (speed / 55.0).max(0.15)).clamp(0.4, 8.0);
+                    svg.push_str(&format!(
+                        "  <circle r=\"4.5\" fill=\"#DC2626\"><animateMotion dur=\"{:.2}s\" repeatCount=\"indefinite\" path=\"{}\"/></circle>\n",
+                        dur, d
+                    ));
+                }
+                EdgeAnimation::WarningIssue { speed, .. } => {
+                    svg.push_str(&format!(
+                        "  <path id=\"edge-path-{}\" class=\"rfd-edge-ants\" d=\"{}\" fill=\"none\" stroke=\"#D97706\" stroke-width=\"{:.1}\" stroke-dasharray=\"9 5\"/>\n",
+                        edge.id, d, edge.stroke_width
+                    ));
+                    let dur = (1.0 / (speed / 45.0).max(0.15)).clamp(0.5, 9.0);
+                    svg.push_str(&format!(
+                        "  <circle r=\"4.2\" fill=\"#F59E0B\"><animateMotion dur=\"{:.2}s\" repeatCount=\"indefinite\" path=\"{}\"/></circle>\n",
+                        dur, d
                     ));
                 }
                 EdgeAnimation::None => {

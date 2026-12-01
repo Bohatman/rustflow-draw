@@ -624,6 +624,14 @@ impl BohatDrawApp {
                 beam_length: 0.22,
                 color: stroke,
             },
+            5 => EdgeAnimation::ErrorPacket {
+                speed: 55.0,
+                packet_count: 3,
+            },
+            6 => EdgeAnimation::WarningIssue {
+                speed: 42.0,
+                packet_count: 2,
+            },
             _ => EdgeAnimation::None,
         }
     }

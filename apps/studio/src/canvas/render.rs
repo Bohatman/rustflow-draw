@@ -1511,6 +1511,79 @@ pub(super) fn draw_node_hit_effects(
                     Color32::from_rgba_unmultiplied(255, 255, 255, (230.0 * fade) as u8),
                 );
             }
+            NodeHitEffect::ErrorShake => {
+                // Crimson flash + damped horizontal shake outline + red X badge
+                let shake_x = (p * std::f32::consts::TAU * 3.0).sin() * 5.0 * (1.0 - p) * app.bridge.viewport.zoom.clamp(0.6, 1.8);
+                let shaken = srect.translate(Vec2::new(shake_x, 0.0)).expand(2.5);
+                let cr = (node.style.corner_radius * app.bridge.viewport.zoom + 3.0).clamp(4.0, 22.0);
+                let red = Color32::from_rgb(220, 38, 38);
+                painter.rect_filled(
+                    shaken,
+                    cr,
+                    Color32::from_rgba_unmultiplied(red.r(), red.g(), red.b(), (76.0 * fade) as u8),
+                );
+                painter.rect_stroke(
+                    shaken,
+                    cr,
+                    Stroke::new(
+                        (2.5 * (1.0 - p * 0.35)).max(1.0),
+                        Color32::from_rgba_unmultiplied(red.r(), red.g(), red.b(), (240.0 * fade) as u8),
+                    ),
+                    egui::StrokeKind::Outside,
+                );
+                // Crisp red X error badge at top-right corner
+                let br = (8.5 * app.bridge.viewport.zoom).clamp(6.0, 14.0);
+                let bc = Pos2::new(shaken.max.x - 2.0, shaken.min.y + 2.0);
+                let ba = (255.0 * (1.0 - p * 0.7)).round() as u8;
+                painter.circle_filled(bc, br, Color32::from_rgba_unmultiplied(220, 38, 38, ba));
+                painter.circle_stroke(bc, br, Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(255, 255, 255, ba)));
+                let xr = br * 0.44;
+                let xst = Stroke::new(1.8_f32, Color32::from_rgba_unmultiplied(255, 255, 255, ba));
+                painter.line_segment([Pos2::new(bc.x - xr, bc.y - xr), Pos2::new(bc.x + xr, bc.y + xr)], xst);
+                painter.line_segment([Pos2::new(bc.x + xr, bc.y - xr), Pos2::new(bc.x - xr, bc.y + xr)], xst);
+            }
+            NodeHitEffect::WarningAlert => {
+                // Amber warning flash + pulsing border + yellow ! triangle badge
+                let amber = Color32::from_rgb(245, 158, 11);
+                let dark_amber = Color32::from_rgb(217, 119, 6);
+                let expand = 2.0 + (p * std::f32::consts::PI).sin() * 5.0 * app.bridge.viewport.zoom.clamp(0.6, 1.8);
+                let wr = srect.expand(expand);
+                let cr = (node.style.corner_radius * app.bridge.viewport.zoom + 3.0).clamp(4.0, 22.0);
+                painter.rect_filled(
+                    wr,
+                    cr,
+                    Color32::from_rgba_unmultiplied(amber.r(), amber.g(), amber.b(), (64.0 * fade) as u8),
+                );
+                painter.rect_stroke(
+                    wr,
+                    cr,
+                    Stroke::new(
+                        (2.2 * (1.0 - p * 0.35)).max(1.0),
+                        Color32::from_rgba_unmultiplied(dark_amber.r(), dark_amber.g(), dark_amber.b(), (235.0 * fade) as u8),
+                    ),
+                    egui::StrokeKind::Outside,
+                );
+                // Crisp warning triangle ! badge at top-right corner
+                let br = (9.5 * app.bridge.viewport.zoom).clamp(7.0, 15.0);
+                let bc = Pos2::new(srect.max.x, srect.min.y);
+                let ba = (255.0 * (1.0 - p * 0.65)).round() as u8;
+                let tri = vec![
+                    Pos2::new(bc.x, bc.y - br),
+                    Pos2::new(bc.x + br * 0.95, bc.y + br * 0.72),
+                    Pos2::new(bc.x - br * 0.95, bc.y + br * 0.72),
+                ];
+                painter.add(egui::Shape::convex_polygon(
+                    tri,
+                    Color32::from_rgba_unmultiplied(245, 158, 11, ba),
+                    Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(120, 53, 15, ba)),
+                ));
+                let ex_col = Color32::from_rgba_unmultiplied(24, 24, 27, ba);
+                painter.line_segment(
+                    [Pos2::new(bc.x, bc.y - br * 0.42), Pos2::new(bc.x, bc.y + br * 0.14)],
+                    Stroke::new(1.8_f32, ex_col),
+                );
+                painter.circle_filled(Pos2::new(bc.x, bc.y + br * 0.42), (br * 0.13).max(1.2), ex_col);
+            }
         }
     }
 }
@@ -1773,6 +1846,94 @@ pub(super) fn draw_edge(
             if let Some(hw) = rustflow_renderer::sample_polyline_at(&world_pts, head_t) {
                 let hs = world_to_screen(canvas_rect, app, hw);
                 painter.circle_filled(hs, (width + 1.8).clamp(2.5, 6.0), Color32::WHITE);
+            }
+        }
+        EdgeAnimation::ErrorPacket { speed, packet_count } => {
+            let pulse = 0.68 + 0.32 * (now_sec * 8.0 + edge_phase * 6.0).sin().abs();
+            let err_col = Color32::from_rgba_unmultiplied(220, 38, 38, (255.0 * pulse) as u8);
+            draw_stroked_polyline(
+                painter,
+                &screen_pts,
+                Stroke::new((width + 0.5).min(6.0), err_col),
+                BorderStyle::Dashed,
+                -(now_sec * *speed * speed_factor * 0.75 + edge_phase * 20.0),
+            );
+            let count = (*packet_count).clamp(1, 8);
+            let path_len: f32 = world_pts.windows(2).map(|w| w[0].distance_to(w[1])).sum::<f32>().max(48.0);
+            let vel_px = (if *speed > 4.0 { *speed * 1.4 } else { *speed * 130.0 }) * speed_factor;
+            let rate = (vel_px / path_len).clamp(0.12, 1.3);
+            let r = (5.4 * app.bridge.viewport.zoom).clamp(3.6, 9.5);
+            for i in 0..count {
+                let t = (now_sec * rate + edge_phase + i as f32 / count as f32).rem_euclid(1.0);
+                if !matches!(edge.hit_effect, rustflow_core::NodeHitEffect::None) && t < 0.36 {
+                    if let Some(&impact_pos) = screen_pts.last() {
+                        pending_hits.push(PendingHitEffect {
+                            target_node: edge.target_node,
+                            effect: edge.hit_effect,
+                            color: Color32::from_rgb(220, 38, 38),
+                            progress: t / 0.36,
+                            impact_pos,
+                        });
+                    }
+                }
+                if let Some(pw) = rustflow_renderer::sample_polyline_at(&world_pts, t) {
+                    let ps = world_to_screen(canvas_rect, app, pw);
+                    painter.circle_filled(ps, r * 1.45, Color32::from_rgba_unmultiplied(220, 38, 38, 72));
+                    painter.circle_filled(ps, r, Color32::from_rgb(220, 38, 38));
+                    let xr = r * 0.45;
+                    let xst = Stroke::new(1.5_f32, Color32::WHITE);
+                    painter.line_segment([Pos2::new(ps.x - xr, ps.y - xr), Pos2::new(ps.x + xr, ps.y + xr)], xst);
+                    painter.line_segment([Pos2::new(ps.x + xr, ps.y - xr), Pos2::new(ps.x - xr, ps.y + xr)], xst);
+                }
+            }
+        }
+        EdgeAnimation::WarningIssue { speed, packet_count } => {
+            let warn_line = Color32::from_rgb(217, 119, 6);
+            draw_stroked_polyline(
+                painter,
+                &screen_pts,
+                Stroke::new(width, warn_line),
+                BorderStyle::DashDot,
+                -(now_sec * *speed * speed_factor * 0.55 + edge_phase * 18.0),
+            );
+            let count = (*packet_count).clamp(1, 8);
+            let path_len: f32 = world_pts.windows(2).map(|w| w[0].distance_to(w[1])).sum::<f32>().max(48.0);
+            let vel_px = (if *speed > 4.0 { *speed * 1.1 } else { *speed * 105.0 }) * speed_factor;
+            let rate = (vel_px / path_len).clamp(0.10, 1.1);
+            let r = (5.6 * app.bridge.viewport.zoom).clamp(4.0, 9.5);
+            for i in 0..count {
+                // Subtle stuttered cadence to visually suggest lag/retry/degraded link
+                let raw_t = (now_sec * rate + edge_phase + i as f32 / count as f32).rem_euclid(1.0);
+                let t = (raw_t + (raw_t * std::f32::consts::TAU * 3.0).sin() * 0.02).clamp(0.0, 1.0);
+                if !matches!(edge.hit_effect, rustflow_core::NodeHitEffect::None) && raw_t < 0.36 {
+                    if let Some(&impact_pos) = screen_pts.last() {
+                        pending_hits.push(PendingHitEffect {
+                            target_node: edge.target_node,
+                            effect: edge.hit_effect,
+                            color: Color32::from_rgb(245, 158, 11),
+                            progress: raw_t / 0.36,
+                            impact_pos,
+                        });
+                    }
+                }
+                if let Some(pw) = rustflow_renderer::sample_polyline_at(&world_pts, t) {
+                    let ps = world_to_screen(canvas_rect, app, pw);
+                    let tri = vec![
+                        Pos2::new(ps.x, ps.y - r),
+                        Pos2::new(ps.x + r * 0.92, ps.y + r * 0.72),
+                        Pos2::new(ps.x - r * 0.92, ps.y + r * 0.72),
+                    ];
+                    painter.add(egui::Shape::convex_polygon(
+                        tri,
+                        Color32::from_rgb(245, 158, 11),
+                        Stroke::new(1.1_f32, Color32::from_rgb(120, 53, 15)),
+                    ));
+                    painter.line_segment(
+                        [Pos2::new(ps.x, ps.y - r * 0.38), Pos2::new(ps.x, ps.y + r * 0.16)],
+                        Stroke::new(1.4_f32, Color32::from_rgb(24, 24, 27)),
+                    );
+                    painter.circle_filled(Pos2::new(ps.x, ps.y + r * 0.42), (r * 0.14).max(1.0), Color32::from_rgb(24, 24, 27));
+                }
             }
         }
         EdgeAnimation::None => {

@@ -304,6 +304,42 @@ impl HeadlessFramebuffer {
                         }
                     }
                 }
+                EdgeAnimation::ErrorPacket { speed, packet_count } => {
+                    let err_col = [220, 38, 38, 255];
+                    let dash = (7.0 * vp.zoom).max(4.0);
+                    let gap = (5.0 * vp.zoom).max(3.0);
+                    let offset = -(time_seconds * speed * speed_factor * 0.7);
+                    self.draw_dashed_polyline_aa(&screen_pts, err_col, thickness, dash, gap, offset);
+                    let count = packet_count.clamp(1, 8);
+                    let path_len: f32 = pts.windows(2).map(|w| w[0].distance_to(w[1])).sum::<f32>().max(48.0);
+                    let rate = ((speed * 1.4 * speed_factor) / path_len).clamp(0.12, 1.3);
+                    let pr = ((5.0 * vp.zoom).round() as i32).clamp(3, 9);
+                    for idx in 0..count {
+                        let t = (time_seconds * rate + edge_phase + idx as f32 / count as f32).rem_euclid(1.0);
+                        if let Some(wp) = sample_polyline_at(&pts, t) {
+                            let sp = vp.world_to_screen(wp);
+                            self.fill_circle_aa(sp.x.round() as i32, sp.y.round() as i32, pr, err_col);
+                        }
+                    }
+                }
+                EdgeAnimation::WarningIssue { speed, packet_count } => {
+                    let warn_col = [217, 119, 6, 255];
+                    let dash = (9.0 * vp.zoom).max(5.0);
+                    let gap = (5.0 * vp.zoom).max(3.0);
+                    let offset = -(time_seconds * speed * speed_factor * 0.55);
+                    self.draw_dashed_polyline_aa(&screen_pts, warn_col, thickness, dash, gap, offset);
+                    let count = packet_count.clamp(1, 8);
+                    let path_len: f32 = pts.windows(2).map(|w| w[0].distance_to(w[1])).sum::<f32>().max(48.0);
+                    let rate = ((speed * 1.1 * speed_factor) / path_len).clamp(0.10, 1.1);
+                    let pr = ((4.5 * vp.zoom).round() as i32).clamp(3, 8);
+                    for idx in 0..count {
+                        let t = (time_seconds * rate + edge_phase + idx as f32 / count as f32).rem_euclid(1.0);
+                        if let Some(wp) = sample_polyline_at(&pts, t) {
+                            let sp = vp.world_to_screen(wp);
+                            self.fill_circle_aa(sp.x.round() as i32, sp.y.round() as i32, pr, [245, 158, 11, 255]);
+                        }
+                    }
+                }
                 EdgeAnimation::None => {
                     for seg in screen_pts.windows(2) {
                         self.draw_thick_line_aa(seg[0], seg[1], color, thickness);

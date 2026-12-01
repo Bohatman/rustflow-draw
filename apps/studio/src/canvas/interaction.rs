@@ -981,6 +981,24 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
                     }
                     ui.close_menu();
                 }
+                if ui.button("Error (5xx / Fail)").clicked() {
+                    if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
+                        e.animation = EdgeAnimation::ErrorPacket {
+                            speed: 55.0,
+                            packet_count: 3,
+                        };
+                    }
+                    ui.close_menu();
+                }
+                if ui.button("Issue (Lag / Warn)").clicked() {
+                    if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
+                        e.animation = EdgeAnimation::WarningIssue {
+                            speed: 42.0,
+                            packet_count: 2,
+                        };
+                    }
+                    ui.close_menu();
+                }
             });
             ui.menu_button("Hit Effect", |ui| {
                 use rustflow_core::NodeHitEffect;
@@ -990,6 +1008,8 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
                     ("Ripple Ring", NodeHitEffect::RippleRing),
                     ("Bounce", NodeHitEffect::Bounce),
                     ("Spark Burst", NodeHitEffect::SparkBurst),
+                    ("Error Shake (X)", NodeHitEffect::ErrorShake),
+                    ("Issue Alert (!)", NodeHitEffect::WarningAlert),
                 ] {
                     if ui.button(lbl).clicked() {
                         if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
@@ -1248,8 +1268,10 @@ pub(super) fn render_selection_floating_bar(app: &mut BohatDrawApp, ui: &mut egu
                                 EdgeAnimation::PulseParticles { .. } => 2u8,
                                 EdgeAnimation::DataPackets { .. } => 3u8,
                                 EdgeAnimation::NeonBeam { .. } => 4u8,
+                                EdgeAnimation::ErrorPacket { .. } => 5u8,
+                                EdgeAnimation::WarningIssue { .. } => 6u8,
                             }).unwrap_or(0);
-                            for (mode, lbl) in [(0u8, "Static"), (1, "Ants"), (2, "Pulse"), (3, "Packets"), (4, "Beam")] {
+                            for (mode, lbl) in [(0u8, "Static"), (1, "Ants"), (2, "Pulse"), (3, "Packets"), (4, "Beam"), (5, "Error"), (6, "Issue")] {
                                 if ui.selectable_label(cur_anim == mode, lbl).clicked() {
                                     app.push_undo();
                                     let eids = app.bridge.selection.selected_edges.clone();
@@ -1278,6 +1300,14 @@ pub(super) fn render_selection_floating_bar(app: &mut BohatDrawApp, ui: &mut egu
                                                     speed: 78.0,
                                                     beam_length: 0.22,
                                                     color: st,
+                                                },
+                                                5 => EdgeAnimation::ErrorPacket {
+                                                    speed: 55.0,
+                                                    packet_count: 3,
+                                                },
+                                                6 => EdgeAnimation::WarningIssue {
+                                                    speed: 42.0,
+                                                    packet_count: 2,
                                                 },
                                                 _ => EdgeAnimation::None,
                                             };

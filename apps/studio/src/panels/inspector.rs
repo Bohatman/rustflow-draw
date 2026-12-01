@@ -453,6 +453,8 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                 let is_pulse = matches!(edge.animation, EdgeAnimation::PulseParticles { .. });
                 let is_packets = matches!(edge.animation, EdgeAnimation::DataPackets { .. });
                 let is_beam = matches!(edge.animation, EdgeAnimation::NeonBeam { .. });
+                let is_error = matches!(edge.animation, EdgeAnimation::ErrorPacket { .. });
+                let is_issue = matches!(edge.animation, EdgeAnimation::WarningIssue { .. });
                 ui.horizontal(|ui| {
                     if seg_btn(ui, is_none, "Static", bw).clicked() {
                         edge.animation = EdgeAnimation::None;
@@ -496,6 +498,23 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         changed = true;
                     }
                 });
+                ui.horizontal(|ui| {
+                    let bw2 = ((ui.available_width() - gap) / 2.0).floor().max(64.0);
+                    if seg_btn(ui, is_error, "Error", bw2).clicked() {
+                        edge.animation = EdgeAnimation::ErrorPacket {
+                            speed: 55.0,
+                            packet_count: 3,
+                        };
+                        changed = true;
+                    }
+                    if seg_btn(ui, is_issue, "Issue", bw2).clicked() {
+                        edge.animation = EdgeAnimation::WarningIssue {
+                            speed: 42.0,
+                            packet_count: 2,
+                        };
+                        changed = true;
+                    }
+                });
             });
 
             inspector_card(ui, "Symbol Hit Effect (Optional)", |ui| {
@@ -508,6 +527,8 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                     ("Ripple", NodeHitEffect::RippleRing),
                     ("Bounce", NodeHitEffect::Bounce),
                     ("Spark", NodeHitEffect::SparkBurst),
+                    ("Error", NodeHitEffect::ErrorShake),
+                    ("Issue", NodeHitEffect::WarningAlert),
                 ];
                 for chunk in effects.chunks(3) {
                     ui.horizontal(|ui| {
