@@ -1949,6 +1949,127 @@ impl HeadlessFramebuffer {
                 self.draw_thick_line_aa(Point::new(cx - u * 0.12, cy), Point::new(cx - u * 0.68, cy + u * 0.45), white, sw);
                 self.draw_thick_line_aa(Point::new(cx + u * 0.05, cy + u * 0.45), Point::new(cx + u * 0.72, cy + u * 0.45), white, sw);
             }
+            SymbolIcon::Git => {
+                let n_bot = Point::new(cx - u * 0.42, cy + u * 0.62);
+                let n_top = Point::new(cx - u * 0.42, cy - u * 0.62);
+                let n_br = Point::new(cx + u * 0.45, cy - u * 0.28);
+                self.draw_thick_line_aa(n_bot, n_top, white, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.42, cy + u * 0.15), n_br, white, sw);
+                let r = (u * 0.24).round().max(2.0) as i32;
+                for p in [n_bot, n_top, n_br] {
+                    self.fill_circle_aa(p.x.round() as i32, p.y.round() as i32, r, white);
+                }
+            }
+            SymbolIcon::CiCd => {
+                self.draw_thick_line_aa(Point::new(cx - u * 0.66, cy), Point::new(cx + u * 0.66, cy), white, sw);
+                let r = (u * 0.25).round().max(2.0) as i32;
+                for dx in [-0.66, 0.0, 0.66] {
+                    self.fill_circle_aa((cx + u * dx).round() as i32, cy.round() as i32, r, white);
+                }
+                self.draw_thick_line_aa(Point::new(cx - u * 0.18, cy - u * 0.48), Point::new(cx + u * 0.18, cy - u * 0.48), white, thin);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.18, cy + u * 0.48), Point::new(cx - u * 0.18, cy + u * 0.48), white, thin);
+            }
+            SymbolIcon::VirtualMachine => {
+                stroke_rect(self, cx - u * 0.78, cy - u * 0.66, u * 1.56, u * 1.32, 2.5, sw);
+                stroke_rect(self, cx - u * 0.43, cy - u * 0.33, u * 0.86, u * 0.66, 1.5, thin);
+            }
+            SymbolIcon::ServerNode => {
+                for dy in [-0.42, 0.42] {
+                    stroke_rect(self, cx - u * 0.81, cy + u * dy - u * 0.30, u * 1.62, u * 0.60, 2.0, sw);
+                    self.fill_circle_aa((cx - u * 0.55).round() as i32, (cy + u * dy).round() as i32, (u * 0.11).round().max(1.0) as i32, white);
+                }
+            }
+            SymbolIcon::Disk => {
+                stroke_rect(self, cx - u * 0.72, cy - u * 0.83, u * 1.44, u * 1.66, 3.0, sw);
+                stroke_circle(self, cx, cy - u * 0.16, u * 0.46, thin);
+                self.fill_circle_aa(cx.round() as i32, (cy - u * 0.16).round() as i32, (u * 0.15).round().max(2.0) as i32, white);
+            }
+            SymbolIcon::Storage => {
+                stroke_rect(self, cx - u * 0.72, cy - u * 0.78, u * 1.44, u * 0.44, (u * 0.22).max(2.0), sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.72, cy - u * 0.56), Point::new(cx - u * 0.72, cy + u * 0.62), white, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.72, cy - u * 0.56), Point::new(cx + u * 0.72, cy + u * 0.62), white, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.72, cy + u * 0.08), Point::new(cx + u * 0.72, cy + u * 0.08), white, thin);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.72, cy + u * 0.62), Point::new(cx + u * 0.72, cy + u * 0.62), white, sw);
+            }
+            SymbolIcon::Router => {
+                stroke_circle(self, cx, cy, u * 0.84, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.52, cy), Point::new(cx + u * 0.52, cy), white, thin);
+                self.draw_thick_line_aa(Point::new(cx, cy - u * 0.52), Point::new(cx, cy + u * 0.52), white, thin);
+                self.fill_circle_aa(cx.round() as i32, cy.round() as i32, (u * 0.16).round().max(2.0) as i32, white);
+            }
+            SymbolIcon::Switch => {
+                stroke_rect(self, cx - u * 0.83, cy - u * 0.53, u * 1.66, u * 1.06, 2.5, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.52, cy - u * 0.18), Point::new(cx + u * 0.52, cy - u * 0.18), white, thin);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.52, cy + u * 0.18), Point::new(cx + u * 0.52, cy + u * 0.18), white, thin);
+            }
+            SymbolIcon::Firewall => {
+                stroke_rect(self, cx - u * 0.81, cy - u * 0.66, u * 1.62, u * 1.32, 2.0, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.81, cy - u * 0.22), Point::new(cx + u * 0.81, cy - u * 0.22), white, thin);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.81, cy + u * 0.22), Point::new(cx + u * 0.81, cy + u * 0.22), white, thin);
+                self.draw_thick_line_aa(Point::new(cx, cy - u * 0.66), Point::new(cx, cy - u * 0.22), white, thin);
+                self.draw_thick_line_aa(Point::new(cx, cy + u * 0.22), Point::new(cx, cy + u * 0.66), white, thin);
+            }
+            SymbolIcon::Dns => {
+                let root = Point::new(cx, cy - u * 0.56);
+                let left = Point::new(cx - u * 0.54, cy + u * 0.48);
+                let right = Point::new(cx + u * 0.54, cy + u * 0.48);
+                self.draw_thick_line_aa(root, left, white, thin);
+                self.draw_thick_line_aa(root, right, white, thin);
+                self.draw_thick_line_aa(left, right, white, thin);
+                let r = (u * 0.24).round().max(2.0) as i32;
+                for p in [root, left, right] {
+                    self.fill_circle_aa(p.x.round() as i32, p.y.round() as i32, r, white);
+                }
+            }
+            SymbolIcon::Vpn => {
+                let shield = vec![
+                    Point::new(cx, cy - u * 0.86),
+                    Point::new(cx + u * 0.72, cy - u * 0.46),
+                    Point::new(cx + u * 0.56, cy + u * 0.36),
+                    Point::new(cx, cy + u * 0.86),
+                    Point::new(cx - u * 0.56, cy + u * 0.36),
+                    Point::new(cx - u * 0.72, cy - u * 0.46),
+                    Point::new(cx, cy - u * 0.86),
+                ];
+                self.draw_polyline_aa(&shield, white, sw);
+                self.fill_circle_aa(cx.round() as i32, (cy - u * 0.06).round() as i32, (u * 0.18).round().max(2.0) as i32, white);
+                self.draw_thick_line_aa(Point::new(cx, cy + u * 0.08), Point::new(cx, cy + u * 0.38), white, thin);
+            }
+            SymbolIcon::MessageQueue => {
+                stroke_rect(self, cx - u * 0.83, cy - u * 0.48, u * 1.66, u * 0.96, 3.0, sw);
+                for dx in [-0.36, 0.0, 0.36] {
+                    self.draw_thick_line_aa(Point::new(cx + u * dx, cy - u * 0.30), Point::new(cx + u * dx, cy + u * 0.30), white, thin);
+                }
+            }
+            SymbolIcon::Cache => {
+                let bolt = vec![
+                    Point::new(cx + u * 0.18, cy - u * 0.84),
+                    Point::new(cx - u * 0.44, cy + u * 0.06),
+                    Point::new(cx + u * 0.04, cy + u * 0.06),
+                    Point::new(cx - u * 0.18, cy + u * 0.84),
+                    Point::new(cx + u * 0.44, cy - u * 0.06),
+                    Point::new(cx - u * 0.04, cy - u * 0.06),
+                    Point::new(cx + u * 0.18, cy - u * 0.84),
+                ];
+                self.draw_polyline_aa(&bolt, white, sw);
+            }
+            SymbolIcon::Microservice => {
+                let mut hex = Vec::with_capacity(7);
+                for i in 0..=6 {
+                    let a = (i as f32) * std::f32::consts::FRAC_PI_3 - std::f32::consts::FRAC_PI_6;
+                    hex.push(Point::new(cx + a.cos() * u * 0.82, cy + a.sin() * u * 0.82));
+                }
+                self.draw_polyline_aa(&hex, white, sw);
+                self.fill_circle_aa(cx.round() as i32, cy.round() as i32, (u * 0.24).round().max(2.0) as i32, white);
+            }
+            SymbolIcon::Browser => {
+                stroke_rect(self, cx - u * 0.82, cy - u * 0.66, u * 1.64, u * 1.32, 2.5, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.82, cy - u * 0.28), Point::new(cx + u * 0.82, cy - u * 0.28), white, thin);
+            }
+            SymbolIcon::MobileApp => {
+                stroke_rect(self, cx - u * 0.51, cy - u * 0.83, u * 1.02, u * 1.66, 3.0, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.22, cy + u * 0.61), Point::new(cx + u * 0.22, cy + u * 0.61), white, thin);
+            }
             SymbolIcon::AwsBedrock
             | SymbolIcon::AwsSageMaker
             | SymbolIcon::AwsRekognition
@@ -2101,7 +2222,23 @@ fn raster_icon_accent(icon: rustflow_core::SymbolIcon) -> [u8; 4] {
         SymbolIcon::Kafka => [35, 31, 32, 255],
         SymbolIcon::Nginx => [0, 150, 57, 255],
         SymbolIcon::LoadBalancer | SymbolIcon::Cdn => [79, 70, 229, 255],
+        SymbolIcon::Git => [240, 80, 50, 255],
+        SymbolIcon::CiCd => [13, 148, 136, 255],
+        SymbolIcon::VirtualMachine => [67, 56, 202, 255],
+        SymbolIcon::ServerNode => [30, 41, 59, 255],
+        SymbolIcon::Disk => [71, 85, 105, 255],
+        SymbolIcon::Storage => [37, 99, 235, 255],
+        SymbolIcon::Router => [2, 132, 199, 255],
+        SymbolIcon::Switch => [3, 105, 161, 255],
+        SymbolIcon::Firewall => [220, 38, 38, 255],
+        SymbolIcon::Dns => [109, 40, 217, 255],
+        SymbolIcon::Vpn => [5, 150, 105, 255],
+        SymbolIcon::MessageQueue => [217, 119, 6, 255],
+        SymbolIcon::Cache => [225, 29, 72, 255],
+        SymbolIcon::Microservice => [124, 58, 237, 255],
         SymbolIcon::User | SymbolIcon::Users => [30, 64, 175, 255],
+        SymbolIcon::Browser => [29, 78, 216, 255],
+        SymbolIcon::MobileApp => [51, 65, 85, 255],
         SymbolIcon::Globe => [14, 116, 144, 255],
         SymbolIcon::Lock | SymbolIcon::Key => [180, 83, 9, 255],
         SymbolIcon::Api | SymbolIcon::Webhook => [15, 118, 110, 255],

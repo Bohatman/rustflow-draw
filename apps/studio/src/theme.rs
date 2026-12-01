@@ -1087,7 +1087,23 @@ pub fn symbol_icon_accent(icon: SymbolIcon) -> Color32 {
         SymbolIcon::Kafka => Color32::from_rgb(35, 31, 32),
         SymbolIcon::Nginx => Color32::from_rgb(0, 150, 57),
         SymbolIcon::LoadBalancer | SymbolIcon::Cdn => Color32::from_rgb(79, 70, 229),
+        SymbolIcon::Git => Color32::from_rgb(240, 80, 50),
+        SymbolIcon::CiCd => Color32::from_rgb(13, 148, 136),
+        SymbolIcon::VirtualMachine => Color32::from_rgb(67, 56, 202),
+        SymbolIcon::ServerNode => Color32::from_rgb(30, 41, 59),
+        SymbolIcon::Disk => Color32::from_rgb(71, 85, 105),
+        SymbolIcon::Storage => Color32::from_rgb(37, 99, 235),
+        SymbolIcon::Router => Color32::from_rgb(2, 132, 199),
+        SymbolIcon::Switch => Color32::from_rgb(3, 105, 161),
+        SymbolIcon::Firewall => Color32::from_rgb(220, 38, 38),
+        SymbolIcon::Dns => Color32::from_rgb(109, 40, 217),
+        SymbolIcon::Vpn => Color32::from_rgb(5, 150, 105),
+        SymbolIcon::MessageQueue => Color32::from_rgb(217, 119, 6),
+        SymbolIcon::Cache => Color32::from_rgb(225, 29, 72),
+        SymbolIcon::Microservice => Color32::from_rgb(124, 58, 237),
         SymbolIcon::User | SymbolIcon::Users => Color32::from_rgb(30, 64, 175),
+        SymbolIcon::Browser => Color32::from_rgb(29, 78, 216),
+        SymbolIcon::MobileApp => Color32::from_rgb(51, 65, 85),
         SymbolIcon::Globe => Color32::from_rgb(14, 116, 144),
         SymbolIcon::Lock | SymbolIcon::Key => Color32::from_rgb(180, 83, 9),
         SymbolIcon::Api | SymbolIcon::Webhook => Color32::from_rgb(15, 118, 110),
@@ -1425,6 +1441,188 @@ pub fn draw_symbol_icon(painter: &Painter, rect: Rect, icon: SymbolIcon) {
             painter.line_segment([Pos2::new(c.x - u * 0.68, c.y - u * 0.45), Pos2::new(c.x - u * 0.12, c.y)], st);
             painter.line_segment([Pos2::new(c.x - u * 0.12, c.y), Pos2::new(c.x - u * 0.68, c.y + u * 0.45)], st);
             painter.line_segment([Pos2::new(c.x + u * 0.05, c.y + u * 0.45), Pos2::new(c.x + u * 0.72, c.y + u * 0.45)], st);
+        }
+        SymbolIcon::Git => {
+            // Git branch tree: main trunk + forked branch with 3 commit nodes
+            let n_bot = Pos2::new(c.x - u * 0.42, c.y + u * 0.62);
+            let n_top = Pos2::new(c.x - u * 0.42, c.y - u * 0.62);
+            let n_br = Pos2::new(c.x + u * 0.45, c.y - u * 0.28);
+            painter.line_segment([n_bot, n_top], st);
+            painter.line_segment([Pos2::new(c.x - u * 0.42, c.y + u * 0.15), n_br], st);
+            for p in [n_bot, n_top, n_br] {
+                painter.circle_filled(p, (u * 0.24).max(2.2), white);
+            }
+        }
+        SymbolIcon::CiCd => {
+            // 3 pipeline stage nodes connected by forward arrows
+            let xs = [-u * 0.66, 0.0, u * 0.66];
+            painter.line_segment([Pos2::new(c.x - u * 0.66, c.y), Pos2::new(c.x + u * 0.66, c.y)], st);
+            for x in xs {
+                painter.circle_filled(Pos2::new(c.x + x, c.y), (u * 0.25).max(2.2), white);
+            }
+            painter.line_segment([Pos2::new(c.x - u * 0.18, c.y - u * 0.48), Pos2::new(c.x + u * 0.18, c.y - u * 0.48)], thin);
+            painter.line_segment([Pos2::new(c.x + u * 0.04, c.y - u * 0.64), Pos2::new(c.x + u * 0.22, c.y - u * 0.48)], thin);
+            painter.line_segment([Pos2::new(c.x + u * 0.18, c.y + u * 0.48), Pos2::new(c.x - u * 0.18, c.y + u * 0.48)], thin);
+            painter.line_segment([Pos2::new(c.x - u * 0.04, c.y + u * 0.64), Pos2::new(c.x - u * 0.22, c.y + u * 0.48)], thin);
+        }
+        SymbolIcon::VirtualMachine => {
+            // Outer hypervisor box + inner VM container & CPU pins
+            let outer = Rect::from_center_size(c, Vec2::new(u * 1.56, u * 1.32));
+            painter.rect_stroke(outer, 2.5, st, egui::StrokeKind::Inside);
+            let inner = Rect::from_center_size(c, Vec2::new(u * 0.86, u * 0.66));
+            painter.rect_stroke(inner, 1.5, thin, egui::StrokeKind::Inside);
+            for dx in [-0.40, 0.0, 0.40] {
+                painter.line_segment([Pos2::new(c.x + u * dx, outer.min.y - u * 0.22), Pos2::new(c.x + u * dx, outer.min.y)], thin);
+                painter.line_segment([Pos2::new(c.x + u * dx, outer.max.y), Pos2::new(c.x + u * dx, outer.max.y + u * 0.22)], thin);
+            }
+        }
+        SymbolIcon::ServerNode => {
+            // 2U stacked server rack units with status LEDs
+            for dy in [-0.42, 0.42] {
+                let r = Rect::from_center_size(Pos2::new(c.x, c.y + u * dy), Vec2::new(u * 1.62, u * 0.60));
+                painter.rect_stroke(r, 2.0, st, egui::StrokeKind::Inside);
+                painter.circle_filled(Pos2::new(r.min.x + u * 0.26, r.center().y), (u * 0.11).max(1.5), white);
+                painter.line_segment(
+                    [Pos2::new(r.center().x - u * 0.10, r.center().y), Pos2::new(r.max.x - u * 0.20, r.center().y)],
+                    thin,
+                );
+            }
+        }
+        SymbolIcon::Disk => {
+            // Hard drive / SSD chassis with platter ring + spindle
+            let drive = Rect::from_center_size(c, Vec2::new(u * 1.44, u * 1.66));
+            painter.rect_stroke(drive, 3.0, st, egui::StrokeKind::Inside);
+            let platter_c = Pos2::new(c.x, c.y - u * 0.16);
+            painter.circle_stroke(platter_c, u * 0.46, thin);
+            painter.circle_filled(platter_c, (u * 0.15).max(1.8), white);
+            painter.line_segment(
+                [Pos2::new(drive.min.x + u * 0.24, drive.max.y - u * 0.26), Pos2::new(drive.max.x - u * 0.24, drive.max.y - u * 0.26)],
+                thin,
+            );
+        }
+        SymbolIcon::Storage => {
+            // Stacked storage cylinder / object bucket
+            let top = Rect::from_center_size(Pos2::new(c.x, c.y - u * 0.56), Vec2::new(u * 1.44, u * 0.44));
+            painter.rect_stroke(top, (u * 0.22).max(2.0), st, egui::StrokeKind::Inside);
+            painter.line_segment([Pos2::new(top.min.x, top.center().y), Pos2::new(top.min.x, c.y + u * 0.62)], st);
+            painter.line_segment([Pos2::new(top.max.x, top.center().y), Pos2::new(top.max.x, c.y + u * 0.62)], st);
+            painter.line_segment([Pos2::new(top.min.x, c.y + u * 0.08), Pos2::new(top.max.x, c.y + u * 0.08)], thin);
+            painter.line_segment([Pos2::new(top.min.x, c.y + u * 0.62), Pos2::new(top.max.x, c.y + u * 0.62)], st);
+        }
+        SymbolIcon::Router => {
+            // Classic network router circle with 4 opposing directional arrows
+            painter.circle_stroke(c, u * 0.84, st);
+            painter.line_segment([Pos2::new(c.x - u * 0.52, c.y), Pos2::new(c.x + u * 0.52, c.y)], thin);
+            painter.line_segment([Pos2::new(c.x, c.y - u * 0.52), Pos2::new(c.x, c.y + u * 0.52)], thin);
+            painter.circle_filled(c, (u * 0.16).max(1.8), white);
+            for (dx, dy) in [(0.52, 0.0), (-0.52, 0.0), (0.0, 0.52), (0.0, -0.52)] {
+                painter.circle_filled(Pos2::new(c.x + u * dx, c.y + u * dy), (u * 0.12).max(1.4), white);
+            }
+        }
+        SymbolIcon::Switch => {
+            // Network switch box with bidirectional arrows & 4 port dots
+            let r = Rect::from_center_size(c, Vec2::new(u * 1.66, u * 1.06));
+            painter.rect_stroke(r, 2.5, st, egui::StrokeKind::Inside);
+            painter.line_segment([Pos2::new(c.x - u * 0.52, c.y - u * 0.18), Pos2::new(c.x + u * 0.52, c.y - u * 0.18)], thin);
+            painter.line_segment([Pos2::new(c.x - u * 0.52, c.y + u * 0.18), Pos2::new(c.x + u * 0.52, c.y + u * 0.18)], thin);
+            for dx in [-0.48, -0.16, 0.16, 0.48] {
+                painter.circle_filled(Pos2::new(c.x + u * dx, r.max.y - u * 0.18), (u * 0.09).max(1.3), white);
+            }
+        }
+        SymbolIcon::Firewall => {
+            // Brick wall grid
+            let r = Rect::from_center_size(c, Vec2::new(u * 1.62, u * 1.32));
+            painter.rect_stroke(r, 2.0, st, egui::StrokeKind::Inside);
+            let y1 = r.min.y + r.height() / 3.0;
+            let y2 = r.min.y + r.height() * 2.0 / 3.0;
+            painter.line_segment([Pos2::new(r.min.x, y1), Pos2::new(r.max.x, y1)], thin);
+            painter.line_segment([Pos2::new(r.min.x, y2), Pos2::new(r.max.x, y2)], thin);
+            painter.line_segment([Pos2::new(c.x, r.min.y), Pos2::new(c.x, y1)], thin);
+            painter.line_segment([Pos2::new(r.min.x + r.width() * 0.33, y1), Pos2::new(r.min.x + r.width() * 0.33, y2)], thin);
+            painter.line_segment([Pos2::new(r.min.x + r.width() * 0.67, y1), Pos2::new(r.min.x + r.width() * 0.67, y2)], thin);
+            painter.line_segment([Pos2::new(c.x, y2), Pos2::new(c.x, r.max.y)], thin);
+        }
+        SymbolIcon::Dns => {
+            // Domain hierarchy tree (root -> 2 child resolvers)
+            let root = Pos2::new(c.x, c.y - u * 0.56);
+            let left = Pos2::new(c.x - u * 0.54, c.y + u * 0.48);
+            let right = Pos2::new(c.x + u * 0.54, c.y + u * 0.48);
+            painter.line_segment([root, left], thin);
+            painter.line_segment([root, right], thin);
+            painter.line_segment([left, right], thin);
+            for p in [root, left, right] {
+                painter.circle_filled(p, (u * 0.24).max(2.0), white);
+            }
+        }
+        SymbolIcon::Vpn => {
+            // Shield outline + keyhole lock center
+            let shield = vec![
+                Pos2::new(c.x, c.y - u * 0.86),
+                Pos2::new(c.x + u * 0.72, c.y - u * 0.46),
+                Pos2::new(c.x + u * 0.56, c.y + u * 0.36),
+                Pos2::new(c.x, c.y + u * 0.86),
+                Pos2::new(c.x - u * 0.56, c.y + u * 0.36),
+                Pos2::new(c.x - u * 0.72, c.y - u * 0.46),
+            ];
+            painter.add(egui::Shape::closed_line(shield, st));
+            painter.circle_filled(Pos2::new(c.x, c.y - u * 0.06), (u * 0.18).max(1.8), white);
+            painter.line_segment([Pos2::new(c.x, c.y + u * 0.08), Pos2::new(c.x, c.y + u * 0.38)], thin);
+        }
+        SymbolIcon::MessageQueue => {
+            // Horizontal queue tube with 3 message slots
+            let r = Rect::from_center_size(c, Vec2::new(u * 1.66, u * 0.96));
+            painter.rect_stroke(r, 3.0, st, egui::StrokeKind::Inside);
+            for dx in [-0.36, 0.0, 0.36] {
+                painter.line_segment(
+                    [Pos2::new(c.x + u * dx, r.min.y + u * 0.18), Pos2::new(c.x + u * dx, r.max.y - u * 0.18)],
+                    thin,
+                );
+            }
+        }
+        SymbolIcon::Cache => {
+            // High-speed lightning bolt
+            let bolt = vec![
+                Pos2::new(c.x + u * 0.18, c.y - u * 0.84),
+                Pos2::new(c.x - u * 0.44, c.y + u * 0.06),
+                Pos2::new(c.x + u * 0.04, c.y + u * 0.06),
+                Pos2::new(c.x - u * 0.18, c.y + u * 0.84),
+                Pos2::new(c.x + u * 0.44, c.y - u * 0.06),
+                Pos2::new(c.x - u * 0.04, c.y - u * 0.06),
+            ];
+            painter.add(egui::Shape::closed_line(bolt, st));
+        }
+        SymbolIcon::Microservice => {
+            // Hexagon service cube with center dot
+            let mut hex = Vec::with_capacity(6);
+            for i in 0..6 {
+                let a = (i as f32) * std::f32::consts::FRAC_PI_3 - std::f32::consts::FRAC_PI_6;
+                hex.push(Pos2::new(c.x + a.cos() * u * 0.82, c.y + a.sin() * u * 0.82));
+            }
+            painter.add(egui::Shape::closed_line(hex, st));
+            painter.circle_filled(c, (u * 0.24).max(2.0), white);
+        }
+        SymbolIcon::Browser => {
+            // Browser window frame with titlebar & 3 window dots
+            let r = Rect::from_center_size(c, Vec2::new(u * 1.64, u * 1.32));
+            painter.rect_stroke(r, 2.5, st, egui::StrokeKind::Inside);
+            let bar_y = r.min.y + u * 0.38;
+            painter.line_segment([Pos2::new(r.min.x, bar_y), Pos2::new(r.max.x, bar_y)], thin);
+            for i in 0..3 {
+                painter.circle_filled(
+                    Pos2::new(r.min.x + u * (0.24 + i as f32 * 0.24), r.min.y + u * 0.19),
+                    (u * 0.08).max(1.2),
+                    white,
+                );
+            }
+        }
+        SymbolIcon::MobileApp => {
+            // Smartphone outline with home bar
+            let r = Rect::from_center_size(c, Vec2::new(u * 1.02, u * 1.66));
+            painter.rect_stroke(r, 3.0, st, egui::StrokeKind::Inside);
+            painter.line_segment(
+                [Pos2::new(c.x - u * 0.22, r.max.y - u * 0.22), Pos2::new(c.x + u * 0.22, r.max.y - u * 0.22)],
+                thin,
+            );
         }
         SymbolIcon::AwsBedrock
         | SymbolIcon::AwsSageMaker

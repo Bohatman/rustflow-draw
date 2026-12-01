@@ -233,6 +233,20 @@ pub enum SymbolIcon {
     Nginx,
     LoadBalancer,
     Cdn,
+    Git,
+    CiCd,
+    VirtualMachine,
+    Disk,
+    Router,
+    Switch,
+    Firewall,
+    Dns,
+    Vpn,
+    MessageQueue,
+    Cache,
+    Storage,
+    Microservice,
+    ServerNode,
     // Standard Icons
     User,
     Users,
@@ -244,6 +258,8 @@ pub enum SymbolIcon {
     Monitor,
     Terminal,
     AiModel,
+    Browser,
+    MobileApp,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
