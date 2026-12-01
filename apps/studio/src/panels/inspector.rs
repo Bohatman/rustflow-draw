@@ -600,6 +600,13 @@ fn render_text_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
             {
                 changed = true;
             }
+            if ui
+                .add(egui::Slider::new(&mut node.style.depth_25d, 0.0..=28.0).text("2.5D Depth"))
+                .on_hover_text("Extrude any card/box into 2.5D depth (0 = flat)")
+                .changed()
+            {
+                changed = true;
+            }
             ui.horizontal(|ui| {
                 ui.label("Text Color");
                 let mut c = to_color32(node.text_style.color);

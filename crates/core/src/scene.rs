@@ -298,7 +298,36 @@ pub enum ShapeKind {
     ManualInput,
     OffPage,
     Triangle,
+    // 2.5D Isometric Models
+    IsoCube,
+    IsoServer,
+    IsoDatabase,
+    IsoPlatform,
+    IsoRouter,
+    IsoFirewall,
+    IsoLoadBalancer,
+    IsoDisk,
+    IsoLaptop,
+    IsoCloud,
     CustomSvg { view_box: Rect, path_data: String },
+}
+
+impl ShapeKind {
+    pub fn is_isometric_25d(&self) -> bool {
+        matches!(
+            self,
+            ShapeKind::IsoCube
+                | ShapeKind::IsoServer
+                | ShapeKind::IsoDatabase
+                | ShapeKind::IsoPlatform
+                | ShapeKind::IsoRouter
+                | ShapeKind::IsoFirewall
+                | ShapeKind::IsoLoadBalancer
+                | ShapeKind::IsoDisk
+                | ShapeKind::IsoLaptop
+                | ShapeKind::IsoCloud
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -372,6 +401,9 @@ pub struct NodeStyle {
     pub border_style: BorderStyle,
     #[serde(default)]
     pub border_anim: bool,
+    /// Optional 2.5D extrusion depth in world px (0.0 = flat, > 0 = extruded 3D faces).
+    #[serde(default)]
+    pub depth_25d: f32,
 }
 
 impl Default for NodeStyle {
@@ -388,6 +420,7 @@ impl Default for NodeStyle {
             header_fill: None,
             border_style: BorderStyle::Solid,
             border_anim: false,
+            depth_25d: 0.0,
         }
     }
 }

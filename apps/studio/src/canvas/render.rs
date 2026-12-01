@@ -810,6 +810,188 @@ pub(super) fn draw_node(
                 );
             }
         }
+        ShapeKind::IsoCube
+        | ShapeKind::IsoServer
+        | ShapeKind::IsoDatabase
+        | ShapeKind::IsoPlatform
+        | ShapeKind::IsoRouter
+        | ShapeKind::IsoFirewall
+        | ShapeKind::IsoLoadBalancer
+        | ShapeKind::IsoDisk
+        | ShapeKind::IsoLaptop
+        | ShapeKind::IsoCloud => {
+            let shade = |c: Color32, f: f32| -> Color32 {
+                Color32::from_rgba_unmultiplied(
+                    (c.r() as f32 * f).clamp(0.0, 255.0).round() as u8,
+                    (c.g() as f32 * f).clamp(0.0, 255.0).round() as u8,
+                    (c.b() as f32 * f).clamp(0.0, 255.0).round() as u8,
+                    c.a(),
+                )
+            };
+            // Use user's custom fill when non-white, otherwise use rich per-model 2.5D palette
+            let is_default_white =
+                node.style.fill.r > 0.96 && node.style.fill.g > 0.96 && node.style.fill.b > 0.96;
+            let base = if !is_default_white {
+                fill
+            } else {
+                let raw = match node.shape {
+                    ShapeKind::IsoServer => Color32::from_rgb(71, 85, 105),
+                    ShapeKind::IsoDatabase => Color32::from_rgb(59, 130, 246),
+                    ShapeKind::IsoPlatform => Color32::from_rgb(165, 180, 252),
+                    ShapeKind::IsoRouter => Color32::from_rgb(14, 165, 233),
+                    ShapeKind::IsoLoadBalancer => Color32::from_rgb(16, 185, 129),
+                    ShapeKind::IsoFirewall => Color32::from_rgb(239, 68, 68),
+                    ShapeKind::IsoDisk => Color32::from_rgb(100, 116, 139),
+                    ShapeKind::IsoLaptop => Color32::from_rgb(59, 130, 246),
+                    ShapeKind::IsoCloud => Color32::from_rgb(125, 211, 252),
+                    _ => Color32::from_rgb(99, 102, 241),
+                };
+                Color32::from_rgba_unmultiplied(raw.r(), raw.g(), raw.b(), fill.a())
+            };
+            let top_c = shade(base, 1.32);
+            let left_c = shade(base, 0.96);
+            let right_c = shade(base, 0.68);
+            let rim = Stroke::new((1.2 * app.bridge.viewport.zoom).clamp(0.9, 2.2), shade(base, 0.48));
+            let detail = Stroke::new((1.1 * app.bridge.viewport.zoom).clamp(0.8, 2.0), Color32::from_rgba_unmultiplied(255, 255, 255, 215));
+
+            let cx = srect.center().x;
+            let model_h = if matches!(node.shape, ShapeKind::IsoPlatform) {
+                srect.height() * 0.92
+            } else {
+                srect.height() * 0.78
+            };
+            let w2 = srect.width() * 0.44;
+            let h_top = match node.shape {
+                ShapeKind::IsoPlatform => model_h * 0.36,
+                ShapeKind::IsoServer => model_h * 0.20,
+                ShapeKind::IsoRouter | ShapeKind::IsoDisk | ShapeKind::IsoLoadBalancer => model_h * 0.30,
+                _ => model_h * 0.27,
+            };
+            let extrude = match node.shape {
+                ShapeKind::IsoPlatform => model_h * 0.14,
+                ShapeKind::IsoServer => model_h * 0.56,
+                ShapeKind::IsoDatabase => model_h * 0.48,
+                ShapeKind::IsoRouter | ShapeKind::IsoDisk | ShapeKind::IsoLoadBalancer => model_h * 0.28,
+                _ => model_h * 0.40,
+            };
+            let top_y = srect.min.y + (model_h - (h_top * 2.0 + extrude)).max(4.0) * 0.5;
+            let p_top = Pos2::new(cx, top_y);
+            let p_right = Pos2::new(cx + w2, top_y + h_top);
+            let p_mid = Pos2::new(cx, top_y + h_top * 2.0);
+            let p_left = Pos2::new(cx - w2, top_y + h_top);
+            let b_right = Pos2::new(p_right.x, p_right.y + extrude);
+            let b_mid = Pos2::new(p_mid.x, p_mid.y + extrude);
+            let b_left = Pos2::new(p_left.x, p_left.y + extrude);
+
+            // Soft ground drop shadow
+            if !skip_shadows {
+                let sh_off = Vec2::new(3.0 * app.bridge.viewport.zoom, 6.0 * app.bridge.viewport.zoom);
+                painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        p_top + Vec2::new(0.0, extrude) + sh_off,
+                        b_right + sh_off,
+                        b_mid + sh_off,
+                        b_left + sh_off,
+                    ],
+                    Color32::from_rgba_unmultiplied(15, 23, 42, (36.0 * opacity) as u8),
+                    Stroke::NONE,
+                ));
+            }
+
+            // 3 shaded isometric faces
+            painter.add(egui::Shape::convex_polygon(vec![p_left, p_mid, b_mid, b_left], left_c, rim));
+            painter.add(egui::Shape::convex_polygon(vec![p_mid, p_right, b_right, b_mid], right_c, rim));
+            painter.add(egui::Shape::convex_polygon(vec![p_top, p_right, p_mid, p_left], top_c, rim));
+
+            // Specular highlight along front top edges
+            let spec = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 130));
+            painter.line_segment([p_left, p_mid], spec);
+            painter.line_segment([p_mid, p_right], spec);
+
+            // Model-specific 2.5D details
+            match node.shape {
+                ShapeKind::IsoServer => {
+                    for i in 1..=3 {
+                        let f = i as f32 / 4.0;
+                        let ly = p_left.y + extrude * f;
+                        let my = p_mid.y + extrude * f;
+                        painter.line_segment([Pos2::new(p_left.x + 3.0, ly), Pos2::new(p_mid.x - 3.0, my)], detail);
+                        let led_col = if i == 1 {
+                            Color32::from_rgb(34, 197, 94)
+                        } else {
+                            Color32::from_rgb(56, 189, 248)
+                        };
+                        painter.circle_filled(
+                            Pos2::new(p_left.x + (p_mid.x - p_left.x) * 0.22, ly - 3.0),
+                            (2.4 * app.bridge.viewport.zoom).clamp(1.6, 4.0),
+                            led_col,
+                        );
+                    }
+                }
+                ShapeKind::IsoDatabase => {
+                    for f in [0.33, 0.66] {
+                        let ly = p_left.y + extrude * f;
+                        let my = p_mid.y + extrude * f;
+                        let ry = p_right.y + extrude * f;
+                        painter.line_segment([Pos2::new(p_left.x, ly), Pos2::new(p_mid.x, my)], detail);
+                        painter.line_segment([Pos2::new(p_mid.x, my), Pos2::new(p_right.x, ry)], detail);
+                    }
+                }
+                ShapeKind::IsoRouter | ShapeKind::IsoLoadBalancer => {
+                    let tc = Pos2::new(cx, top_y + h_top);
+                    painter.line_segment([Pos2::new(tc.x - w2 * 0.45, tc.y), Pos2::new(tc.x + w2 * 0.45, tc.y)], detail);
+                    painter.line_segment([Pos2::new(tc.x, tc.y - h_top * 0.45), Pos2::new(tc.x, tc.y + h_top * 0.45)], detail);
+                    painter.circle_filled(tc, (3.0 * app.bridge.viewport.zoom).clamp(2.0, 5.0), Color32::WHITE);
+                }
+                ShapeKind::IsoFirewall => {
+                    for f in [0.33, 0.66] {
+                        let ly = p_left.y + extrude * f;
+                        let my = p_mid.y + extrude * f;
+                        let ry = p_right.y + extrude * f;
+                        painter.line_segment([Pos2::new(p_left.x, ly), Pos2::new(p_mid.x, my)], detail);
+                        painter.line_segment([Pos2::new(p_mid.x, my), Pos2::new(p_right.x, ry)], detail);
+                    }
+                    let mx = (p_left.x + p_mid.x) * 0.5;
+                    let my0 = (p_left.y + p_mid.y) * 0.5;
+                    painter.line_segment([Pos2::new(mx, my0), Pos2::new(mx, my0 + extrude)], detail);
+                }
+                ShapeKind::IsoDisk => {
+                    let tc = Pos2::new(cx, top_y + h_top);
+                    painter.circle_stroke(tc, h_top * 0.52, detail);
+                    painter.circle_filled(tc, (2.6 * app.bridge.viewport.zoom).clamp(1.8, 4.5), Color32::WHITE);
+                }
+                ShapeKind::IsoLaptop => {
+                    // Angled glowing screen rising from back edge of the base
+                    let screen_h = model_h * 0.42;
+                    let s_bl = p_left;
+                    let s_br = p_top;
+                    let s_tl = Pos2::new(s_bl.x - w2 * 0.08, s_bl.y - screen_h);
+                    let s_tr = Pos2::new(s_br.x - w2 * 0.08, s_br.y - screen_h);
+                    painter.add(egui::Shape::convex_polygon(
+                        vec![s_tl, s_tr, s_br, s_bl],
+                        Color32::from_rgb(30, 41, 59),
+                        rim,
+                    ));
+                    let inset_bl = s_bl.lerp(s_tr, 0.14);
+                    let inset_tr = s_tr.lerp(s_bl, 0.14);
+                    let inset_tl = s_tl.lerp(s_br, 0.14);
+                    let inset_br = s_br.lerp(s_tl, 0.14);
+                    painter.add(egui::Shape::convex_polygon(
+                        vec![inset_tl, inset_tr, inset_br, inset_bl],
+                        Color32::from_rgb(147, 197, 253),
+                        Stroke::NONE,
+                    ));
+                }
+                ShapeKind::IsoCloud => {
+                    let tc = Pos2::new(cx, top_y + h_top * 0.85);
+                    let r = (w2 * 0.28).max(4.0);
+                    painter.circle_filled(Pos2::new(tc.x - r * 0.8, tc.y + r * 0.1), r * 0.78, Color32::WHITE);
+                    painter.circle_filled(Pos2::new(tc.x + r * 0.8, tc.y + r * 0.1), r * 0.78, Color32::WHITE);
+                    painter.circle_filled(Pos2::new(tc.x, tc.y - r * 0.25), r * 0.95, Color32::WHITE);
+                }
+                _ => {}
+            }
+        }
         ShapeKind::ImageNode => {
             painter.rect_filled(srect, CornerRadius::same(corner as u8), fill);
             draw_rect_border(painter, srect, corner, stroke, node.style.border_style, dash_offset);
@@ -829,6 +1011,33 @@ pub(super) fn draw_node(
             }
         }
         _ => {
+            if node.style.depth_25d > 0.5 {
+                let d = (node.style.depth_25d * app.bridge.viewport.zoom).clamp(2.0, 48.0);
+                let dx = d * 0.72;
+                let dy = d * 0.56;
+                let shade = |c: Color32, f: f32| -> Color32 {
+                    Color32::from_rgba_unmultiplied(
+                        (c.r() as f32 * f).clamp(0.0, 255.0).round() as u8,
+                        (c.g() as f32 * f).clamp(0.0, 255.0).round() as u8,
+                        (c.b() as f32 * f).clamp(0.0, 255.0).round() as u8,
+                        c.a(),
+                    )
+                };
+                let right_face = vec![
+                    srect.right_top(),
+                    srect.right_top() + Vec2::new(dx, dy),
+                    srect.right_bottom() + Vec2::new(dx, dy),
+                    srect.right_bottom(),
+                ];
+                let bottom_face = vec![
+                    srect.left_bottom(),
+                    srect.right_bottom(),
+                    srect.right_bottom() + Vec2::new(dx, dy),
+                    srect.left_bottom() + Vec2::new(dx, dy),
+                ];
+                painter.add(egui::Shape::convex_polygon(bottom_face, shade(fill, 0.74), stroke));
+                painter.add(egui::Shape::convex_polygon(right_face, shade(fill, 0.84), stroke));
+            }
             painter.rect_filled(srect, CornerRadius::same(corner as u8), fill);
             draw_rect_border(painter, srect, corner, stroke, node.style.border_style, dash_offset);
         }
@@ -931,8 +1140,10 @@ pub(super) fn draw_node(
                 by += line_h;
             }
         } else {
-            let text_pos = if matches!(node.shape, ShapeKind::Actor) {
-                Pos2::new(srect.center().x, srect.max.y - 8.0)
+            let text_pos = if matches!(node.shape, ShapeKind::Actor)
+                || (node.shape.is_isometric_25d() && !matches!(node.shape, ShapeKind::IsoPlatform))
+            {
+                Pos2::new(srect.center().x, srect.max.y - (8.0 * app.bridge.viewport.zoom).clamp(6.0, 14.0))
             } else {
                 srect.center()
             };

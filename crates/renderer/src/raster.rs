@@ -500,6 +500,35 @@ impl HeadlessFramebuffer {
             if is_box {
                 let shadow_poly = rounded_rect_polygon(tl.x + 3.0, tl.y + 4.0, w, h, corner_r);
                 self.fill_polygon(&shadow_poly, [15, 23, 42, (28.0 * opacity) as u8]);
+                if node.style.depth_25d > 0.5 {
+                    let d = (node.style.depth_25d * vp.zoom).clamp(2.0, 48.0);
+                    let dx = d * 0.72;
+                    let dy = d * 0.56;
+                    let shade_u8 = |c: [u8; 4], f: f32| -> [u8; 4] {
+                        [
+                            (c[0] as f32 * f).clamp(0.0, 255.0).round() as u8,
+                            (c[1] as f32 * f).clamp(0.0, 255.0).round() as u8,
+                            (c[2] as f32 * f).clamp(0.0, 255.0).round() as u8,
+                            c[3],
+                        ]
+                    };
+                    let bottom_face = [
+                        Point::new(tl.x, br.y),
+                        Point::new(br.x, br.y),
+                        Point::new(br.x + dx, br.y + dy),
+                        Point::new(tl.x + dx, br.y + dy),
+                    ];
+                    let right_face = [
+                        Point::new(br.x, tl.y),
+                        Point::new(br.x + dx, tl.y + dy),
+                        Point::new(br.x + dx, br.y + dy),
+                        Point::new(br.x, br.y),
+                    ];
+                    self.fill_polygon(&bottom_face, shade_u8(fill, 0.74));
+                    self.fill_polygon(&right_face, shade_u8(fill, 0.84));
+                    self.draw_polyline_aa(&[bottom_face[0], bottom_face[1], bottom_face[2], bottom_face[3], bottom_face[0]], stroke, bw);
+                    self.draw_polyline_aa(&[right_face[0], right_face[1], right_face[2], right_face[3], right_face[0]], stroke, bw);
+                }
             }
 
             self.render_shape_geometry(
@@ -755,16 +784,17 @@ impl HeadlessFramebuffer {
                     }
                 }
             } else {
-                let effective_bg = if matches!(node.shape, ShapeKind::Actor | ShapeKind::Interface) {
+                let is_iso_caption = node.shape.is_isometric_25d() && !matches!(node.shape, ShapeKind::IsoPlatform);
+                let effective_bg = if matches!(node.shape, ShapeKind::Actor | ShapeKind::Interface) || is_iso_caption {
                     canvas_bg
                 } else {
                     alpha_blend_over(fill, canvas_bg)
                 };
                 let tc = ensure_contrast_against(text_col, effective_bg);
-                let max_lines = if h >= font_px * 2.8 { 2 } else { 1 };
+                let max_lines = if h >= font_px * 2.8 && !is_iso_caption { 2 } else { 1 };
                 let lines = self.wrap_text_lines(&node.title, font_px, max_text_w, max_lines);
                 let line_step = font_px * 1.22;
-                let base_y = if matches!(node.shape, ShapeKind::Actor) {
+                let base_y = if matches!(node.shape, ShapeKind::Actor) || is_iso_caption {
                     br.y - (8.0 * vp.zoom).clamp(6.0, 20.0)
                 } else {
                     cy - (lines.len().saturating_sub(1) as f32) * line_step * 0.5
@@ -1030,6 +1060,134 @@ impl HeadlessFramebuffer {
                     let ny = y + h * frac - 5.0;
                     self.fill_rect_aa(x as i32, ny as i32, (x + nw) as i32, (ny + 10.0) as i32, fill);
                     self.stroke_rect_aa(x as i32, ny as i32, (x + nw) as i32, (ny + 10.0) as i32, stroke, bw);
+                }
+            }
+            ShapeKind::IsoCube
+            | ShapeKind::IsoServer
+            | ShapeKind::IsoDatabase
+            | ShapeKind::IsoPlatform
+            | ShapeKind::IsoRouter
+            | ShapeKind::IsoFirewall
+            | ShapeKind::IsoLoadBalancer
+            | ShapeKind::IsoDisk
+            | ShapeKind::IsoLaptop
+            | ShapeKind::IsoCloud => {
+                let shade = |c: [u8; 4], f: f32| -> [u8; 4] {
+                    [
+                        (c[0] as f32 * f).clamp(0.0, 255.0).round() as u8,
+                        (c[1] as f32 * f).clamp(0.0, 255.0).round() as u8,
+                        (c[2] as f32 * f).clamp(0.0, 255.0).round() as u8,
+                        c[3],
+                    ]
+                };
+                let is_default_white = fill[0] > 245 && fill[1] > 245 && fill[2] > 245;
+                let base = if !is_default_white {
+                    fill
+                } else {
+                    let raw: [u8; 3] = match shape {
+                        ShapeKind::IsoServer => [71, 85, 105],
+                        ShapeKind::IsoDatabase => [59, 130, 246],
+                        ShapeKind::IsoPlatform => [165, 180, 252],
+                        ShapeKind::IsoRouter => [14, 165, 233],
+                        ShapeKind::IsoLoadBalancer => [16, 185, 129],
+                        ShapeKind::IsoFirewall => [239, 68, 68],
+                        ShapeKind::IsoDisk => [100, 116, 139],
+                        ShapeKind::IsoLaptop => [59, 130, 246],
+                        ShapeKind::IsoCloud => [125, 211, 252],
+                        _ => [99, 102, 241],
+                    };
+                    [raw[0], raw[1], raw[2], fill[3]]
+                };
+                let top_c = shade(base, 1.32);
+                let left_c = shade(base, 0.96);
+                let right_c = shade(base, 0.68);
+                let rim_c = shade(base, 0.48);
+                let white_detail = [255, 255, 255, 215];
+
+                let model_h = if matches!(shape, ShapeKind::IsoPlatform) { h * 0.92 } else { h * 0.78 };
+                let w2 = w * 0.44;
+                let h_top = match shape {
+                    ShapeKind::IsoPlatform => model_h * 0.36,
+                    ShapeKind::IsoServer => model_h * 0.20,
+                    ShapeKind::IsoRouter | ShapeKind::IsoDisk | ShapeKind::IsoLoadBalancer => model_h * 0.30,
+                    _ => model_h * 0.27,
+                };
+                let extrude = match shape {
+                    ShapeKind::IsoPlatform => model_h * 0.14,
+                    ShapeKind::IsoServer => model_h * 0.56,
+                    ShapeKind::IsoDatabase => model_h * 0.48,
+                    ShapeKind::IsoRouter | ShapeKind::IsoDisk | ShapeKind::IsoLoadBalancer => model_h * 0.28,
+                    _ => model_h * 0.40,
+                };
+                let top_y = y + (model_h - (h_top * 2.0 + extrude)).max(4.0) * 0.5;
+                let p_top = Point::new(cx, top_y);
+                let p_right = Point::new(cx + w2, top_y + h_top);
+                let p_mid = Point::new(cx, top_y + h_top * 2.0);
+                let p_left = Point::new(cx - w2, top_y + h_top);
+                let b_right = Point::new(p_right.x, p_right.y + extrude);
+                let b_mid = Point::new(p_mid.x, p_mid.y + extrude);
+                let b_left = Point::new(p_left.x, p_left.y + extrude);
+
+                let sh = [
+                    Point::new(p_top.x + 3.0, p_top.y + extrude + 6.0),
+                    Point::new(b_right.x + 3.0, b_right.y + 6.0),
+                    Point::new(b_mid.x + 3.0, b_mid.y + 6.0),
+                    Point::new(b_left.x + 3.0, b_left.y + 6.0),
+                ];
+                self.fill_polygon(&sh, [15, 23, 42, 34]);
+                self.fill_polygon(&[p_left, p_mid, b_mid, b_left], left_c);
+                self.fill_polygon(&[p_mid, p_right, b_right, b_mid], right_c);
+                self.fill_polygon(&[p_top, p_right, p_mid, p_left], top_c);
+                self.draw_polyline_aa(&[p_left, p_mid, b_mid, b_left, p_left], rim_c, bw.min(2));
+                self.draw_polyline_aa(&[p_mid, p_right, b_right, b_mid, p_mid], rim_c, bw.min(2));
+                self.draw_polyline_aa(&[p_top, p_right, p_mid, p_left, p_top], rim_c, bw.min(2));
+
+                match shape {
+                    ShapeKind::IsoServer => {
+                        for i in 1..=3 {
+                            let f = i as f32 / 4.0;
+                            let ly = p_left.y + extrude * f;
+                            let my = p_mid.y + extrude * f;
+                            self.draw_thick_line_aa(Point::new(p_left.x + 3.0, ly), Point::new(p_mid.x - 3.0, my), white_detail, 1);
+                            let led = if i == 1 { [34, 197, 94, 255] } else { [56, 189, 248, 255] };
+                            self.fill_circle_aa((p_left.x + (p_mid.x - p_left.x) * 0.22).round() as i32, (ly - 3.0).round() as i32, 2, led);
+                        }
+                    }
+                    ShapeKind::IsoDatabase | ShapeKind::IsoFirewall => {
+                        for f in [0.33, 0.66] {
+                            let ly = p_left.y + extrude * f;
+                            let my = p_mid.y + extrude * f;
+                            let ry = p_right.y + extrude * f;
+                            self.draw_thick_line_aa(Point::new(p_left.x, ly), Point::new(p_mid.x, my), white_detail, 1);
+                            self.draw_thick_line_aa(Point::new(p_mid.x, my), Point::new(p_right.x, ry), white_detail, 1);
+                        }
+                    }
+                    ShapeKind::IsoRouter | ShapeKind::IsoLoadBalancer => {
+                        let tc = Point::new(cx, top_y + h_top);
+                        self.draw_thick_line_aa(Point::new(tc.x - w2 * 0.45, tc.y), Point::new(tc.x + w2 * 0.45, tc.y), white_detail, 1);
+                        self.draw_thick_line_aa(Point::new(tc.x, tc.y - h_top * 0.45), Point::new(tc.x, tc.y + h_top * 0.45), white_detail, 1);
+                        self.fill_circle_aa(tc.x.round() as i32, tc.y.round() as i32, 3, [255, 255, 255, 255]);
+                    }
+                    ShapeKind::IsoDisk => {
+                        let tc = Point::new(cx, top_y + h_top);
+                        self.stroke_circle_aa(tc.x.round() as i32, tc.y.round() as i32, (h_top * 0.52).round() as i32, white_detail, 1);
+                        self.fill_circle_aa(tc.x.round() as i32, tc.y.round() as i32, 3, [255, 255, 255, 255]);
+                    }
+                    ShapeKind::IsoLaptop => {
+                        let screen_h = model_h * 0.42;
+                        let s_tl = Point::new(p_left.x - w2 * 0.08, p_left.y - screen_h);
+                        let s_tr = Point::new(p_top.x - w2 * 0.08, p_top.y - screen_h);
+                        self.fill_polygon(&[s_tl, s_tr, p_top, p_left], [30, 41, 59, 255]);
+                        self.draw_polyline_aa(&[s_tl, s_tr, p_top, p_left, s_tl], rim_c, 1);
+                    }
+                    ShapeKind::IsoCloud => {
+                        let tc = Point::new(cx, top_y + h_top * 0.85);
+                        let r = (w2 * 0.28).max(4.0);
+                        self.fill_circle_aa((tc.x - r * 0.8).round() as i32, (tc.y + r * 0.1).round() as i32, (r * 0.78).round() as i32, [255, 255, 255, 255]);
+                        self.fill_circle_aa((tc.x + r * 0.8).round() as i32, (tc.y + r * 0.1).round() as i32, (r * 0.78).round() as i32, [255, 255, 255, 255]);
+                        self.fill_circle_aa(tc.x.round() as i32, (tc.y - r * 0.25).round() as i32, (r * 0.95).round() as i32, [255, 255, 255, 255]);
+                    }
+                    _ => {}
                 }
             }
             ShapeKind::Interface => {

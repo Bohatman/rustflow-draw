@@ -4,6 +4,7 @@ use rustflow_core::{Node, NodeId, Point, Rect, ShapeKind, SymbolIcon};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StencilCategory {
+    Isometric25D,
     Flowchart,
     Aws,
     Gcp,
@@ -258,6 +259,18 @@ impl PaletteCatalog {
             icon_item("std.monitor", "Observability", StencilCategory::Standard, "", SymbolIcon::Monitor, &["monitor", "metrics", "logs", "grafana"]),
             icon_item("std.terminal", "CLI / Worker", StencilCategory::Standard, "", SymbolIcon::Terminal, &["cli", "terminal", "shell", "worker"]),
             icon_item("std.ai", "AI / LLM", StencilCategory::Standard, "", SymbolIcon::AiModel, &["ai", "llm", "ml", "model", "agent"]),
+
+            // 2.5D Isometric Architecture Models
+            shape_item("iso.cube", "2.5D Service Cube", StencilCategory::Isometric25D, ShapeKind::IsoCube, 128.0, 118.0, &["2.5d", "3d", "iso", "isometric", "cube", "container", "service", "vm"]),
+            shape_item("iso.server", "2.5D Server Tower", StencilCategory::Isometric25D, ShapeKind::IsoServer, 124.0, 146.0, &["2.5d", "3d", "iso", "isometric", "server", "rack", "tower", "vm", "host"]),
+            shape_item("iso.database", "2.5D Database", StencilCategory::Isometric25D, ShapeKind::IsoDatabase, 124.0, 134.0, &["2.5d", "3d", "iso", "isometric", "db", "database", "sql", "postgres", "cylinder"]),
+            shape_item("iso.platform", "2.5D Zone / VPC Slab", StencilCategory::Isometric25D, ShapeKind::IsoPlatform, 260.0, 150.0, &["2.5d", "3d", "iso", "isometric", "platform", "slab", "vpc", "zone", "subnet", "cluster"]),
+            shape_item("iso.router", "2.5D Router", StencilCategory::Isometric25D, ShapeKind::IsoRouter, 132.0, 108.0, &["2.5d", "3d", "iso", "isometric", "router", "gateway", "network"]),
+            shape_item("iso.lb", "2.5D Load Balancer", StencilCategory::Isometric25D, ShapeKind::IsoLoadBalancer, 132.0, 112.0, &["2.5d", "3d", "iso", "isometric", "lb", "load", "balance", "balancer", "proxy"]),
+            shape_item("iso.firewall", "2.5D Firewall", StencilCategory::Isometric25D, ShapeKind::IsoFirewall, 136.0, 120.0, &["2.5d", "3d", "iso", "isometric", "firewall", "waf", "security", "wall"]),
+            shape_item("iso.disk", "2.5D Storage Disk", StencilCategory::Isometric25D, ShapeKind::IsoDisk, 128.0, 108.0, &["2.5d", "3d", "iso", "isometric", "disk", "ssd", "volume", "storage"]),
+            shape_item("iso.laptop", "2.5D Workstation", StencilCategory::Isometric25D, ShapeKind::IsoLaptop, 136.0, 118.0, &["2.5d", "3d", "iso", "isometric", "laptop", "client", "workstation", "pc", "user"]),
+            shape_item("iso.cloud", "2.5D Cloud Node", StencilCategory::Isometric25D, ShapeKind::IsoCloud, 148.0, 114.0, &["2.5d", "3d", "iso", "isometric", "cloud", "internet", "saas"]),
 
             // Flowchart & ISO
             shape_item("flowchart.process", "Process Card", StencilCategory::Flowchart, ShapeKind::ReactFlowCard, 160.0, 76.0, &["process", "step", "card"]),

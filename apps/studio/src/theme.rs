@@ -637,6 +637,104 @@ pub fn draw_stencil_preview(painter: &Painter, rect: Rect, shape: &ShapeKind) {
             ];
             painter.add(egui::Shape::convex_polygon(pts, fill, stroke));
         }
+        ShapeKind::IsoCube
+        | ShapeKind::IsoServer
+        | ShapeKind::IsoDatabase
+        | ShapeKind::IsoPlatform
+        | ShapeKind::IsoRouter
+        | ShapeKind::IsoFirewall
+        | ShapeKind::IsoLoadBalancer
+        | ShapeKind::IsoDisk
+        | ShapeKind::IsoLaptop
+        | ShapeKind::IsoCloud => {
+            let (top_c, left_c, right_c, rim_c) = match shape {
+                ShapeKind::IsoServer => (
+                    Color32::from_rgb(148, 163, 184),
+                    Color32::from_rgb(71, 85, 105),
+                    Color32::from_rgb(30, 41, 59),
+                    Color32::from_rgb(15, 23, 42),
+                ),
+                ShapeKind::IsoDatabase => (
+                    Color32::from_rgb(147, 197, 253),
+                    Color32::from_rgb(59, 130, 246),
+                    Color32::from_rgb(29, 78, 216),
+                    Color32::from_rgb(30, 58, 138),
+                ),
+                ShapeKind::IsoPlatform => (
+                    Color32::from_rgb(224, 231, 255),
+                    Color32::from_rgb(165, 180, 252),
+                    Color32::from_rgb(129, 140, 248),
+                    Color32::from_rgb(79, 70, 229),
+                ),
+                ShapeKind::IsoRouter => (
+                    Color32::from_rgb(125, 211, 252),
+                    Color32::from_rgb(14, 165, 233),
+                    Color32::from_rgb(3, 105, 161),
+                    Color32::from_rgb(12, 74, 110),
+                ),
+                ShapeKind::IsoLoadBalancer => (
+                    Color32::from_rgb(167, 243, 208),
+                    Color32::from_rgb(16, 185, 129),
+                    Color32::from_rgb(4, 120, 87),
+                    Color32::from_rgb(6, 78, 59),
+                ),
+                ShapeKind::IsoFirewall => (
+                    Color32::from_rgb(252, 165, 165),
+                    Color32::from_rgb(239, 68, 68),
+                    Color32::from_rgb(185, 28, 28),
+                    Color32::from_rgb(127, 29, 29),
+                ),
+                ShapeKind::IsoDisk => (
+                    Color32::from_rgb(203, 213, 225),
+                    Color32::from_rgb(100, 116, 139),
+                    Color32::from_rgb(51, 65, 85),
+                    Color32::from_rgb(30, 41, 59),
+                ),
+                ShapeKind::IsoLaptop => (
+                    Color32::from_rgb(191, 219, 254),
+                    Color32::from_rgb(96, 165, 250),
+                    Color32::from_rgb(37, 99, 235),
+                    Color32::from_rgb(30, 58, 138),
+                ),
+                ShapeKind::IsoCloud => (
+                    Color32::from_rgb(240, 249, 255),
+                    Color32::from_rgb(186, 230, 253),
+                    Color32::from_rgb(125, 211, 252),
+                    Color32::from_rgb(2, 132, 199),
+                ),
+                _ => (
+                    Color32::from_rgb(199, 210, 254),
+                    Color32::from_rgb(129, 140, 248),
+                    Color32::from_rgb(79, 70, 229),
+                    Color32::from_rgb(49, 46, 129),
+                ),
+            };
+            let cx = r.center().x;
+            let w2 = r.width() * 0.44;
+            let h_top = match shape {
+                ShapeKind::IsoPlatform => r.height() * 0.34,
+                ShapeKind::IsoServer => r.height() * 0.22,
+                _ => r.height() * 0.28,
+            };
+            let extrude = match shape {
+                ShapeKind::IsoPlatform => r.height() * 0.16,
+                ShapeKind::IsoServer => r.height() * 0.50,
+                ShapeKind::IsoRouter | ShapeKind::IsoDisk => r.height() * 0.26,
+                _ => r.height() * 0.38,
+            };
+            let top_y = r.center().y - (h_top + extrude * 0.5) * 0.72;
+            let p_top = Pos2::new(cx, top_y);
+            let p_right = Pos2::new(cx + w2, top_y + h_top);
+            let p_mid = Pos2::new(cx, top_y + h_top * 2.0);
+            let p_left = Pos2::new(cx - w2, top_y + h_top);
+            let b_right = Pos2::new(p_right.x, p_right.y + extrude);
+            let b_mid = Pos2::new(p_mid.x, p_mid.y + extrude);
+            let b_left = Pos2::new(p_left.x, p_left.y + extrude);
+            let s = Stroke::new(0.9_f32, rim_c);
+            painter.add(egui::Shape::convex_polygon(vec![p_left, p_mid, b_mid, b_left], left_c, s));
+            painter.add(egui::Shape::convex_polygon(vec![p_mid, p_right, b_right, b_mid], right_c, s));
+            painter.add(egui::Shape::convex_polygon(vec![p_top, p_right, p_mid, p_left], top_c, s));
+        }
         ShapeKind::ImageNode => {
             painter.rect_filled(r, 2.0, fill);
             painter.rect_stroke(r, 2.0, stroke, egui::StrokeKind::Inside);

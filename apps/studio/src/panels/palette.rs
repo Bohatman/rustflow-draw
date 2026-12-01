@@ -62,7 +62,8 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                 ui.set_min_size(ui.available_size());
                 ui.vertical(|ui| {
                     let query = app.palette_search.trim().to_lowercase();
-                    let all_cats: [(StencilCategory, &str, &str, Option<Color32>); 10] = [
+                    let all_cats: [(StencilCategory, &str, &str, Option<Color32>); 11] = [
+                        (StencilCategory::Isometric25D, "2.5D Isometric Models", "2.5D", Some(Color32::from_rgb(99, 102, 241))),
                         (StencilCategory::Aws, "AWS Cloud", "AWS", Some(Color32::from_rgb(237, 113, 0))),
                         (StencilCategory::Azure, "Microsoft Azure", "Azure", Some(Color32::from_rgb(0, 120, 212))),
                         (StencilCategory::Gcp, "Google Cloud (GCP)", "GCP", Some(Color32::from_rgb(66, 133, 244))),
@@ -530,7 +531,8 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                             }
                         }
 
-                        let sections: [(StencilCategory, &'static str, Option<Color32>); 10] = [
+                        let sections: [(StencilCategory, &'static str, Option<Color32>); 11] = [
+                            (StencilCategory::Isometric25D, "2.5D Isometric Models", Some(Color32::from_rgb(99, 102, 241))),
                             (StencilCategory::Aws, "AWS Cloud", Some(Color32::from_rgb(237, 113, 0))),
                             (StencilCategory::Azure, "Microsoft Azure", Some(Color32::from_rgb(0, 120, 212))),
                             (StencilCategory::Gcp, "Google Cloud (GCP)", Some(Color32::from_rgb(66, 133, 244))),
