@@ -260,6 +260,23 @@ pub enum SymbolIcon {
     AiModel,
     Browser,
     MobileApp,
+    // Famous Developer Tools
+    VsCode,
+    Ide,
+    Postman,
+    GitHub,
+    GitLab,
+    Jenkins,
+    Terraform,
+    Ansible,
+    Grafana,
+    Prometheus,
+    Elasticsearch,
+    RabbitMq,
+    Jira,
+    Slack,
+    Figma,
+    Swagger,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

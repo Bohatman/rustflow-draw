@@ -245,6 +245,23 @@ impl PaletteCatalog {
             icon_item("infra.kafka", "Apache Kafka", StencilCategory::InfraDevOps, "", SymbolIcon::Kafka, &["kafka", "stream", "queue", "events"]),
             icon_item("infra.nginx", "NGINX Proxy", StencilCategory::InfraDevOps, "", SymbolIcon::Nginx, &["nginx", "proxy", "ingress", "web"]),
             icon_item("infra.cdn", "Edge CDN", StencilCategory::InfraDevOps, "", SymbolIcon::Cdn, &["cdn", "edge", "cache", "network"]),
+            // Famous Developer Tools
+            icon_item("tool.vscode", "VS Code", StencilCategory::InfraDevOps, "", SymbolIcon::VsCode, &["vscode", "vs", "code", "editor", "ide", "microsoft", "dev"]),
+            icon_item("tool.ide", "IDE / JetBrains", StencilCategory::InfraDevOps, "", SymbolIcon::Ide, &["ide", "jetbrains", "intellij", "goland", "rustrover", "pycharm", "editor", "code"]),
+            icon_item("tool.postman", "Postman", StencilCategory::InfraDevOps, "", SymbolIcon::Postman, &["postman", "api", "rest", "http", "test", "client", "insomnia"]),
+            icon_item("tool.github", "GitHub", StencilCategory::InfraDevOps, "", SymbolIcon::GitHub, &["github", "git", "repo", "actions", "pr", "code"]),
+            icon_item("tool.gitlab", "GitLab", StencilCategory::InfraDevOps, "", SymbolIcon::GitLab, &["gitlab", "git", "repo", "cicd", "runner", "devops"]),
+            icon_item("tool.jenkins", "Jenkins", StencilCategory::InfraDevOps, "", SymbolIcon::Jenkins, &["jenkins", "ci", "cd", "pipeline", "build", "automation"]),
+            icon_item("tool.terraform", "Terraform", StencilCategory::InfraDevOps, "", SymbolIcon::Terraform, &["terraform", "iac", "hashicorp", "opentofu", "infra", "provision"]),
+            icon_item("tool.ansible", "Ansible", StencilCategory::InfraDevOps, "", SymbolIcon::Ansible, &["ansible", "automation", "playbook", "config", "devops"]),
+            icon_item("tool.grafana", "Grafana", StencilCategory::InfraDevOps, "", SymbolIcon::Grafana, &["grafana", "dashboard", "metrics", "observability", "monitoring"]),
+            icon_item("tool.prometheus", "Prometheus", StencilCategory::InfraDevOps, "", SymbolIcon::Prometheus, &["prometheus", "metrics", "alerts", "monitoring", "observability"]),
+            icon_item("tool.elastic", "Elasticsearch", StencilCategory::InfraDevOps, "", SymbolIcon::Elasticsearch, &["elasticsearch", "elastic", "elk", "kibana", "search", "logs"]),
+            icon_item("tool.rabbitmq", "RabbitMQ", StencilCategory::InfraDevOps, "", SymbolIcon::RabbitMq, &["rabbitmq", "amqp", "queue", "broker", "messaging"]),
+            icon_item("tool.swagger", "Swagger / OpenAPI", StencilCategory::InfraDevOps, "", SymbolIcon::Swagger, &["swagger", "openapi", "api", "docs", "rest", "spec"]),
+            icon_item("tool.jira", "Jira", StencilCategory::Standard, "", SymbolIcon::Jira, &["jira", "atlassian", "tickets", "agile", "scrum", "kanban"]),
+            icon_item("tool.slack", "Slack", StencilCategory::Standard, "", SymbolIcon::Slack, &["slack", "chat", "alerts", "webhook", "team", "notify"]),
+            icon_item("tool.figma", "Figma", StencilCategory::Standard, "", SymbolIcon::Figma, &["figma", "design", "ui", "ux", "prototype"]),
 
             // Standard System Icons
             icon_item("std.user", "User", StencilCategory::Standard, "", SymbolIcon::User, &["user", "person", "client", "actor"]),

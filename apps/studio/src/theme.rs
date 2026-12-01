@@ -1202,6 +1202,22 @@ pub fn symbol_icon_accent(icon: SymbolIcon) -> Color32 {
         SymbolIcon::User | SymbolIcon::Users => Color32::from_rgb(30, 64, 175),
         SymbolIcon::Browser => Color32::from_rgb(29, 78, 216),
         SymbolIcon::MobileApp => Color32::from_rgb(51, 65, 85),
+        SymbolIcon::VsCode => Color32::from_rgb(0, 122, 204),
+        SymbolIcon::Ide => Color32::from_rgb(124, 58, 237),
+        SymbolIcon::Postman => Color32::from_rgb(255, 108, 55),
+        SymbolIcon::GitHub => Color32::from_rgb(36, 41, 47),
+        SymbolIcon::GitLab => Color32::from_rgb(252, 109, 38),
+        SymbolIcon::Jenkins => Color32::from_rgb(210, 73, 57),
+        SymbolIcon::Terraform => Color32::from_rgb(123, 66, 188),
+        SymbolIcon::Ansible => Color32::from_rgb(26, 25, 24),
+        SymbolIcon::Grafana => Color32::from_rgb(244, 104, 0),
+        SymbolIcon::Prometheus => Color32::from_rgb(230, 82, 44),
+        SymbolIcon::Elasticsearch => Color32::from_rgb(0, 191, 179),
+        SymbolIcon::RabbitMq => Color32::from_rgb(255, 102, 0),
+        SymbolIcon::Jira => Color32::from_rgb(0, 82, 204),
+        SymbolIcon::Slack => Color32::from_rgb(74, 21, 75),
+        SymbolIcon::Figma => Color32::from_rgb(162, 89, 255),
+        SymbolIcon::Swagger => Color32::from_rgb(73, 156, 36),
         SymbolIcon::Globe => Color32::from_rgb(14, 116, 144),
         SymbolIcon::Lock | SymbolIcon::Key => Color32::from_rgb(180, 83, 9),
         SymbolIcon::Api | SymbolIcon::Webhook => Color32::from_rgb(15, 118, 110),
@@ -1721,6 +1737,178 @@ pub fn draw_symbol_icon(painter: &Painter, rect: Rect, icon: SymbolIcon) {
                 [Pos2::new(c.x - u * 0.22, r.max.y - u * 0.22), Pos2::new(c.x + u * 0.22, r.max.y - u * 0.22)],
                 thin,
             );
+        }
+        SymbolIcon::VsCode => {
+            // VS Code iconic ribbon / folded chevron
+            let right_bar_top = Pos2::new(c.x + u * 0.56, c.y - u * 0.78);
+            let right_bar_bot = Pos2::new(c.x + u * 0.56, c.y + u * 0.78);
+            let left_top = Pos2::new(c.x - u * 0.66, c.y - u * 0.36);
+            let left_bot = Pos2::new(c.x - u * 0.66, c.y + u * 0.36);
+            painter.line_segment([right_bar_top, right_bar_bot], st);
+            painter.line_segment([right_bar_top, left_bot], st);
+            painter.line_segment([right_bar_bot, left_top], st);
+            painter.line_segment([left_top, Pos2::new(c.x - u * 0.28, c.y)], thin);
+            painter.line_segment([left_bot, Pos2::new(c.x - u * 0.28, c.y)], thin);
+        }
+        SymbolIcon::Ide => {
+            // Code editor frame with </> brackets
+            let r = Rect::from_center_size(c, Vec2::new(u * 1.64, u * 1.32));
+            painter.rect_stroke(r, 2.5, st, egui::StrokeKind::Inside);
+            painter.line_segment([Pos2::new(c.x - u * 0.28, c.y - u * 0.28), Pos2::new(c.x - u * 0.54, c.y)], thin);
+            painter.line_segment([Pos2::new(c.x - u * 0.54, c.y), Pos2::new(c.x - u * 0.28, c.y + u * 0.28)], thin);
+            painter.line_segment([Pos2::new(c.x + u * 0.28, c.y - u * 0.28), Pos2::new(c.x + u * 0.54, c.y)], thin);
+            painter.line_segment([Pos2::new(c.x + u * 0.54, c.y), Pos2::new(c.x + u * 0.28, c.y + u * 0.28)], thin);
+            painter.line_segment([Pos2::new(c.x + u * 0.08, c.y - u * 0.32), Pos2::new(c.x - u * 0.08, c.y + u * 0.32)], thin);
+        }
+        SymbolIcon::Postman => {
+            // Postman circle + diagonal launch vector
+            painter.circle_stroke(c, u * 0.80, st);
+            let tail = Pos2::new(c.x - u * 0.42, c.y + u * 0.42);
+            let nose = Pos2::new(c.x + u * 0.44, c.y - u * 0.44);
+            painter.line_segment([tail, nose], st);
+            painter.line_segment([nose, Pos2::new(nose.x - u * 0.38, nose.y + u * 0.08)], thin);
+            painter.line_segment([nose, Pos2::new(nose.x - u * 0.08, nose.y + u * 0.38)], thin);
+            painter.circle_filled(c, (u * 0.16).max(1.8), white);
+        }
+        SymbolIcon::GitHub => {
+            // Octocat-style rounded head with two cat ears
+            let head_c = Pos2::new(c.x, c.y + u * 0.10);
+            painter.circle_stroke(head_c, u * 0.62, st);
+            painter.line_segment([Pos2::new(c.x - u * 0.46, c.y - u * 0.32), Pos2::new(c.x - u * 0.56, c.y - u * 0.74)], st);
+            painter.line_segment([Pos2::new(c.x - u * 0.56, c.y - u * 0.74), Pos2::new(c.x - u * 0.18, c.y - u * 0.50)], st);
+            painter.line_segment([Pos2::new(c.x + u * 0.46, c.y - u * 0.32), Pos2::new(c.x + u * 0.56, c.y - u * 0.74)], st);
+            painter.line_segment([Pos2::new(c.x + u * 0.56, c.y - u * 0.74), Pos2::new(c.x + u * 0.18, c.y - u * 0.50)], st);
+            painter.circle_filled(Pos2::new(c.x - u * 0.22, c.y + u * 0.06), (u * 0.11).max(1.5), white);
+            painter.circle_filled(Pos2::new(c.x + u * 0.22, c.y + u * 0.06), (u * 0.11).max(1.5), white);
+        }
+        SymbolIcon::GitLab => {
+            // Geometric tanuki fox silhouette
+            let fox = vec![
+                Pos2::new(c.x, c.y + u * 0.78),
+                Pos2::new(c.x - u * 0.78, c.y + u * 0.10),
+                Pos2::new(c.x - u * 0.52, c.y - u * 0.74),
+                Pos2::new(c.x - u * 0.22, c.y - u * 0.12),
+                Pos2::new(c.x + u * 0.22, c.y - u * 0.12),
+                Pos2::new(c.x + u * 0.52, c.y - u * 0.74),
+                Pos2::new(c.x + u * 0.78, c.y + u * 0.10),
+            ];
+            painter.add(egui::Shape::closed_line(fox, st));
+        }
+        SymbolIcon::Jenkins => {
+            // Build gear ring + bowtie center
+            painter.circle_stroke(c, u * 0.78, st);
+            let bow = vec![
+                Pos2::new(c.x - u * 0.44, c.y - u * 0.26),
+                Pos2::new(c.x, c.y),
+                Pos2::new(c.x - u * 0.44, c.y + u * 0.26),
+            ];
+            let bow2 = vec![
+                Pos2::new(c.x + u * 0.44, c.y - u * 0.26),
+                Pos2::new(c.x, c.y),
+                Pos2::new(c.x + u * 0.44, c.y + u * 0.26),
+            ];
+            painter.add(egui::Shape::closed_line(bow, thin));
+            painter.add(egui::Shape::closed_line(bow2, thin));
+        }
+        SymbolIcon::Terraform => {
+            // Signature 3 isometric stacked blocks
+            let b1 = vec![
+                Pos2::new(c.x - u * 0.68, c.y - u * 0.66),
+                Pos2::new(c.x - u * 0.12, c.y - u * 0.34),
+                Pos2::new(c.x - u * 0.12, c.y + u * 0.22),
+                Pos2::new(c.x - u * 0.68, c.y - u * 0.10),
+            ];
+            let b2 = vec![
+                Pos2::new(c.x + u * 0.04, c.y - u * 0.30),
+                Pos2::new(c.x + u * 0.64, c.y - u * 0.62),
+                Pos2::new(c.x + u * 0.64, c.y - u * 0.06),
+                Pos2::new(c.x + u * 0.04, c.y + u * 0.26),
+            ];
+            let b3 = vec![
+                Pos2::new(c.x - u * 0.12, c.y + u * 0.30),
+                Pos2::new(c.x + u * 0.44, c.y + u * 0.62),
+                Pos2::new(c.x + u * 0.44, c.y + u * 0.06),
+                Pos2::new(c.x - u * 0.12, c.y - u * 0.26),
+            ];
+            painter.add(egui::Shape::closed_line(b1, thin));
+            painter.add(egui::Shape::closed_line(b2, thin));
+            painter.add(egui::Shape::closed_line(b3, thin));
+        }
+        SymbolIcon::Ansible => {
+            // Circle + bold A slash
+            painter.circle_stroke(c, u * 0.82, st);
+            painter.line_segment([Pos2::new(c.x - u * 0.38, c.y + u * 0.48), Pos2::new(c.x + u * 0.02, c.y - u * 0.52)], st);
+            painter.line_segment([Pos2::new(c.x + u * 0.02, c.y - u * 0.52), Pos2::new(c.x + u * 0.40, c.y + u * 0.48)], st);
+            painter.line_segment([Pos2::new(c.x - u * 0.22, c.y + u * 0.12), Pos2::new(c.x + u * 0.40, c.y + u * 0.48)], thin);
+        }
+        SymbolIcon::Grafana => {
+            // Gauge arc + rising telemetry bars
+            painter.circle_stroke(c, u * 0.78, st);
+            painter.line_segment([Pos2::new(c.x - u * 0.36, c.y + u * 0.34), Pos2::new(c.x - u * 0.36, c.y + u * 0.02)], st);
+            painter.line_segment([Pos2::new(c.x, c.y + u * 0.34), Pos2::new(c.x, c.y - u * 0.28)], st);
+            painter.line_segment([Pos2::new(c.x + u * 0.36, c.y + u * 0.34), Pos2::new(c.x + u * 0.36, c.y - u * 0.12)], st);
+        }
+        SymbolIcon::Prometheus => {
+            // Flame over pedestal bars
+            let flame = vec![
+                Pos2::new(c.x, c.y - u * 0.80),
+                Pos2::new(c.x + u * 0.44, c.y - u * 0.10),
+                Pos2::new(c.x + u * 0.32, c.y + u * 0.28),
+                Pos2::new(c.x - u * 0.32, c.y + u * 0.28),
+                Pos2::new(c.x - u * 0.44, c.y - u * 0.10),
+            ];
+            painter.add(egui::Shape::closed_line(flame, st));
+            painter.line_segment([Pos2::new(c.x - u * 0.52, c.y + u * 0.52), Pos2::new(c.x + u * 0.52, c.y + u * 0.52)], st);
+            painter.line_segment([Pos2::new(c.x - u * 0.30, c.y + u * 0.76), Pos2::new(c.x + u * 0.30, c.y + u * 0.76)], thin);
+        }
+        SymbolIcon::Elasticsearch => {
+            // 3 stacked horizontal search bands inside circle
+            painter.circle_stroke(c, u * 0.82, st);
+            for dy in [-0.32, 0.0, 0.32] {
+                painter.line_segment([Pos2::new(c.x - u * 0.54, c.y + u * dy), Pos2::new(c.x + u * 0.54, c.y + u * dy)], st);
+            }
+        }
+        SymbolIcon::RabbitMq => {
+            // Rabbit ears + message box body
+            let body = Rect::from_center_size(Pos2::new(c.x, c.y + u * 0.28), Vec2::new(u * 1.40, u * 0.96));
+            painter.rect_stroke(body, 2.0, st, egui::StrokeKind::Inside);
+            painter.line_segment([Pos2::new(body.min.x + u * 0.20, body.min.y), Pos2::new(body.min.x + u * 0.20, c.y - u * 0.74)], st);
+            painter.line_segment([Pos2::new(body.min.x + u * 0.56, body.min.y), Pos2::new(body.min.x + u * 0.56, c.y - u * 0.74)], st);
+            painter.circle_filled(Pos2::new(body.max.x - u * 0.30, body.center().y), (u * 0.14).max(1.6), white);
+        }
+        SymbolIcon::Jira => {
+            // Stacked upward-right chevrons
+            for off in [-0.22, 0.22] {
+                let p0 = Pos2::new(c.x - u * 0.42 + u * off, c.y - u * 0.12 - u * off);
+                let p1 = Pos2::new(c.x + u * 0.26 + u * off, c.y - u * 0.12 - u * off);
+                let p2 = Pos2::new(c.x + u * 0.26 + u * off, c.y + u * 0.56 - u * off);
+                painter.line_segment([p0, p1], st);
+                painter.line_segment([p1, p2], st);
+            }
+        }
+        SymbolIcon::Slack => {
+            // Iconic # hash grid
+            for off in [-0.30, 0.30] {
+                painter.line_segment([Pos2::new(c.x + u * off, c.y - u * 0.70), Pos2::new(c.x + u * off, c.y + u * 0.70)], st);
+                painter.line_segment([Pos2::new(c.x - u * 0.70, c.y + u * off), Pos2::new(c.x + u * 0.70, c.y + u * off)], st);
+            }
+        }
+        SymbolIcon::Figma => {
+            // Iconic 5-circle Figma grid (3 left, 2 right)
+            let r = (u * 0.28).max(2.2);
+            for (dx, dy) in [(-0.28, -0.56), (0.28, -0.56), (-0.28, 0.0), (0.28, 0.0), (-0.28, 0.56)] {
+                painter.circle_stroke(Pos2::new(c.x + u * dx, c.y + u * dy), r, thin);
+            }
+        }
+        SymbolIcon::Swagger => {
+            // OpenAPI { ... } curly braces + 3 dots
+            painter.line_segment([Pos2::new(c.x - u * 0.40, c.y - u * 0.64), Pos2::new(c.x - u * 0.64, c.y)], st);
+            painter.line_segment([Pos2::new(c.x - u * 0.64, c.y), Pos2::new(c.x - u * 0.40, c.y + u * 0.64)], st);
+            painter.line_segment([Pos2::new(c.x + u * 0.40, c.y - u * 0.64), Pos2::new(c.x + u * 0.64, c.y)], st);
+            painter.line_segment([Pos2::new(c.x + u * 0.64, c.y), Pos2::new(c.x + u * 0.40, c.y + u * 0.64)], st);
+            for dx in [-0.24, 0.0, 0.24] {
+                painter.circle_filled(Pos2::new(c.x + u * dx, c.y), (u * 0.10).max(1.5), white);
+            }
         }
         SymbolIcon::AwsBedrock
         | SymbolIcon::AwsSageMaker

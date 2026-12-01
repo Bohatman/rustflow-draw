@@ -2228,6 +2228,132 @@ impl HeadlessFramebuffer {
                 stroke_rect(self, cx - u * 0.51, cy - u * 0.83, u * 1.02, u * 1.66, 3.0, sw);
                 self.draw_thick_line_aa(Point::new(cx - u * 0.22, cy + u * 0.61), Point::new(cx + u * 0.22, cy + u * 0.61), white, thin);
             }
+            SymbolIcon::VsCode => {
+                let rt = Point::new(cx + u * 0.56, cy - u * 0.78);
+                let rb = Point::new(cx + u * 0.56, cy + u * 0.78);
+                let lt = Point::new(cx - u * 0.66, cy - u * 0.36);
+                let lb = Point::new(cx - u * 0.66, cy + u * 0.36);
+                self.draw_thick_line_aa(rt, rb, white, sw);
+                self.draw_thick_line_aa(rt, lb, white, sw);
+                self.draw_thick_line_aa(rb, lt, white, sw);
+            }
+            SymbolIcon::Ide => {
+                stroke_rect(self, cx - u * 0.82, cy - u * 0.66, u * 1.64, u * 1.32, 2.5, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.28, cy - u * 0.28), Point::new(cx - u * 0.54, cy), white, thin);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.54, cy), Point::new(cx - u * 0.28, cy + u * 0.28), white, thin);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.28, cy - u * 0.28), Point::new(cx + u * 0.54, cy), white, thin);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.54, cy), Point::new(cx + u * 0.28, cy + u * 0.28), white, thin);
+            }
+            SymbolIcon::Postman => {
+                stroke_circle(self, cx, cy, u * 0.80, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.42, cy + u * 0.42), Point::new(cx + u * 0.44, cy - u * 0.44), white, sw);
+                self.fill_circle_aa(cx.round() as i32, cy.round() as i32, (u * 0.16).round().max(2.0) as i32, white);
+            }
+            SymbolIcon::GitHub => {
+                stroke_circle(self, cx, cy + u * 0.10, u * 0.62, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.46, cy - u * 0.32), Point::new(cx - u * 0.56, cy - u * 0.74), white, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.46, cy - u * 0.32), Point::new(cx + u * 0.56, cy - u * 0.74), white, sw);
+            }
+            SymbolIcon::GitLab => {
+                let fox = vec![
+                    Point::new(cx, cy + u * 0.78),
+                    Point::new(cx - u * 0.78, cy + u * 0.10),
+                    Point::new(cx - u * 0.52, cy - u * 0.74),
+                    Point::new(cx - u * 0.22, cy - u * 0.12),
+                    Point::new(cx + u * 0.22, cy - u * 0.12),
+                    Point::new(cx + u * 0.52, cy - u * 0.74),
+                    Point::new(cx + u * 0.78, cy + u * 0.10),
+                    Point::new(cx, cy + u * 0.78),
+                ];
+                self.draw_polyline_aa(&fox, white, sw);
+            }
+            SymbolIcon::Jenkins => {
+                stroke_circle(self, cx, cy, u * 0.78, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.44, cy - u * 0.26), Point::new(cx + u * 0.44, cy + u * 0.26), white, thin);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.44, cy + u * 0.26), Point::new(cx + u * 0.44, cy - u * 0.26), white, thin);
+            }
+            SymbolIcon::Terraform => {
+                let b1 = [
+                    Point::new(cx - u * 0.68, cy - u * 0.66),
+                    Point::new(cx - u * 0.12, cy - u * 0.34),
+                    Point::new(cx - u * 0.12, cy + u * 0.22),
+                    Point::new(cx - u * 0.68, cy - u * 0.10),
+                    Point::new(cx - u * 0.68, cy - u * 0.66),
+                ];
+                let b2 = [
+                    Point::new(cx + u * 0.04, cy - u * 0.30),
+                    Point::new(cx + u * 0.64, cy - u * 0.62),
+                    Point::new(cx + u * 0.64, cy - u * 0.06),
+                    Point::new(cx + u * 0.04, cy + u * 0.26),
+                    Point::new(cx + u * 0.04, cy - u * 0.30),
+                ];
+                self.draw_polyline_aa(&b1, white, thin);
+                self.draw_polyline_aa(&b2, white, thin);
+            }
+            SymbolIcon::Ansible => {
+                stroke_circle(self, cx, cy, u * 0.82, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.38, cy + u * 0.48), Point::new(cx + u * 0.02, cy - u * 0.52), white, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.02, cy - u * 0.52), Point::new(cx + u * 0.40, cy + u * 0.48), white, sw);
+            }
+            SymbolIcon::Grafana => {
+                stroke_circle(self, cx, cy, u * 0.78, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.36, cy + u * 0.34), Point::new(cx - u * 0.36, cy + u * 0.02), white, sw);
+                self.draw_thick_line_aa(Point::new(cx, cy + u * 0.34), Point::new(cx, cy - u * 0.28), white, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.36, cy + u * 0.34), Point::new(cx + u * 0.36, cy - u * 0.12), white, sw);
+            }
+            SymbolIcon::Prometheus => {
+                let flame = [
+                    Point::new(cx, cy - u * 0.80),
+                    Point::new(cx + u * 0.44, cy - u * 0.10),
+                    Point::new(cx + u * 0.32, cy + u * 0.28),
+                    Point::new(cx - u * 0.32, cy + u * 0.28),
+                    Point::new(cx - u * 0.44, cy - u * 0.10),
+                    Point::new(cx, cy - u * 0.80),
+                ];
+                self.draw_polyline_aa(&flame, white, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.52, cy + u * 0.52), Point::new(cx + u * 0.52, cy + u * 0.52), white, sw);
+            }
+            SymbolIcon::Elasticsearch => {
+                stroke_circle(self, cx, cy, u * 0.82, sw);
+                for dy in [-0.32, 0.0, 0.32] {
+                    self.draw_thick_line_aa(Point::new(cx - u * 0.54, cy + u * dy), Point::new(cx + u * 0.54, cy + u * dy), white, sw);
+                }
+            }
+            SymbolIcon::RabbitMq => {
+                stroke_rect(self, cx - u * 0.70, cy - u * 0.20, u * 1.40, u * 0.96, 2.0, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.50, cy - u * 0.20), Point::new(cx - u * 0.50, cy - u * 0.74), white, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.14, cy - u * 0.20), Point::new(cx - u * 0.14, cy - u * 0.74), white, sw);
+            }
+            SymbolIcon::Jira => {
+                for off in [-0.22, 0.22] {
+                    let p0 = Point::new(cx - u * 0.42 + u * off, cy - u * 0.12 - u * off);
+                    let p1 = Point::new(cx + u * 0.26 + u * off, cy - u * 0.12 - u * off);
+                    let p2 = Point::new(cx + u * 0.26 + u * off, cy + u * 0.56 - u * off);
+                    self.draw_thick_line_aa(p0, p1, white, sw);
+                    self.draw_thick_line_aa(p1, p2, white, sw);
+                }
+            }
+            SymbolIcon::Slack => {
+                for off in [-0.30, 0.30] {
+                    self.draw_thick_line_aa(Point::new(cx + u * off, cy - u * 0.70), Point::new(cx + u * off, cy + u * 0.70), white, sw);
+                    self.draw_thick_line_aa(Point::new(cx - u * 0.70, cy + u * off), Point::new(cx + u * 0.70, cy + u * off), white, sw);
+                }
+            }
+            SymbolIcon::Figma => {
+                let r = (u * 0.28).max(2.2);
+                for (dx, dy) in [(-0.28, -0.56), (0.28, -0.56), (-0.28, 0.0), (0.28, 0.0), (-0.28, 0.56)] {
+                    stroke_circle(self, cx + u * dx, cy + u * dy, r, thin);
+                }
+            }
+            SymbolIcon::Swagger => {
+                self.draw_thick_line_aa(Point::new(cx - u * 0.40, cy - u * 0.64), Point::new(cx - u * 0.64, cy), white, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.64, cy), Point::new(cx - u * 0.40, cy + u * 0.64), white, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.40, cy - u * 0.64), Point::new(cx + u * 0.64, cy), white, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.64, cy), Point::new(cx + u * 0.40, cy + u * 0.64), white, sw);
+                for dx in [-0.24, 0.0, 0.24] {
+                    self.fill_circle_aa((cx + u * dx).round() as i32, cy.round() as i32, 2, white);
+                }
+            }
             SymbolIcon::AwsBedrock
             | SymbolIcon::AwsSageMaker
             | SymbolIcon::AwsRekognition
@@ -2397,6 +2523,22 @@ fn raster_icon_accent(icon: rustflow_core::SymbolIcon) -> [u8; 4] {
         SymbolIcon::User | SymbolIcon::Users => [30, 64, 175, 255],
         SymbolIcon::Browser => [29, 78, 216, 255],
         SymbolIcon::MobileApp => [51, 65, 85, 255],
+        SymbolIcon::VsCode => [0, 122, 204, 255],
+        SymbolIcon::Ide => [124, 58, 237, 255],
+        SymbolIcon::Postman => [255, 108, 55, 255],
+        SymbolIcon::GitHub => [36, 41, 47, 255],
+        SymbolIcon::GitLab => [252, 109, 38, 255],
+        SymbolIcon::Jenkins => [210, 73, 57, 255],
+        SymbolIcon::Terraform => [123, 66, 188, 255],
+        SymbolIcon::Ansible => [26, 25, 24, 255],
+        SymbolIcon::Grafana => [244, 104, 0, 255],
+        SymbolIcon::Prometheus => [230, 82, 44, 255],
+        SymbolIcon::Elasticsearch => [0, 191, 179, 255],
+        SymbolIcon::RabbitMq => [255, 102, 0, 255],
+        SymbolIcon::Jira => [0, 82, 204, 255],
+        SymbolIcon::Slack => [74, 21, 75, 255],
+        SymbolIcon::Figma => [162, 89, 255, 255],
+        SymbolIcon::Swagger => [73, 156, 36, 255],
         SymbolIcon::Globe => [14, 116, 144, 255],
         SymbolIcon::Lock | SymbolIcon::Key => [180, 83, 9, 255],
         SymbolIcon::Api | SymbolIcon::Webhook => [15, 118, 110, 255],
