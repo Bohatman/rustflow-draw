@@ -2,3 +2,6 @@
 target = "index.html"
 dist = "dist"
 public_url = "/"
+offline = true
+frozen = true
+locked = true

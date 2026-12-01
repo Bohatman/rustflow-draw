@@ -52,12 +52,25 @@ systemctl --user daemon-reload
 systemctl --user enable --now bohat-drawio
 ```
 
+### Option D: Airgap / Offline Build (Zero Internet Required)
+All workspace crates are vendored in `vendor/` and `.cargo/config.toml` + `apps/studio/Trunk.toml` are preconfigured for offline builds:
+```bash
+# Build everything offline (desktop + server + WASM bundle)
+./scripts/build-airgap.sh all
+
+# Or build individual targets:
+./scripts/build-airgap.sh desktop
+./scripts/build-airgap.sh server
+./scripts/build-airgap.sh web
+```
+> **WASM note:** Offline `trunk build` requires `wasm-bindgen` (`0.2.130`) in `PATH` or `~/.cache/trunk/wasm-bindgen-0.2.130/` (pre-install it in your airgap image so `trunk` does not try to download it).
+
 ---
 
 ## 2. Key Features
 
 ### Cross-Device Responsive UX (PC, Mac, Smartphone, Tablet)
-- **Desktop (PC & Mac):** Full 3-column Platinum studio with virtualized **Symbols & Cloud** left palette, 120fps GPU-tiled canvas with interactive **Minimap**, and **Inspector** right panel.
+- **Desktop (PC & Mac):** Full 3-column Platinum studio with virtualized **Symbols & Cloud** left palette, 120fps GPU-tiled canvas with interactive **Minimap**, and **Inspector** right panel. Zero mode-switching navigation: **right-click drag** anywhere to pan (right-click tap opens the context menu), **edge auto-pan** when dragging near viewport borders, and **hold `Space`** (or middle-drag) to pan.
 - **Smartphone & Tablet:** Auto-collapses side panels on launch so the canvas gets 100% of the viewport; single-row horizontally scrollable top menubar and toolbar with quick **`Symbols`**, **`Inspector`**, and **`Pan` / `Select`** toggles; 2-finger pinch-to-zoom & pan; 1-finger canvas pan in `Pan` mode; auto-closes the Symbols drawer when tapping a symbol on smartphones.
 
 ### Copy Selection / Select All Directly as Picture into PowerPoint & Slides
