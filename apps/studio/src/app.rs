@@ -569,6 +569,16 @@ impl BohatDrawApp {
                 radius: 4.0,
                 color: stroke,
             },
+            3 => EdgeAnimation::DataPackets {
+                speed: 58.0,
+                packet_count: 3,
+                color: stroke,
+            },
+            4 => EdgeAnimation::NeonBeam {
+                speed: 78.0,
+                beam_length: 0.22,
+                color: stroke,
+            },
             _ => EdgeAnimation::None,
         }
     }

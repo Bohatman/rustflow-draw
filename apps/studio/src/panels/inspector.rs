@@ -451,6 +451,8 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                 let is_none = matches!(edge.animation, EdgeAnimation::None);
                 let is_ants = matches!(edge.animation, EdgeAnimation::MarchingAnts { .. });
                 let is_pulse = matches!(edge.animation, EdgeAnimation::PulseParticles { .. });
+                let is_packets = matches!(edge.animation, EdgeAnimation::DataPackets { .. });
+                let is_beam = matches!(edge.animation, EdgeAnimation::NeonBeam { .. });
                 ui.horizontal(|ui| {
                     if seg_btn(ui, is_none, "Static", bw).clicked() {
                         edge.animation = EdgeAnimation::None;
@@ -475,6 +477,48 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         changed = true;
                     }
                 });
+                ui.horizontal(|ui| {
+                    let bw2 = ((ui.available_width() - gap) / 2.0).floor().max(64.0);
+                    if seg_btn(ui, is_packets, "Packets", bw2).clicked() {
+                        edge.animation = EdgeAnimation::DataPackets {
+                            speed: 58.0,
+                            packet_count: 3,
+                            color: edge.stroke,
+                        };
+                        changed = true;
+                    }
+                    if seg_btn(ui, is_beam, "Neon Beam", bw2).clicked() {
+                        edge.animation = EdgeAnimation::NeonBeam {
+                            speed: 78.0,
+                            beam_length: 0.22,
+                            color: edge.stroke,
+                        };
+                        changed = true;
+                    }
+                });
+            });
+
+            inspector_card(ui, "Symbol Hit Effect (Optional)", |ui| {
+                use rustflow_core::NodeHitEffect;
+                let gap = ui.spacing().item_spacing.x;
+                let bw = ((ui.available_width() - gap * 2.0) / 3.0).floor().max(52.0);
+                let effects = [
+                    ("None", NodeHitEffect::None),
+                    ("Glow", NodeHitEffect::PulseGlow),
+                    ("Ripple", NodeHitEffect::RippleRing),
+                    ("Bounce", NodeHitEffect::Bounce),
+                    ("Spark", NodeHitEffect::SparkBurst),
+                ];
+                for chunk in effects.chunks(3) {
+                    ui.horizontal(|ui| {
+                        for &(lbl, eff) in chunk {
+                            if seg_btn(ui, edge.hit_effect == eff, lbl, bw).clicked() {
+                                edge.hit_effect = eff;
+                                changed = true;
+                            }
+                        }
+                    });
+                }
             });
         }
         if changed {

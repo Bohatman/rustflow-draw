@@ -956,10 +956,47 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
                             speed: 65.0,
                             particle_count: 3,
                             radius: 4.0,
-                            color: rustflow_core::ColorRgba::INDIGO_500,
+                            color: e.stroke,
                         };
                     }
                     ui.close_menu();
+                }
+                if ui.button("Data Packets").clicked() {
+                    if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
+                        e.animation = EdgeAnimation::DataPackets {
+                            speed: 58.0,
+                            packet_count: 3,
+                            color: e.stroke,
+                        };
+                    }
+                    ui.close_menu();
+                }
+                if ui.button("Neon Beam").clicked() {
+                    if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
+                        e.animation = EdgeAnimation::NeonBeam {
+                            speed: 78.0,
+                            beam_length: 0.22,
+                            color: e.stroke,
+                        };
+                    }
+                    ui.close_menu();
+                }
+            });
+            ui.menu_button("Hit Effect", |ui| {
+                use rustflow_core::NodeHitEffect;
+                for (lbl, eff) in [
+                    ("None (Off)", NodeHitEffect::None),
+                    ("Pulse Glow", NodeHitEffect::PulseGlow),
+                    ("Ripple Ring", NodeHitEffect::RippleRing),
+                    ("Bounce", NodeHitEffect::Bounce),
+                    ("Spark Burst", NodeHitEffect::SparkBurst),
+                ] {
+                    if ui.button(lbl).clicked() {
+                        if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
+                            e.hit_effect = eff;
+                        }
+                        ui.close_menu();
+                    }
                 }
             });
             let has_manual = app
@@ -1209,8 +1246,10 @@ pub(super) fn render_selection_floating_bar(app: &mut BohatDrawApp, ui: &mut egu
                                 EdgeAnimation::None => 0u8,
                                 EdgeAnimation::MarchingAnts { .. } => 1u8,
                                 EdgeAnimation::PulseParticles { .. } => 2u8,
+                                EdgeAnimation::DataPackets { .. } => 3u8,
+                                EdgeAnimation::NeonBeam { .. } => 4u8,
                             }).unwrap_or(0);
-                            for (mode, lbl) in [(0u8, "Static"), (1, "Ants"), (2, "Pulse")] {
+                            for (mode, lbl) in [(0u8, "Static"), (1, "Ants"), (2, "Pulse"), (3, "Packets"), (4, "Beam")] {
                                 if ui.selectable_label(cur_anim == mode, lbl).clicked() {
                                     app.push_undo();
                                     let eids = app.bridge.selection.selected_edges.clone();
@@ -1228,6 +1267,16 @@ pub(super) fn render_selection_floating_bar(app: &mut BohatDrawApp, ui: &mut egu
                                                     speed: 65.0,
                                                     particle_count: 3,
                                                     radius: 4.0,
+                                                    color: st,
+                                                },
+                                                3 => EdgeAnimation::DataPackets {
+                                                    speed: 58.0,
+                                                    packet_count: 3,
+                                                    color: st,
+                                                },
+                                                4 => EdgeAnimation::NeonBeam {
+                                                    speed: 78.0,
+                                                    beam_length: 0.22,
                                                     color: st,
                                                 },
                                                 _ => EdgeAnimation::None,

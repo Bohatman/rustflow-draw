@@ -18,9 +18,10 @@ pub use plugin::{
 };
 pub use scene::{
     BorderStyle, ColorRgba, Edge, EdgeAnimation, EdgeArrowStyle, EdgeId, EdgeKind,
-    EdgeLabelPlacement, EdgeLabelStyle, FolderTreeItem, GroupId, LayerRow, Node, NodeId,
-    NodeStyle, PageId, Port, PortDensity, PortDirection, PortId, PortSide, QuickConnectDirection,
-    SceneGraph, ShapeKind, SymbolIcon, SymbolLayer, TextAlign, TextStyle, ThemeMode,
+    EdgeLabelPlacement, EdgeLabelStyle, FolderTreeItem, GroupId, LayerRow, Node, NodeHitEffect,
+    NodeId, NodeStyle, PageId, Port, PortDensity, PortDirection, PortId, PortSide,
+    QuickConnectDirection, SceneGraph, ShapeKind, SymbolIcon, SymbolLayer, TextAlign, TextStyle,
+    ThemeMode,
 };
 pub use selection::{
     compute_smart_guides, AlignmentGuide, GuideOrientation, SelectionState, SmartSnapResult,

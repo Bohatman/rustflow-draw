@@ -209,6 +209,57 @@ impl HeadlessFramebuffer {
                         }
                     }
                 }
+                EdgeAnimation::DataPackets {
+                    speed,
+                    packet_count,
+                    color: pcol,
+                } => {
+                    for seg in screen_pts.windows(2) {
+                        self.draw_thick_line_aa(seg[0], seg[1], color, thickness);
+                    }
+                    let count = packet_count.clamp(1, 10);
+                    let pc = rgba_u8(pcol.r, pcol.g, pcol.b, 1.0);
+                    let path_len: f32 = pts.windows(2).map(|w| w[0].distance_to(w[1])).sum::<f32>().max(48.0);
+                    let vel_px = (if speed > 4.0 { speed * 1.5 } else { speed * 130.0 }) * speed_factor;
+                    let rate = (vel_px / path_len).clamp(0.10, 1.25);
+                    let pkt_len = (10.0 * vp.zoom).clamp(6.0, 18.0);
+                    let pkt_w = (4.5 * vp.zoom).round().clamp(3.0, 8.0) as i32;
+                    for idx in 0..count {
+                        let t = (time_seconds * rate + edge_phase + idx as f32 / count as f32).rem_euclid(1.0);
+                        let t0 = (t - (pkt_len / (path_len * vp.zoom.max(0.1))) * 0.5).clamp(0.0, 1.0);
+                        let t1 = (t + (pkt_len / (path_len * vp.zoom.max(0.1))) * 0.5).clamp(0.0, 1.0);
+                        if let (Some(w0), Some(w1)) = (sample_polyline_at(&pts, t0), sample_polyline_at(&pts, t1)) {
+                            self.draw_thick_line_aa(vp.world_to_screen(w0), vp.world_to_screen(w1), pc, pkt_w);
+                        }
+                    }
+                }
+                EdgeAnimation::NeonBeam {
+                    speed,
+                    beam_length,
+                    color: pcol,
+                } => {
+                    for seg in screen_pts.windows(2) {
+                        self.draw_thick_line_aa(seg[0], seg[1], color, thickness);
+                    }
+                    let path_len: f32 = pts.windows(2).map(|w| w[0].distance_to(w[1])).sum::<f32>().max(48.0);
+                    let vel_px = (if speed > 4.0 { speed * 2.0 } else { speed * 180.0 }) * speed_factor;
+                    let rate = (vel_px / path_len).clamp(0.15, 1.6);
+                    let head_t = (time_seconds * rate + edge_phase).rem_euclid(1.0);
+                    let span = beam_length.clamp(0.08, 0.45);
+                    let steps = 8usize;
+                    for s in 0..steps {
+                        let f0 = s as f32 / steps as f32;
+                        let f1 = (s + 1) as f32 / steps as f32;
+                        let t0 = (head_t - span * (1.0 - f0)).clamp(0.0, 1.0);
+                        let t1 = (head_t - span * (1.0 - f1)).clamp(0.0, 1.0);
+                        if t1 > t0 + 1e-4 {
+                            if let (Some(w0), Some(w1)) = (sample_polyline_at(&pts, t0), sample_polyline_at(&pts, t1)) {
+                                let bc = rgba_u8(pcol.r, pcol.g, pcol.b, (0.2 + 0.8 * f1).clamp(0.0, 1.0));
+                                self.draw_thick_line_aa(vp.world_to_screen(w0), vp.world_to_screen(w1), bc, (thickness + 2).min(7));
+                            }
+                        }
+                    }
+                }
                 EdgeAnimation::None => {
                     for seg in screen_pts.windows(2) {
                         self.draw_thick_line_aa(seg[0], seg[1], color, thickness);

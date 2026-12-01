@@ -9,8 +9,9 @@ use interaction::{
 };
 use minimap::{draw_minimap, draw_minimap_restore_pill};
 use render::{
-    draw_arrowhead, draw_canvas_background, draw_edge, draw_node, draw_remote_cursors,
-    draw_smart_guides, draw_stroked_polyline, find_end_tangent,
+    draw_arrowhead, draw_canvas_background, draw_edge, draw_node, draw_node_hit_effects,
+    draw_remote_cursors, draw_smart_guides, draw_stroked_polyline, find_end_tangent,
+    PendingHitEffect,
 };
 
 use crate::app::{BohatDrawApp, CanvasBgStyle, ResizeHandle};
@@ -181,8 +182,18 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         app.edge_path_cache.clear();
     }
     let mut placed_labels: Vec<Rect> = Vec::with_capacity(edge_count);
+    let mut pending_hits: Vec<PendingHitEffect> = Vec::new();
     for edge_idx in 0..edge_count {
-        if draw_edge(&painter, canvas_rect, cull_rect, app, edge_idx, now_f32, &mut placed_labels) {
+        if draw_edge(
+            &painter,
+            canvas_rect,
+            cull_rect,
+            app,
+            edge_idx,
+            now_f32,
+            &mut placed_labels,
+            &mut pending_hits,
+        ) {
             has_visible_anim = true;
         }
     }
@@ -213,6 +224,10 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
             skip_shadows,
             now_f32,
         );
+    }
+
+    if !pending_hits.is_empty() {
+        draw_node_hit_effects(&painter, canvas_rect, app, &pending_hits);
     }
 
     if app.dragging_nodes && !app.active_guides.is_empty() {

@@ -647,6 +647,28 @@ pub enum EdgeAnimation {
         radius: f32,
         color: ColorRgba,
     },
+    DataPackets {
+        speed: f32,
+        packet_count: u32,
+        color: ColorRgba,
+    },
+    NeonBeam {
+        speed: f32,
+        beam_length: f32,
+        color: ColorRgba,
+    },
+}
+
+/// Optional visual effect triggered on the target symbol when an animated flow arrives.
+/// Disabled (`None`) by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum NodeHitEffect {
+    #[default]
+    None,
+    PulseGlow,
+    RippleRing,
+    Bounce,
+    SparkBurst,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -711,6 +733,8 @@ pub struct Edge {
     pub stroke: ColorRgba,
     pub stroke_width: f32,
     pub animation: EdgeAnimation,
+    #[serde(default)]
+    pub hit_effect: NodeHitEffect,
     pub z_index: i32,
 }
 
@@ -730,6 +754,7 @@ impl Edge {
             stroke: ColorRgba::INDIGO_500,
             stroke_width: 2.0,
             animation: EdgeAnimation::None,
+            hit_effect: NodeHitEffect::None,
             z_index: 0,
         }
     }

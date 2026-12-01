@@ -117,6 +117,16 @@ pub fn export_native_json(scene: &SceneGraph) -> String {
                 radius,
                 ..
             } => format!("pulse:{speed:.2}:{particle_count}:{radius:.2}"),
+            EdgeAnimation::DataPackets {
+                speed,
+                packet_count,
+                ..
+            } => format!("packets:{speed:.2}:{packet_count}"),
+            EdgeAnimation::NeonBeam {
+                speed,
+                beam_length,
+                ..
+            } => format!("beam:{speed:.2}:{beam_length:.2}"),
         };
         out.push_str(&format!(
             "    {{\"id\":{},\"source\":{},\"target\":{},\"label\":\"{}\",\"kind\":\"{}\",\"animation\":\"{}\"}}{}\n",
@@ -244,6 +254,16 @@ fn parse_anim_token(token: &str) -> EdgeAnimation {
             radius: parts[3].parse().unwrap_or(4.0),
             color: ColorRgba::INDIGO_500,
         },
+        Some("packets") if parts.len() >= 3 => EdgeAnimation::DataPackets {
+            speed: parts[1].parse().unwrap_or(55.0),
+            packet_count: parts[2].parse().unwrap_or(3),
+            color: ColorRgba::INDIGO_500,
+        },
+        Some("beam") if parts.len() >= 3 => EdgeAnimation::NeonBeam {
+            speed: parts[1].parse().unwrap_or(75.0),
+            beam_length: parts[2].parse().unwrap_or(0.22),
+            color: ColorRgba::INDIGO_500,
+        },
         _ => EdgeAnimation::None,
     }
 }
@@ -301,6 +321,16 @@ pub fn export_drawio_xml(scene: &SceneGraph, diagram_name: &str) -> String {
                 radius,
                 ..
             } => format!("pulse:{speed:.2}:{particle_count}:{radius:.2}"),
+            EdgeAnimation::DataPackets {
+                speed,
+                packet_count,
+                ..
+            } => format!("packets:{speed:.2}:{packet_count}"),
+            EdgeAnimation::NeonBeam {
+                speed,
+                beam_length,
+                ..
+            } => format!("beam:{speed:.2}:{beam_length:.2}"),
         };
         let style = format!(
             "curved=1;endArrow=classic;html=1;strokeColor={};fontColor={};fontSize={:.0};rfdAnim={};",
@@ -640,6 +670,40 @@ pub fn export_animated_svg(scene: &SceneGraph) -> String {
                     svg.push_str(&format!(
                         "  <circle r=\"{:.1}\" fill=\"{}\"><animateMotion dur=\"{:.2}s\" repeatCount=\"indefinite\" path=\"{}\"/></circle>\n",
                         radius,
+                        color.to_css_hex(),
+                        dur,
+                        d
+                    ));
+                }
+                EdgeAnimation::DataPackets {
+                    speed,
+                    color,
+                    ..
+                } => {
+                    svg.push_str(&format!(
+                        "  <path id=\"edge-path-{}\" d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.1}\"/>\n",
+                        edge.id, d, stroke, edge.stroke_width
+                    ));
+                    let dur = (1.0 / (speed / 60.0).max(0.15)).clamp(0.4, 8.0);
+                    svg.push_str(&format!(
+                        "  <rect x=\"-5\" y=\"-3\" width=\"10\" height=\"6\" rx=\"2\" fill=\"{}\"><animateMotion dur=\"{:.2}s\" repeatCount=\"indefinite\" rotate=\"auto\" path=\"{}\"/></rect>\n",
+                        color.to_css_hex(),
+                        dur,
+                        d
+                    ));
+                }
+                EdgeAnimation::NeonBeam {
+                    speed,
+                    color,
+                    ..
+                } => {
+                    svg.push_str(&format!(
+                        "  <path id=\"edge-path-{}\" d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.1}\"/>\n",
+                        edge.id, d, stroke, edge.stroke_width
+                    ));
+                    let dur = (1.0 / (speed / 70.0).max(0.2)).clamp(0.3, 6.0);
+                    svg.push_str(&format!(
+                        "  <circle r=\"4.5\" fill=\"{}\"><animateMotion dur=\"{:.2}s\" repeatCount=\"indefinite\" path=\"{}\"/></circle>\n",
                         color.to_css_hex(),
                         dur,
                         d

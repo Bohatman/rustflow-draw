@@ -1412,6 +1412,109 @@ fn polyline_world_bounds(pts: &[Point]) -> Rect {
     Rect::new(min_x, min_y, (max_x - min_x).max(1.0), (max_y - min_y).max(1.0)).expand(24.0)
 }
 
+pub(super) struct PendingHitEffect {
+    pub target_node: NodeId,
+    pub effect: rustflow_core::NodeHitEffect,
+    pub color: Color32,
+    /// `0.0` at exact impact, `1.0` when faded out.
+    pub progress: f32,
+    pub impact_pos: Pos2,
+}
+
+pub(super) fn draw_node_hit_effects(
+    painter: &Painter,
+    canvas_rect: EguiRect,
+    app: &BohatDrawApp,
+    hits: &[PendingHitEffect],
+) {
+    use rustflow_core::NodeHitEffect;
+    for hit in hits {
+        let Some(node) = app.bridge.scene.get_node(hit.target_node) else {
+            continue;
+        };
+        let srect = rect_to_screen(canvas_rect, app, node.bounds);
+        let p = hit.progress.clamp(0.0, 1.0);
+        let fade = (1.0 - p) * (1.0 - p);
+        let c = hit.color;
+        match hit.effect {
+            NodeHitEffect::None => {}
+            NodeHitEffect::PulseGlow => {
+                let expand = 2.0 + p * 12.0 * app.bridge.viewport.zoom.clamp(0.5, 2.0);
+                let glow_r = srect.expand(expand);
+                let cr = (node.style.corner_radius * app.bridge.viewport.zoom + expand * 0.5).clamp(4.0, 28.0);
+                painter.rect_filled(
+                    glow_r,
+                    cr,
+                    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (64.0 * fade) as u8),
+                );
+                painter.rect_stroke(
+                    srect.expand(1.5 + p * 4.0),
+                    cr * 0.8,
+                    Stroke::new(
+                        (2.4 * fade).max(0.8),
+                        Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (220.0 * fade) as u8),
+                    ),
+                    egui::StrokeKind::Outside,
+                );
+            }
+            NodeHitEffect::RippleRing => {
+                let max_r = (srect.width().max(srect.height()) * 0.62).clamp(18.0, 96.0);
+                let rad = max_r * (0.35 + p * 0.85);
+                painter.circle_stroke(
+                    srect.center(),
+                    rad,
+                    Stroke::new(
+                        (2.6 * (1.0 - p * 0.6)).max(0.9),
+                        Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (215.0 * fade) as u8),
+                    ),
+                );
+                if p > 0.14 {
+                    let p2 = (p - 0.14) / 0.86;
+                    let fade2 = (1.0 - p2) * (1.0 - p2);
+                    painter.circle_stroke(
+                        srect.center(),
+                        max_r * (0.28 + p2 * 0.72),
+                        Stroke::new(
+                            1.4_f32,
+                            Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (140.0 * fade2) as u8),
+                        ),
+                    );
+                }
+            }
+            NodeHitEffect::Bounce => {
+                let pop = (p * std::f32::consts::PI).sin() * 6.0 * app.bridge.viewport.zoom.clamp(0.6, 1.8);
+                let cr = (node.style.corner_radius * app.bridge.viewport.zoom + 3.0).clamp(4.0, 22.0);
+                painter.rect_stroke(
+                    srect.expand(pop),
+                    cr,
+                    Stroke::new(
+                        (2.2 * (1.0 - p * 0.4)).max(1.0),
+                        Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (210.0 * fade) as u8),
+                    ),
+                    egui::StrokeKind::Outside,
+                );
+            }
+            NodeHitEffect::SparkBurst => {
+                let reach = (18.0 * app.bridge.viewport.zoom).clamp(10.0, 34.0);
+                let spark_col = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (245.0 * fade) as u8);
+                for k in 0..8 {
+                    let ang = (k as f32) * std::f32::consts::FRAC_PI_4 + 0.25;
+                    let d0 = reach * (0.15 + p * 0.55);
+                    let d1 = reach * (0.38 + p * 0.92);
+                    let p0 = Pos2::new(hit.impact_pos.x + ang.cos() * d0, hit.impact_pos.y + ang.sin() * d0);
+                    let p1 = Pos2::new(hit.impact_pos.x + ang.cos() * d1, hit.impact_pos.y + ang.sin() * d1);
+                    painter.line_segment([p0, p1], Stroke::new((2.0 * (1.0 - p * 0.5)).max(0.8), spark_col));
+                }
+                painter.circle_filled(
+                    hit.impact_pos,
+                    (4.5 * fade).max(1.2),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, (230.0 * fade) as u8),
+                );
+            }
+        }
+    }
+}
+
 pub(super) fn draw_edge(
     painter: &Painter,
     canvas_rect: EguiRect,
@@ -1420,6 +1523,7 @@ pub(super) fn draw_edge(
     edge_idx: usize,
     now_sec: f32,
     placed_labels: &mut Vec<Rect>,
+    pending_hits: &mut Vec<PendingHitEffect>,
 ) -> bool {
     let (edge_id, fp) = {
         let edge = &app.bridge.scene.edges()[edge_idx];
@@ -1503,6 +1607,17 @@ pub(super) fn draw_edge(
             let base_r = (*radius * app.bridge.viewport.zoom).clamp(2.5, 9.0);
             for i in 0..count {
                 let t = (now_sec * rate + edge_phase + i as f32 / count as f32).rem_euclid(1.0);
+                if !matches!(edge.hit_effect, rustflow_core::NodeHitEffect::None) && t < 0.30 {
+                    if let Some(&impact_pos) = screen_pts.last() {
+                        pending_hits.push(PendingHitEffect {
+                            target_node: edge.target_node,
+                            effect: edge.hit_effect,
+                            color: base_col,
+                            progress: t / 0.30,
+                            impact_pos,
+                        });
+                    }
+                }
                 let env = if t < 0.08 {
                     (t / 0.08).clamp(0.15, 1.0)
                 } else if t > 0.92 {
@@ -1536,6 +1651,128 @@ pub(super) fn draw_edge(
                         ),
                     );
                 }
+            }
+        }
+        EdgeAnimation::DataPackets {
+            speed,
+            packet_count,
+            color: pcol,
+        } => {
+            draw_stroked_polyline(painter, &screen_pts, stroke, BorderStyle::Solid, 0.0);
+            let count = (*packet_count).clamp(1, 10);
+            let path_len: f32 = world_pts
+                .windows(2)
+                .map(|w| w[0].distance_to(w[1]))
+                .sum::<f32>()
+                .max(48.0);
+            let vel_px = (if *speed > 4.0 { *speed * 1.5 } else { *speed * 130.0 }) * speed_factor;
+            let rate = (vel_px / path_len).clamp(0.10, 1.25);
+            let base_col = to_color32(*pcol);
+            let half_span = (6.5 / path_len).clamp(0.012, 0.065);
+            let pkt_w = (5.0 * app.bridge.viewport.zoom).clamp(3.0, 9.0);
+            for i in 0..count {
+                let t = (now_sec * rate + edge_phase + i as f32 / count as f32).rem_euclid(1.0);
+                if !matches!(edge.hit_effect, rustflow_core::NodeHitEffect::None) && t < 0.32 {
+                    if let Some(&impact_pos) = screen_pts.last() {
+                        pending_hits.push(PendingHitEffect {
+                            target_node: edge.target_node,
+                            effect: edge.hit_effect,
+                            color: base_col,
+                            progress: t / 0.32,
+                            impact_pos,
+                        });
+                    }
+                }
+                let t0 = (t - half_span).clamp(0.0, 1.0);
+                let t1 = (t + half_span).clamp(0.0, 1.0);
+                if let (Some(w0), Some(w1)) = (
+                    rustflow_renderer::sample_polyline_at(&world_pts, t0),
+                    rustflow_renderer::sample_polyline_at(&world_pts, t1),
+                ) {
+                    let s0 = world_to_screen(canvas_rect, app, w0);
+                    let s1 = world_to_screen(canvas_rect, app, w1);
+                    painter.line_segment(
+                        [s0, s1],
+                        Stroke::new(
+                            pkt_w + 3.0,
+                            Color32::from_rgba_unmultiplied(base_col.r(), base_col.g(), base_col.b(), 65),
+                        ),
+                    );
+                    painter.line_segment([s0, s1], Stroke::new(pkt_w, base_col));
+                    painter.circle_filled(s1, (pkt_w * 0.42).max(1.5), Color32::WHITE);
+                }
+            }
+        }
+        EdgeAnimation::NeonBeam {
+            speed,
+            beam_length,
+            color: pcol,
+        } => {
+            draw_stroked_polyline(
+                painter,
+                &screen_pts,
+                Stroke::new(
+                    (width * 0.85).max(1.0),
+                    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 125),
+                ),
+                BorderStyle::Solid,
+                0.0,
+            );
+            let path_len: f32 = world_pts
+                .windows(2)
+                .map(|w| w[0].distance_to(w[1]))
+                .sum::<f32>()
+                .max(48.0);
+            let vel_px = (if *speed > 4.0 { *speed * 2.0 } else { *speed * 180.0 }) * speed_factor;
+            let rate = (vel_px / path_len).clamp(0.15, 1.6);
+            let head_t = (now_sec * rate + edge_phase).rem_euclid(1.0);
+            let base_col = to_color32(*pcol);
+            if !matches!(edge.hit_effect, rustflow_core::NodeHitEffect::None) && head_t < 0.34 {
+                if let Some(&impact_pos) = screen_pts.last() {
+                    pending_hits.push(PendingHitEffect {
+                        target_node: edge.target_node,
+                        effect: edge.hit_effect,
+                        color: base_col,
+                        progress: head_t / 0.34,
+                        impact_pos,
+                    });
+                }
+            }
+            let span = beam_length.clamp(0.08, 0.45);
+            let steps = 8usize;
+            for s in 0..steps {
+                let f0 = s as f32 / steps as f32;
+                let f1 = (s + 1) as f32 / steps as f32;
+                let t0 = (head_t - span * (1.0 - f0)).clamp(0.0, 1.0);
+                let t1 = (head_t - span * (1.0 - f1)).clamp(0.0, 1.0);
+                if t1 > t0 + 1e-4 {
+                    if let (Some(w0), Some(w1)) = (
+                        rustflow_renderer::sample_polyline_at(&world_pts, t0),
+                        rustflow_renderer::sample_polyline_at(&world_pts, t1),
+                    ) {
+                        let s0 = world_to_screen(canvas_rect, app, w0);
+                        let s1 = world_to_screen(canvas_rect, app, w1);
+                        let a = (245.0 * f1 * f1).round() as u8;
+                        painter.line_segment(
+                            [s0, s1],
+                            Stroke::new(
+                                width + 4.5,
+                                Color32::from_rgba_unmultiplied(base_col.r(), base_col.g(), base_col.b(), a / 3),
+                            ),
+                        );
+                        painter.line_segment(
+                            [s0, s1],
+                            Stroke::new(
+                                width + 1.4,
+                                Color32::from_rgba_unmultiplied(base_col.r(), base_col.g(), base_col.b(), a),
+                            ),
+                        );
+                    }
+                }
+            }
+            if let Some(hw) = rustflow_renderer::sample_polyline_at(&world_pts, head_t) {
+                let hs = world_to_screen(canvas_rect, app, hw);
+                painter.circle_filled(hs, (width + 1.8).clamp(2.5, 6.0), Color32::WHITE);
             }
         }
         EdgeAnimation::None => {
