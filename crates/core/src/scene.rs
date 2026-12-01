@@ -433,6 +433,12 @@ pub struct NodeStyle {
     /// Optional blinking Error / Warning status indicator on the symbol.
     #[serde(default)]
     pub status_effect: NodeStatusEffect,
+    /// Vertical elevation above the z=0 ground plane in 3D mode (world px).
+    #[serde(default)]
+    pub elevation_z: f32,
+    /// Extrusion height in 3D mode (0.0 = auto-derived from shape / depth_25d).
+    #[serde(default)]
+    pub height_3d: f32,
 }
 
 impl Default for NodeStyle {
@@ -451,6 +457,8 @@ impl Default for NodeStyle {
             border_anim: false,
             depth_25d: 0.0,
             status_effect: NodeStatusEffect::None,
+            elevation_z: 0.0,
+            height_3d: 0.0,
         }
     }
 }

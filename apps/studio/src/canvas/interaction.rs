@@ -15,6 +15,7 @@ use rustflow_renderer::{
 use super::{node_supports_body, port_handle_screen_pos, rect_to_screen, screen_to_world, world_to_screen};
 use super::minimap::{minimap_rects, minimap_restore_pill_rect, pan_viewport_from_minimap};
 use super::render::{EdgeHandleHit, hit_test_selected_edge_handle};
+use super::render3d;
 
 fn hit_test_edge(app: &BohatDrawApp, world_pt: Point, tol: f32) -> Option<EdgeId> {
     for edge in app.bridge.scene.edges() {
@@ -40,8 +41,9 @@ fn dist_point_to_segment(p: Point, a: Point, b: Point) -> f32 {
 }
 
 pub(super) fn hit_test_port(app: &BohatDrawApp, canvas_rect: EguiRect, screen_pos: Pos2) -> Option<(NodeId, PortId)> {
-    // Resize handles on the selection border always take priority over nearby ports
-    if hit_test_resize_handle(app, canvas_rect, screen_pos).is_some() {
+    let is_3d = app.camera_3d.is_active();
+    // Resize handles on the selection border always take priority over nearby ports in 2D
+    if !is_3d && hit_test_resize_handle(app, canvas_rect, screen_pos).is_some() {
         return None;
     }
     let mut best: Option<(f32, NodeId, PortId)> = None;
@@ -49,19 +51,65 @@ pub(super) fn hit_test_port(app: &BohatDrawApp, canvas_rect: EguiRect, screen_po
         if !node.visible {
             continue;
         }
-        let mut draw_bounds = node.bounds;
-        if matches!(node.shape, ShapeKind::Collapsible) && node.collapsed {
-            draw_bounds.height = 34.0;
-        }
-        for port in &node.ports {
-            let (_, handle_s) = port_handle_screen_pos(canvas_rect, app, &draw_bounds, port);
-            let d = handle_s.distance(screen_pos);
-            if d <= 10.5 && best.is_none_or(|(bd, ..)| d < bd) {
-                best = Some((d, node.id, port.id));
+        if is_3d {
+            for port in &node.ports {
+                if let Some((_, handle_s)) =
+                    render3d::port_handle_screen_pos_3d(canvas_rect, app, node, port)
+                {
+                    let d = handle_s.distance(screen_pos);
+                    if d <= 11.5 && best.is_none_or(|(bd, ..)| d < bd) {
+                        best = Some((d, node.id, port.id));
+                    }
+                }
+            }
+        } else {
+            let mut draw_bounds = node.bounds;
+            if matches!(node.shape, ShapeKind::Collapsible) && node.collapsed {
+                draw_bounds.height = 34.0;
+            }
+            for port in &node.ports {
+                let (_, handle_s) = port_handle_screen_pos(canvas_rect, app, &draw_bounds, port);
+                let d = handle_s.distance(screen_pos);
+                if d <= 10.5 && best.is_none_or(|(bd, ..)| d < bd) {
+                    best = Some((d, node.id, port.id));
+                }
             }
         }
     }
     best.map(|(_, nid, pid)| (nid, pid))
+}
+
+fn hit_test_z_handle_3d(app: &BohatDrawApp, canvas_rect: EguiRect, screen_pos: Pos2) -> Option<(NodeId, f32)> {
+    if !app.camera_3d.is_active() {
+        return None;
+    }
+    for &nid in &app.bridge.selection.selected_nodes {
+        if let Some(node) = app.bridge.scene.get_node(nid) {
+            if !node.visible || node.locked {
+                continue;
+            }
+            if let Some(hpos) = render3d::node_z_handle_screen_pos(canvas_rect, app, node) {
+                if hpos.distance(screen_pos) <= 13.0 {
+                    return Some((nid, node.style.elevation_z));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn pan_canvas_delta(app: &mut BohatDrawApp, delta: Vec2) {
+    if app.camera_3d.is_active() {
+        let (sy, cy) = app.camera_3d.effective_yaw().sin_cos();
+        let cp = app.camera_3d.effective_pitch().cos().max(0.22);
+        let sx = delta.x;
+        let sy_d = delta.y / cp;
+        let wx = sx * cy + sy_d * sy;
+        let wy = -sx * sy + sy_d * cy;
+        app.bridge.pan(wx, wy);
+    } else {
+        app.bridge.pan(delta.x, delta.y);
+    }
 }
 
 pub(super) fn handle_canvas_input(
@@ -84,7 +132,9 @@ pub(super) fn handle_canvas_input(
         secondary_released,
         space_down,
         dt,
+        toggle_3d,
     ) = ui.input(|i| {
+        let cmd = i.modifiers.ctrl || i.modifiers.command;
         (
             i.raw_scroll_delta,
             i.zoom_delta(),
@@ -99,10 +149,26 @@ pub(super) fn handle_canvas_input(
             i.pointer.secondary_released(),
             i.key_down(egui::Key::Space),
             i.stable_dt.clamp(0.001, 0.05),
+            cmd && i.key_pressed(egui::Key::Num3),
         )
     });
 
-    // Right-click drag (> 4 px) = Pan anywhere on canvas; Right-click tap (<= 4 px) = Context menu.
+    if toggle_3d
+        && app.editing_node.is_none()
+        && app.editing_edge.is_none()
+        && !ui.ctx().wants_keyboard_input()
+    {
+        app.camera_3d.enabled = !app.camera_3d.enabled;
+        app.set_status(if app.camera_3d.enabled {
+            "3D View enabled (Right-drag or Alt+Drag to orbit)"
+        } else {
+            "Switched to 2D View"
+        });
+    }
+
+    let is_3d = app.camera_3d.is_active();
+
+    // Right-click drag (> 4 px): Orbit in 3D mode, Pan in 2D mode; Right-click tap (<= 4 px) = Context menu.
     if secondary_pressed {
         app.suppress_context_menu = false;
         if let Some(pos) = pointer_pos {
@@ -116,7 +182,11 @@ pub(super) fn handle_canvas_input(
         if let (Some(origin), Some(cur)) = (app.rmb_press_origin, pointer_pos) {
             if !app.rmb_panning && origin.distance(cur) > 4.0 {
                 app.rmb_panning = true;
-                app.panning = true;
+                if is_3d {
+                    app.orbiting_3d = true;
+                } else {
+                    app.panning = true;
+                }
                 app.suppress_context_menu = true;
                 app.target_zoom = None;
                 app.finish_inline_edit(true);
@@ -124,7 +194,13 @@ pub(super) fn handle_canvas_input(
             }
             if app.rmb_panning {
                 if pointer_delta.length_sq() > 0.0 {
-                    app.bridge.pan(pointer_delta.x, pointer_delta.y);
+                    if is_3d {
+                        app.camera_3d.yaw -= pointer_delta.x * 0.008;
+                        app.camera_3d.pitch =
+                            (app.camera_3d.pitch + pointer_delta.y * 0.008).clamp(0.08, 1.48);
+                    } else {
+                        app.bridge.pan(pointer_delta.x, pointer_delta.y);
+                    }
                 }
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
             }
@@ -134,6 +210,7 @@ pub(super) fn handle_canvas_input(
         if app.rmb_panning {
             app.rmb_panning = false;
             app.panning = false;
+            app.orbiting_3d = false;
             app.rmb_press_origin = None;
             ui.memory_mut(|m| m.close_popup());
         } else {
@@ -158,7 +235,7 @@ pub(super) fn handle_canvas_input(
     if let Some(touch) = ui.input(|i| i.multi_touch()) {
         if touch.translation_delta.length_sq() > 0.1 {
             app.target_zoom = None;
-            app.bridge.pan(touch.translation_delta.x, touch.translation_delta.y);
+            pan_canvas_delta(app, touch.translation_delta);
         }
         if (touch.zoom_delta - 1.0).abs() > 0.002 {
             app.target_zoom = None;
@@ -262,43 +339,65 @@ pub(super) fn handle_canvas_input(
                 }
             } else {
                 app.target_zoom = None;
-                app.bridge.pan(scroll_delta.x, scroll_delta.y);
+                pan_canvas_delta(app, scroll_delta);
             }
         }
     }
 
     if let Some(pos) = pointer_pos {
         if response.hovered() && !app.is_interacting() {
-            if let Some((_, handle, _)) = hit_test_resize_handle(app, canvas_rect, pos) {
-                ui.ctx().set_cursor_icon(resize_handle_cursor(handle));
+            if is_3d && hit_test_z_handle_3d(app, canvas_rect, pos).is_some() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+            } else if !is_3d {
+                if let Some((_, handle, _)) = hit_test_resize_handle(app, canvas_rect, pos) {
+                    ui.ctx().set_cursor_icon(resize_handle_cursor(handle));
+                }
             }
         }
         if response.hovered() && app.collab.connected {
-            let wp = screen_to_world(canvas_rect, app, pos);
+            let wp = if is_3d {
+                render3d::unproject_3d_plane(canvas_rect, app, pos, 0.0)
+                    .unwrap_or_else(|| screen_to_world(canvas_rect, app, pos))
+            } else {
+                screen_to_world(canvas_rect, app, pos)
+            };
             app.maybe_send_cursor(wp);
         }
     }
 
     if response.double_clicked() {
         if let Some(pos) = response.interact_pointer_pos() {
-            if let Some(EdgeHandleHit::Waypoint(eid, wp_idx)) =
-                hit_test_selected_edge_handle(app, canvas_rect, pos)
-            {
-                app.push_undo();
-                if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
-                    if wp_idx < e.waypoints.len() {
-                        e.waypoints.remove(wp_idx);
+            if !is_3d {
+                if let Some(EdgeHandleHit::Waypoint(eid, wp_idx)) =
+                    hit_test_selected_edge_handle(app, canvas_rect, pos)
+                {
+                    app.push_undo();
+                    if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
+                        if wp_idx < e.waypoints.len() {
+                            e.waypoints.remove(wp_idx);
+                        }
                     }
+                    app.broadcast_scene_snapshot();
+                    return;
                 }
-                app.broadcast_scene_snapshot();
-                return;
             }
-            let wp = screen_to_world(canvas_rect, app, pos);
-            if let Some(nid) = app.bridge.scene.hit_test_node(wp) {
+            let hit_nid = if is_3d {
+                render3d::hit_test_node_3d(canvas_rect, app, pos)
+            } else {
+                let wp = screen_to_world(canvas_rect, app, pos);
+                app.bridge.scene.hit_test_node(wp)
+            };
+            if let Some(nid) = hit_nid {
                 app.start_inline_edit(nid, false);
                 app.bridge.selection.select_node(nid, false);
                 return;
             }
+            let wp = if is_3d {
+                render3d::unproject_3d_plane(canvas_rect, app, pos, 0.0)
+                    .unwrap_or_else(|| screen_to_world(canvas_rect, app, pos))
+            } else {
+                screen_to_world(canvas_rect, app, pos)
+            };
             let edge_tol = (10.0 / app.bridge.viewport.zoom).max(6.0);
             if let Some(eid) = hit_test_edge(app, wp, edge_tol) {
                 app.bridge.selection.clear();
@@ -314,34 +413,54 @@ pub(super) fn handle_canvas_input(
         app.finish_edge_inline_edit(true);
         if let Some(pos) = response.interact_pointer_pos() {
             let start_pos = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
-            let wp = screen_to_world(canvas_rect, app, start_pos);
+            let wp = if is_3d {
+                render3d::unproject_3d_plane(canvas_rect, app, start_pos, 0.0)
+                    .unwrap_or_else(|| screen_to_world(canvas_rect, app, start_pos))
+            } else {
+                screen_to_world(canvas_rect, app, start_pos)
+            };
             if middle_down || space_pan_ready {
                 app.panning = true;
                 app.target_zoom = None;
-            } else if let Some(hit) = hit_test_selected_edge_handle(app, canvas_rect, start_pos) {
+            } else if is_3d && modifiers.alt {
+                app.orbiting_3d = true;
+                app.target_zoom = None;
+            } else if let Some((znid, start_z)) = hit_test_z_handle_3d(app, canvas_rect, start_pos) {
                 app.push_undo();
-                match hit {
-                    EdgeHandleHit::Waypoint(eid, wp_idx) => {
-                        app.dragging_waypoint = Some((eid, wp_idx));
-                    }
-                    EdgeHandleHit::Midpoint(eid, insert_idx, mid_w) => {
-                        if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
-                            let idx = insert_idx.min(e.waypoints.len());
-                            e.waypoints.insert(idx, mid_w);
-                            app.dragging_waypoint = Some((eid, idx));
+                app.dragging_z_node = Some((znid, start_z, start_pos.y));
+            } else if !is_3d && hit_test_selected_edge_handle(app, canvas_rect, start_pos).is_some() {
+                if let Some(hit) = hit_test_selected_edge_handle(app, canvas_rect, start_pos) {
+                    app.push_undo();
+                    match hit {
+                        EdgeHandleHit::Waypoint(eid, wp_idx) => {
+                            app.dragging_waypoint = Some((eid, wp_idx));
+                        }
+                        EdgeHandleHit::Midpoint(eid, insert_idx, mid_w) => {
+                            if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
+                                let idx = insert_idx.min(e.waypoints.len());
+                                e.waypoints.insert(idx, mid_w);
+                                app.dragging_waypoint = Some((eid, idx));
+                            }
                         }
                     }
                 }
-            } else if let Some((rid, handle, orig_bounds)) =
-                hit_test_resize_handle(app, canvas_rect, start_pos)
-            {
-                app.push_undo();
-                app.resizing_node = Some((rid, handle, orig_bounds));
-                app.drag_origin_world = wp;
+            } else if !is_3d && hit_test_resize_handle(app, canvas_rect, start_pos).is_some() {
+                if let Some((rid, handle, orig_bounds)) =
+                    hit_test_resize_handle(app, canvas_rect, start_pos)
+                {
+                    app.push_undo();
+                    app.resizing_node = Some((rid, handle, orig_bounds));
+                    app.drag_origin_world = wp;
+                }
             } else if let Some((nid, pid)) = hit_test_port(app, canvas_rect, start_pos) {
                 app.connecting_from = Some((nid, pid));
             } else {
-                if let Some(nid) = app.bridge.scene.hit_test_node(wp) {
+                let hit_nid = if is_3d {
+                    render3d::hit_test_node_3d(canvas_rect, app, start_pos)
+                } else {
+                    app.bridge.scene.hit_test_node(wp)
+                };
+                if let Some(nid) = hit_nid {
                     if app.collab.locked_by_other(nid).is_some() {
                         let label = app
                             .bridge
@@ -357,9 +476,21 @@ pub(super) fn handle_canvas_input(
                         if !app.bridge.selection.selected_nodes.contains(&nid) {
                             app.bridge.selection.select_node(nid, modifiers.shift);
                         }
+                        let drag_origin = if is_3d {
+                            let plane_z = app
+                                .bridge
+                                .scene
+                                .get_node(nid)
+                                .map(|n| n.style.elevation_z)
+                                .unwrap_or(0.0);
+                            render3d::unproject_3d_plane(canvas_rect, app, start_pos, plane_z)
+                                .unwrap_or(wp)
+                        } else {
+                            wp
+                        };
                         app.push_undo();
                         app.dragging_nodes = true;
-                        app.drag_origin_world = wp;
+                        app.drag_origin_world = drag_origin;
                         let mut moving_ids: Vec<NodeId> = Vec::new();
                         for &sid in &app.bridge.selection.selected_nodes {
                             if !moving_ids.contains(&sid) {
@@ -396,8 +527,21 @@ pub(super) fn handle_canvas_input(
 
     if response.dragged() && !app.rmb_panning {
         let delta = response.drag_delta();
-        if app.panning {
-            app.bridge.pan(delta.x, delta.y);
+        if app.orbiting_3d {
+            app.camera_3d.yaw -= delta.x * 0.008;
+            app.camera_3d.pitch = (app.camera_3d.pitch + delta.y * 0.008).clamp(0.08, 1.48);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if let Some((znid, start_z, start_y)) = app.dragging_z_node {
+            if let Some(cur_pos) = pointer_pos.or(response.interact_pointer_pos()) {
+                let new_z = (start_z + (start_y - cur_pos.y) / app.bridge.viewport.zoom.max(0.1))
+                    .clamp(0.0, 320.0);
+                if let Some(node) = app.bridge.scene.get_node_mut(znid) {
+                    node.style.elevation_z = new_z;
+                }
+            }
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        } else if app.panning {
+            pan_canvas_delta(app, delta);
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if let Some((eid, wp_idx)) = app.dragging_waypoint {
             if let Some(cur_pos) = pointer_pos.or(response.interact_pointer_pos()) {
@@ -672,7 +816,18 @@ pub(super) fn handle_canvas_input(
             }
         } else if app.dragging_nodes {
             if let Some(cur_pos) = pointer_pos.or(response.interact_pointer_pos()) {
-                let cur_w = screen_to_world(canvas_rect, app, cur_pos);
+                let cur_w = if is_3d {
+                    let plane_z = app
+                        .drag_start_positions
+                        .first()
+                        .and_then(|&(pid, _)| app.bridge.scene.get_node(pid))
+                        .map(|n| n.style.elevation_z)
+                        .unwrap_or(0.0);
+                    render3d::unproject_3d_plane(canvas_rect, app, cur_pos, plane_z)
+                        .unwrap_or_else(|| screen_to_world(canvas_rect, app, cur_pos))
+                } else {
+                    screen_to_world(canvas_rect, app, cur_pos)
+                };
                 let mut dx = cur_w.x - app.drag_origin_world.x;
                 let mut dy = cur_w.y - app.drag_origin_world.y;
                 app.active_guides.clear();
@@ -982,7 +1137,7 @@ pub(super) fn handle_canvas_input(
             if vx.abs() > 0.1 || vy.abs() > 0.1 {
                 let dx = vx * dt;
                 let dy = vy * dt;
-                app.bridge.pan(dx, dy);
+                pan_canvas_delta(app, Vec2::new(dx, dy));
                 if let Some((ref mut start_s, _)) = app.marquee_screen {
                     start_s.x += dx;
                     start_s.y += dy;
@@ -995,7 +1150,18 @@ pub(super) fn handle_canvas_input(
     if response.drag_stopped() || (!primary_down && !middle_down && !secondary_down && app.is_interacting()) {
         if let Some((src_nid, src_pid)) = app.connecting_from.take() {
             if let Some(pos) = response.interact_pointer_pos().or(pointer_pos) {
-                let wp = screen_to_world(canvas_rect, app, pos);
+                let wp = if is_3d {
+                    let plane_z = app
+                        .bridge
+                        .scene
+                        .get_node(src_nid)
+                        .map(|n| n.style.elevation_z)
+                        .unwrap_or(0.0);
+                    render3d::unproject_3d_plane(canvas_rect, app, pos, plane_z)
+                        .unwrap_or_else(|| screen_to_world(canvas_rect, app, pos))
+                } else {
+                    screen_to_world(canvas_rect, app, pos)
+                };
                 if let Some((dst_nid, dst_pid, _)) = app
                     .bridge
                     .scene
@@ -1078,11 +1244,29 @@ pub(super) fn handle_canvas_input(
         if app.resizing_node.is_some() {
             app.broadcast_scene_snapshot();
         }
+        if app.dragging_z_node.take().is_some() {
+            app.broadcast_scene_snapshot();
+        }
         if let Some((start_s, cur_s)) = app.marquee_screen.take() {
             let mrect = EguiRect::from_two_pos(start_s, cur_s);
-            let w0 = screen_to_world(canvas_rect, app, mrect.min);
-            let w1 = screen_to_world(canvas_rect, app, mrect.max);
-            let wrect = Rect::new(w0.x, w0.y, (w1.x - w0.x).abs(), (w1.y - w0.y).abs());
+            let w0 = if is_3d {
+                render3d::unproject_3d_plane(canvas_rect, app, mrect.min, 0.0)
+                    .unwrap_or_else(|| screen_to_world(canvas_rect, app, mrect.min))
+            } else {
+                screen_to_world(canvas_rect, app, mrect.min)
+            };
+            let w1 = if is_3d {
+                render3d::unproject_3d_plane(canvas_rect, app, mrect.max, 0.0)
+                    .unwrap_or_else(|| screen_to_world(canvas_rect, app, mrect.max))
+            } else {
+                screen_to_world(canvas_rect, app, mrect.max)
+            };
+            let wrect = Rect::new(
+                w0.x.min(w1.x),
+                w0.y.min(w1.y),
+                (w1.x - w0.x).abs(),
+                (w1.y - w0.y).abs(),
+            );
             app.bridge.selection.clear();
             for n in app.bridge.scene.nodes() {
                 if n.visible && wrect.intersects(&n.bounds) {
@@ -1091,6 +1275,8 @@ pub(super) fn handle_canvas_input(
             }
         }
         app.panning = false;
+        app.orbiting_3d = false;
+        app.dragging_z_node = None;
         app.rmb_panning = false;
         app.rmb_press_origin = None;
         app.dragging_nodes = false;
@@ -1103,8 +1289,18 @@ pub(super) fn handle_canvas_input(
     if response.clicked() {
         app.finish_inline_edit(true);
         if let Some(pos) = response.interact_pointer_pos() {
-            let wp = screen_to_world(canvas_rect, app, pos);
-            if let Some(nid) = app.bridge.scene.hit_test_node(wp) {
+            let wp = if is_3d {
+                render3d::unproject_3d_plane(canvas_rect, app, pos, 0.0)
+                    .unwrap_or_else(|| screen_to_world(canvas_rect, app, pos))
+            } else {
+                screen_to_world(canvas_rect, app, pos)
+            };
+            let hit_nid = if is_3d {
+                render3d::hit_test_node_3d(canvas_rect, app, pos)
+            } else {
+                app.bridge.scene.hit_test_node(wp)
+            };
+            if let Some(nid) = hit_nid {
                 let mut toggled_special = false;
                 if let Some(node) = app.bridge.scene.get_node_mut(nid) {
                     if matches!(node.shape, ShapeKind::Collapsible) && wp.y <= node.bounds.y + 32.0 {
@@ -1167,11 +1363,22 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
     }
     response.context_menu(|ui| {
         if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
-            let wp = screen_to_world(canvas_rect, app, pos);
+            let is_3d = app.camera_3d.is_active();
+            let wp = if is_3d {
+                render3d::unproject_3d_plane(canvas_rect, app, pos, 0.0)
+                    .unwrap_or_else(|| screen_to_world(canvas_rect, app, pos))
+            } else {
+                screen_to_world(canvas_rect, app, pos)
+            };
             if app.bridge.selection.selected_nodes.is_empty()
                 && app.bridge.selection.selected_edges.is_empty()
             {
-                if let Some(nid) = app.bridge.scene.hit_test_node(wp) {
+                let hit_nid = if is_3d {
+                    render3d::hit_test_node_3d(canvas_rect, app, pos)
+                } else {
+                    app.bridge.scene.hit_test_node(wp)
+                };
+                if let Some(nid) = hit_nid {
                     app.bridge.selection.select_node(nid, false);
                 } else if let Some(eid) = hit_test_edge(app, wp, 10.0 / app.bridge.viewport.zoom) {
                     app.bridge.selection.selected_edges.push(eid);

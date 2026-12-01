@@ -508,6 +508,64 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                             }
                         }
                     });
+                let is_3d_on = app.camera_3d.enabled;
+                let btn_3d = egui::Button::new(
+                    RichText::new("3D")
+                        .size(11.0)
+                        .strong()
+                        .color(if is_3d_on {
+                            Color32::WHITE
+                        } else {
+                            ui.visuals().text_color()
+                        }),
+                )
+                .fill(if is_3d_on {
+                    Color32::from_rgb(37, 99, 235)
+                } else {
+                    ui.visuals().widgets.inactive.weak_bg_fill
+                })
+                .corner_radius(4.0);
+                if ui
+                    .add(btn_3d)
+                    .on_hover_text("Toggle 3D View (Ctrl+3)")
+                    .clicked()
+                {
+                    app.camera_3d.enabled = !app.camera_3d.enabled;
+                }
+                if app.camera_3d.is_active() {
+                    let preset_lbl = if app.camera_3d.projection
+                        == rustflow_core::ProjectionMode::Orthographic
+                    {
+                        "Iso"
+                    } else if app.camera_3d.yaw.abs() < 0.1 {
+                        "Front"
+                    } else if (app.camera_3d.yaw - (-std::f32::consts::FRAC_PI_2)).abs() < 0.1 {
+                        "Side"
+                    } else {
+                        "Persp"
+                    };
+                    egui::ComboBox::from_id_salt("tb_3d_preset")
+                        .width(66.0)
+                        .selected_text(preset_lbl)
+                        .show_ui(ui, |ui| {
+                            if ui.selectable_label(preset_lbl == "Persp", "Persp").clicked() {
+                                app.camera_3d.reset_perspective();
+                            }
+                            if ui.selectable_label(preset_lbl == "Iso", "Iso").clicked() {
+                                app.camera_3d.reset_isometric();
+                            }
+                            if ui.selectable_label(preset_lbl == "Front", "Front").clicked() {
+                                app.camera_3d.set_front();
+                            }
+                            if ui.selectable_label(preset_lbl == "Side", "Side").clicked() {
+                                app.camera_3d.set_side();
+                            }
+                            ui.separator();
+                            if ui.button("Reset").clicked() {
+                                app.camera_3d.reset_perspective();
+                            }
+                        });
+                }
                 ui.separator();
 
                 let mut changed_kind = false;

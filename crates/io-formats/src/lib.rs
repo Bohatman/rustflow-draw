@@ -940,9 +940,34 @@ pub fn export_png_bytes_with_bg(
     clear_rgba: [u8; 4],
     bg_style: ExportBgStyle,
 ) -> Result<Vec<u8>, FormatError> {
-    let vp = compute_fit_viewport(scene, width, height, 36.0);
+    export_png_bytes_with_camera(
+        scene,
+        width,
+        height,
+        time_seconds,
+        clear_rgba,
+        bg_style,
+        None,
+    )
+}
+
+pub fn export_png_bytes_with_camera(
+    scene: &SceneGraph,
+    width: u32,
+    height: u32,
+    time_seconds: f32,
+    clear_rgba: [u8; 4],
+    bg_style: ExportBgStyle,
+    camera_3d: Option<rustflow_core::Camera3D>,
+) -> Result<Vec<u8>, FormatError> {
+    let padding = if camera_3d.is_some_and(|c| c.is_active()) {
+        72.0
+    } else {
+        36.0
+    };
+    let vp = compute_fit_viewport(scene, width, height, padding);
     let mut fb = HeadlessFramebuffer::new(width, height, clear_rgba);
-    fb.render_scene_with_bg(scene, &vp, time_seconds, bg_style);
+    fb.render_scene_with_camera(scene, &vp, time_seconds, bg_style, camera_3d);
     let mut raw = Vec::with_capacity((width * height * 4) as usize);
     for px in &fb.pixels {
         raw.extend_from_slice(px);
@@ -990,10 +1015,38 @@ pub fn export_animated_gif_bytes_with_bg(
     clear_rgba: [u8; 4],
     bg_style: ExportBgStyle,
 ) -> Result<Vec<u8>, FormatError> {
+    export_animated_gif_bytes_with_camera(
+        scene,
+        width,
+        height,
+        frames,
+        fps,
+        clear_rgba,
+        bg_style,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn export_animated_gif_bytes_with_camera(
+    scene: &SceneGraph,
+    width: u32,
+    height: u32,
+    frames: usize,
+    fps: u16,
+    clear_rgba: [u8; 4],
+    bg_style: ExportBgStyle,
+    camera_3d: Option<rustflow_core::Camera3D>,
+) -> Result<Vec<u8>, FormatError> {
     let frame_count = frames.clamp(2, 48);
     let fps_clamped = fps.clamp(4, 24);
     let delay_cs = (100u16 / fps_clamped).max(4);
-    let vp = compute_fit_viewport(scene, width, height, 36.0);
+    let padding = if camera_3d.is_some_and(|c| c.is_active()) {
+        72.0
+    } else {
+        36.0
+    };
+    let vp = compute_fit_viewport(scene, width, height, padding);
     let mut out = Vec::new();
     {
         let mut encoder = gif::Encoder::new(&mut out, width as u16, height as u16, &[])
@@ -1008,7 +1061,7 @@ pub fn export_animated_gif_bytes_with_bg(
             if f > 0 {
                 fb.pixels.fill(clear_rgba);
             }
-            fb.render_scene_with_bg(scene, &vp, t, bg_style);
+            fb.render_scene_with_camera(scene, &vp, t, bg_style, camera_3d);
             rgba.clear();
             for px in &fb.pixels {
                 rgba.extend_from_slice(px);

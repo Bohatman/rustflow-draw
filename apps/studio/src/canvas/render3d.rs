@@ -1,0 +1,1391 @@
+use crate::app::BohatDrawApp;
+use crate::theme::{draw_symbol_icon, to_color32};
+use egui::{Align2, Color32, FontId, Painter, Pos2, Rect as EguiRect, Shape, Stroke, Vec2};
+use rustflow_core::{
+    BorderStyle, Camera3D, ColorRgba, EdgeAnimation, EdgeArrowStyle, Node, NodeId,
+    NodeStatusEffect, Point, Port, PortId, PortSide, ProjectionMode, ShapeKind, ThemeMode, Vec3,
+};
+use rustflow_renderer::tessellate_edge_path;
+
+use super::node_supports_body;
+use super::render::{draw_arrowhead, draw_stroked_polyline, find_end_tangent, PendingHitEffect};
+
+#[inline]
+fn canvas_center_local(canvas_rect: EguiRect) -> Point {
+    Point::new(canvas_rect.width() * 0.5, canvas_rect.height() * 0.5)
+}
+
+pub(super) fn project_3d(
+    canvas_rect: EguiRect,
+    app: &BohatDrawApp,
+    w: Vec3,
+) -> Option<(Pos2, f32, f32)> {
+    let center = canvas_center_local(canvas_rect);
+    let (pt, depth, scale) = app.camera_3d.project(w, &app.bridge.viewport, center)?;
+    Some((
+        Pos2::new(canvas_rect.min.x + pt.x, canvas_rect.min.y + pt.y),
+        depth,
+        scale,
+    ))
+}
+
+pub(super) fn unproject_3d_plane(
+    canvas_rect: EguiRect,
+    app: &BohatDrawApp,
+    screen_pos: Pos2,
+    plane_z: f32,
+) -> Option<Point> {
+    let center = canvas_center_local(canvas_rect);
+    let local = Point::new(
+        screen_pos.x - canvas_rect.min.x,
+        screen_pos.y - canvas_rect.min.y,
+    );
+    app.camera_3d
+        .unproject_to_plane_z(local, plane_z, &app.bridge.viewport, center)
+}
+
+pub(super) fn effective_node_height_3d(node: &Node) -> f32 {
+    if node.style.height_3d > 0.5 {
+        node.style.height_3d
+    } else if node.style.depth_25d > 0.5 {
+        node.style.depth_25d
+    } else {
+        match node.shape {
+            ShapeKind::Section => 6.0,
+            ShapeKind::IsoPlatform => 10.0,
+            ShapeKind::IsoServer | ShapeKind::IsoFirewall => 56.0,
+            ShapeKind::Cylinder | ShapeKind::IsoDatabase => 44.0,
+            _ if node.icon.is_some() => 22.0,
+            _ => 26.0,
+        }
+    }
+}
+
+pub(super) fn node_z_handle_screen_pos(
+    canvas_rect: EguiRect,
+    app: &BohatDrawApp,
+    node: &Node,
+) -> Option<Pos2> {
+    let c = node.bounds.center();
+    let h = effective_node_height_3d(node) * app.camera_3d.blend;
+    let z = node.style.elevation_z * app.camera_3d.blend + h + 22.0;
+    project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z)).map(|(p, _, _)| p)
+}
+
+pub(super) fn port_handle_screen_pos_3d(
+    canvas_rect: EguiRect,
+    app: &BohatDrawApp,
+    node: &Node,
+    port: &Port,
+) -> Option<(Pos2, Pos2)> {
+    let mut draw_bounds = node.bounds;
+    if matches!(node.shape, ShapeKind::Collapsible) && node.collapsed {
+        draw_bounds.height = 34.0;
+    }
+    let p = port.world_position(&draw_bounds);
+    let z = (node.style.elevation_z + effective_node_height_3d(node) * 0.5) * app.camera_3d.blend;
+    let (edge_s, _, _) = project_3d(canvas_rect, app, Vec3::new(p.x, p.y, z))?;
+    let out_dist = (16.0 / app.bridge.viewport.zoom.max(0.25)).clamp(8.0, 26.0);
+    let (ox, oy) = match port.side {
+        PortSide::Top => (0.0, -out_dist),
+        PortSide::Right => (out_dist, 0.0),
+        PortSide::Bottom => (0.0, out_dist),
+        PortSide::Left => (-out_dist, 0.0),
+    };
+    let (handle_s, _, _) = project_3d(canvas_rect, app, Vec3::new(p.x + ox, p.y + oy, z))?;
+    Some((edge_s, handle_s))
+}
+
+pub(super) fn node_title_screen_pos_3d(
+    canvas_rect: EguiRect,
+    app: &BohatDrawApp,
+    node: &Node,
+) -> Option<(Pos2, f32)> {
+    let c = node.bounds.center();
+    let z_top = (node.style.elevation_z.max(0.0) + effective_node_height_3d(node)) * app.camera_3d.blend;
+    let (top_c, _, scale) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z_top))?;
+    let font_size = (node.text_style.font_size * scale).clamp(8.5, 28.0);
+    let pos = if node.icon.is_some() {
+        let icon_sz = (node.bounds.width.min(node.bounds.height) * 0.52 * scale).clamp(14.0, 44.0);
+        Pos2::new(top_c.x, top_c.y + icon_sz * 0.5 + font_size * 0.65)
+    } else {
+        top_c
+    };
+    Some((pos, font_size))
+}
+
+/// Returns `(projected_top_bounding_rect, top_right_badge_corner, perspective_scale)` for 3D hit effects.
+pub(super) fn node_top_screen_bounds_3d(
+    canvas_rect: EguiRect,
+    app: &BohatDrawApp,
+    node: &Node,
+) -> Option<(EguiRect, Pos2, f32)> {
+    let blend = app.camera_3d.blend.clamp(0.0, 1.0);
+    let z_top = (node.style.elevation_z.max(0.0) + effective_node_height_3d(node)) * blend;
+    let footprint = node_footprint_points(node);
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    let mut top_right: Option<Pos2> = None;
+    for &p in &footprint {
+        let (sp, _, _) = project_3d(canvas_rect, app, Vec3::new(p.x, p.y, z_top))?;
+        min_x = min_x.min(sp.x);
+        min_y = min_y.min(sp.y);
+        max_x = max_x.max(sp.x);
+        max_y = max_y.max(sp.y);
+        if top_right.is_none_or(|tr| (sp.x - sp.y) > (tr.x - tr.y)) {
+            top_right = Some(sp);
+        }
+    }
+    if !min_x.is_finite() {
+        return None;
+    }
+    let c = node.bounds.center();
+    let (top_c, _, scale) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z_top))?;
+    let srect = EguiRect::from_min_max(Pos2::new(min_x, min_y), Pos2::new(max_x, max_y));
+    let corner = if node.icon.is_some() {
+        let font_size = (node.text_style.font_size * scale).clamp(8.5, 28.0);
+        let icon_sz = (node.bounds.width.min(node.bounds.height) * 0.52 * scale).clamp(14.0, 46.0);
+        let icon_rect = EguiRect::from_center_size(
+            Pos2::new(top_c.x, top_c.y - font_size * 0.35),
+            Vec2::splat(icon_sz),
+        );
+        Pos2::new(icon_rect.max.x + 2.0, icon_rect.min.y + 2.0)
+    } else {
+        top_right.unwrap_or(Pos2::new(srect.max.x, srect.min.y))
+    };
+    Some((srect, corner, scale))
+}
+
+fn node_footprint_points(node: &Node) -> Vec<Point> {
+    let b = node.bounds;
+    let x0 = b.x;
+    let y0 = b.y;
+    let x1 = b.right();
+    let y1 = b.bottom();
+    let cx = b.center().x;
+    let cy = b.center().y;
+    match node.shape {
+        ShapeKind::Diamond => vec![
+            Point::new(cx, y0),
+            Point::new(x1, cy),
+            Point::new(cx, y1),
+            Point::new(x0, cy),
+        ],
+        ShapeKind::Hexagon => {
+            let inset = b.width * 0.22;
+            vec![
+                Point::new(x0 + inset, y0),
+                Point::new(x1 - inset, y0),
+                Point::new(x1, cy),
+                Point::new(x1 - inset, y1),
+                Point::new(x0 + inset, y1),
+                Point::new(x0, cy),
+            ]
+        }
+        ShapeKind::Shield => {
+            let inset = b.width * 0.14;
+            vec![
+                Point::new(x0, y0 + b.height * 0.12),
+                Point::new(cx, y0),
+                Point::new(x1, y0 + b.height * 0.12),
+                Point::new(x1 - inset * 0.5, y0 + b.height * 0.68),
+                Point::new(cx, y1),
+                Point::new(x0 + inset * 0.5, y0 + b.height * 0.68),
+            ]
+        }
+        ShapeKind::Cylinder | ShapeKind::IsoDatabase => {
+            let rx = b.width * 0.5;
+            let ry = b.height * 0.5;
+            let segs = 16usize;
+            (0..segs)
+                .map(|i| {
+                    let a = (i as f32) * std::f32::consts::TAU / (segs as f32);
+                    Point::new(cx + rx * a.cos(), cy + ry * a.sin())
+                })
+                .collect()
+        }
+        _ => vec![
+            Point::new(x0, y0),
+            Point::new(x1, y0),
+            Point::new(x1, y1),
+            Point::new(x0, y1),
+        ],
+    }
+}
+
+fn point_in_polygon(pt: Pos2, poly: &[Pos2]) -> bool {
+    let n = poly.len();
+    if n < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let pi = poly[i];
+        let pj = poly[j];
+        let dy = pj.y - pi.y;
+        if ((pi.y > pt.y) != (pj.y > pt.y))
+            && dy.abs() > 1e-7
+            && (pt.x < (pj.x - pi.x) * (pt.y - pi.y) / dy + pi.x)
+        {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+fn side_quad_is_front(b0: Pos2, b1: Pos2, t0: Pos2) -> bool {
+    (b1.x - b0.x) * (t0.y - b0.y) - (b1.y - b0.y) * (t0.x - b0.x) > 0.0
+}
+
+pub(super) fn hit_test_node_3d(
+    canvas_rect: EguiRect,
+    app: &BohatDrawApp,
+    screen_pos: Pos2,
+) -> Option<NodeId> {
+    let blend = app.camera_3d.blend;
+    let mut candidates: Vec<(usize, bool, f32, i32, NodeId)> = Vec::new();
+    for (idx, node) in app.bridge.scene.nodes().iter().enumerate() {
+        if !node.visible {
+            continue;
+        }
+        let c = node.bounds.center();
+        let z_mid = (node.style.elevation_z + effective_node_height_3d(node) * 0.5) * blend;
+        if let Some((_, depth, _)) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z_mid)) {
+            let is_sec = node.is_section || matches!(node.shape, ShapeKind::Section);
+            candidates.push((idx, is_sec, depth, node.z_index, node.id));
+        }
+    }
+    // Front-to-back: non-sections first, then highest camera depth first.
+    candidates.sort_by(|a, b| {
+        a.1.cmp(&b.1)
+            .then_with(|| b.2.total_cmp(&a.2))
+            .then_with(|| b.3.cmp(&a.3))
+            .then_with(|| b.4.cmp(&a.4))
+    });
+
+    for (idx, _, _, _, nid) in candidates {
+        let node = &app.bridge.scene.nodes()[idx];
+        let footprint = node_footprint_points(node);
+        let z0 = node.style.elevation_z * blend;
+        let z1 = z0 + effective_node_height_3d(node) * blend;
+
+        let mut bot_s = Vec::with_capacity(footprint.len());
+        let mut top_s = Vec::with_capacity(footprint.len());
+        let mut all_ok = true;
+        for &p in &footprint {
+            if let (Some((bp, _, _)), Some((tp, _, _))) = (
+                project_3d(canvas_rect, app, Vec3::new(p.x, p.y, z0)),
+                project_3d(canvas_rect, app, Vec3::new(p.x, p.y, z1)),
+            ) {
+                bot_s.push(bp);
+                top_s.push(tp);
+            } else {
+                all_ok = false;
+                break;
+            }
+        }
+        if !all_ok || top_s.len() < 3 {
+            continue;
+        }
+        if point_in_polygon(screen_pos, &top_s) {
+            return Some(nid);
+        }
+        let n = footprint.len();
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let quad = [bot_s[i], bot_s[j], top_s[j], top_s[i]];
+            if point_in_polygon(screen_pos, &quad) {
+                return Some(nid);
+            }
+        }
+    }
+    None
+}
+
+fn draw_ground_grid_3d(painter: &Painter, canvas_rect: EguiRect, app: &BohatDrawApp) {
+    let center = canvas_center_local(canvas_rect);
+    let pivot = app.bridge.viewport.screen_to_world(center);
+    let step = (app.bridge.viewport.grid_size.max(20.0) * 2.0).clamp(40.0, 120.0);
+    let base_x = (pivot.x / step).floor() * step;
+    let base_y = (pivot.y / step).floor() * step;
+    let half_cells = 14i32;
+    let max_dist = (half_cells as f32) * step;
+
+    let (line_rgb, major_rgb) = match app.theme_mode {
+        ThemeMode::Dark => ((100u8, 116u8, 139u8), (148u8, 163u8, 184u8)),
+        _ => ((148u8, 163u8, 184u8), (100u8, 116u8, 139u8)),
+    };
+
+    for i in -half_cells..=half_cells {
+        let wx = base_x + (i as f32) * step;
+        let is_major = ((wx / step).round() as i32).rem_euclid(4) == 0;
+        let dist_frac = ((wx - pivot.x).abs() / max_dist).clamp(0.0, 1.0);
+        let fade = (1.0 - dist_frac * dist_frac).max(0.0);
+        let alpha = ((if is_major { 88.0 } else { 46.0 }) * fade) as u8;
+        if alpha < 4 {
+            continue;
+        }
+        let rgb = if is_major { major_rgb } else { line_rgb };
+        let col = Color32::from_rgba_unmultiplied(rgb.0, rgb.1, rgb.2, alpha);
+        let stroke = Stroke::new(if is_major { 1.1_f32 } else { 0.8_f32 }, col);
+        let y_start = base_y - max_dist;
+        let y_end = base_y + max_dist;
+        let segs = 6;
+        let mut prev: Option<Pos2> = None;
+        for s in 0..=segs {
+            let t = s as f32 / segs as f32;
+            let wy = y_start + (y_end - y_start) * t;
+            let cur = project_3d(canvas_rect, app, Vec3::new(wx, wy, 0.0)).map(|(p, _, _)| p);
+            if let (Some(a), Some(b)) = (prev, cur) {
+                painter.line_segment([a, b], stroke);
+            }
+            prev = cur;
+        }
+    }
+
+    for j in -half_cells..=half_cells {
+        let wy = base_y + (j as f32) * step;
+        let is_major = ((wy / step).round() as i32).rem_euclid(4) == 0;
+        let dist_frac = ((wy - pivot.y).abs() / max_dist).clamp(0.0, 1.0);
+        let fade = (1.0 - dist_frac * dist_frac).max(0.0);
+        let alpha = ((if is_major { 88.0 } else { 46.0 }) * fade) as u8;
+        if alpha < 4 {
+            continue;
+        }
+        let rgb = if is_major { major_rgb } else { line_rgb };
+        let col = Color32::from_rgba_unmultiplied(rgb.0, rgb.1, rgb.2, alpha);
+        let stroke = Stroke::new(if is_major { 1.1_f32 } else { 0.8_f32 }, col);
+        let x_start = base_x - max_dist;
+        let x_end = base_x + max_dist;
+        let segs = 6;
+        let mut prev: Option<Pos2> = None;
+        for s in 0..=segs {
+            let t = s as f32 / segs as f32;
+            let wx = x_start + (x_end - x_start) * t;
+            let cur = project_3d(canvas_rect, app, Vec3::new(wx, wy, 0.0)).map(|(p, _, _)| p);
+            if let (Some(a), Some(b)) = (prev, cur) {
+                painter.line_segment([a, b], stroke);
+            }
+            prev = cur;
+        }
+    }
+}
+
+fn draw_ground_shadows_and_pins(painter: &Painter, canvas_rect: EguiRect, app: &BohatDrawApp) {
+    let blend = app.camera_3d.blend;
+    let shadow_alpha = match app.theme_mode {
+        ThemeMode::Dark => 85u8,
+        _ => 34u8,
+    };
+    let shadow_col = Color32::from_rgba_unmultiplied(15, 23, 42, shadow_alpha);
+
+    for node in app.bridge.scene.nodes() {
+        if !node.visible || node.is_section || matches!(node.shape, ShapeKind::Section) {
+            continue;
+        }
+        let footprint = node_footprint_points(node);
+        let elev = node.style.elevation_z * blend;
+        let off = 6.0 + elev * 0.14;
+        let mut poly = Vec::with_capacity(footprint.len());
+        let mut ok = true;
+        for &p in &footprint {
+            if let Some((sp, _, _)) = project_3d(canvas_rect, app, Vec3::new(p.x + off, p.y + off, 0.0)) {
+                poly.push(sp);
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if ok && poly.len() >= 3 {
+            painter.add(Shape::convex_polygon(poly, shadow_col, Stroke::NONE));
+        }
+
+        if node.style.elevation_z > 1.0 {
+            let c = node.bounds.center();
+            if let (Some((p0, _, _)), Some((p1, _, _))) = (
+                project_3d(canvas_rect, app, Vec3::new(c.x, c.y, 0.0)),
+                project_3d(canvas_rect, app, Vec3::new(c.x, c.y, elev)),
+            ) {
+                let pin_col = Color32::from_rgba_unmultiplied(56, 189, 248, 130);
+                draw_stroked_polyline(
+                    painter,
+                    &[p0, p1],
+                    Stroke::new(1.2_f32, pin_col),
+                    BorderStyle::Dashed,
+                    0.0,
+                );
+                painter.circle_filled(p0, 3.0, Color32::from_rgba_unmultiplied(56, 189, 248, 175));
+            }
+        }
+    }
+}
+
+fn sample_screen_polyline_at(pts: &[Pos2], t: f32) -> Option<(Pos2, Vec2)> {
+    if pts.len() < 2 {
+        return None;
+    }
+    let mut total = 0.0_f32;
+    for w in pts.windows(2) {
+        total += w[0].distance(w[1]);
+    }
+    if total < 1e-4 {
+        return Some((pts[0], Vec2::X));
+    }
+    let target = total * t.clamp(0.0, 1.0);
+    let mut acc = 0.0_f32;
+    for w in pts.windows(2) {
+        let seg = w[0].distance(w[1]);
+        if acc + seg >= target || seg < 1e-5 {
+            let local_t = if seg > 1e-5 {
+                ((target - acc) / seg).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let pos = Pos2::new(
+                w[0].x + (w[1].x - w[0].x) * local_t,
+                w[0].y + (w[1].y - w[0].y) * local_t,
+            );
+            let dir = (w[1] - w[0]).normalized();
+            return Some((pos, dir));
+        }
+        acc += seg;
+    }
+    let last = pts[pts.len() - 1];
+    let prev = pts[pts.len() - 2];
+    Some((last, (last - prev).normalized()))
+}
+
+fn draw_edges_3d(
+    painter: &Painter,
+    canvas_rect: EguiRect,
+    app: &BohatDrawApp,
+    now_sec: f32,
+    pending_hits: &mut Vec<PendingHitEffect>,
+) -> bool {
+    let mut has_anim = false;
+    let blend = app.camera_3d.blend;
+    let zoom = app.bridge.viewport.zoom;
+
+    for edge in app.bridge.scene.edges() {
+        let pts_2d = tessellate_edge_path(&app.bridge.scene, edge);
+        if pts_2d.len() < 2 {
+            continue;
+        }
+        let z_src = app
+            .bridge
+            .scene
+            .get_node(edge.source_node)
+            .map(|n| (n.style.elevation_z + effective_node_height_3d(n) * 0.5) * blend)
+            .unwrap_or(0.0);
+        let z_dst = app
+            .bridge
+            .scene
+            .get_node(edge.target_node)
+            .map(|n| (n.style.elevation_z + effective_node_height_3d(n) * 0.5) * blend)
+            .unwrap_or(0.0);
+
+        let mut total_2d = 0.0_f32;
+        for w in pts_2d.windows(2) {
+            total_2d += w[0].distance_to(w[1]);
+        }
+        let arch_h = (total_2d * 0.10).clamp(10.0, 56.0) * blend;
+
+        let mut shadow_pts: Vec<Pos2> = Vec::with_capacity(pts_2d.len());
+        let mut screen_pts: Vec<Pos2> = Vec::with_capacity(pts_2d.len());
+        let mut acc = 0.0_f32;
+        for (i, &p) in pts_2d.iter().enumerate() {
+            if i > 0 {
+                acc += pts_2d[i - 1].distance_to(p);
+            }
+            let t = if total_2d > 1e-4 {
+                (acc / total_2d).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let z = z_src + (z_dst - z_src) * t + arch_h * 4.0 * t * (1.0 - t);
+            if let Some((sp, _, _)) = project_3d(canvas_rect, app, Vec3::new(p.x, p.y, 0.0)) {
+                shadow_pts.push(sp);
+            }
+            if let Some((sp, _, _)) = project_3d(canvas_rect, app, Vec3::new(p.x, p.y, z)) {
+                screen_pts.push(sp);
+            }
+        }
+        if screen_pts.len() < 2 {
+            continue;
+        }
+
+        // Ground shadow line on z = 0
+        if shadow_pts.len() >= 2 {
+            let sh_col = Color32::from_rgba_unmultiplied(15, 23, 42, 26);
+            painter.add(Shape::line(shadow_pts, Stroke::new(1.5_f32, sh_col)));
+        }
+
+        let is_selected = app.bridge.selection.selected_edges.contains(&edge.id);
+        let color = if is_selected {
+            Color32::from_rgb(37, 99, 235)
+        } else {
+            to_color32(edge.stroke)
+        };
+        let stroke_w = (edge.stroke_width * zoom).clamp(1.2, 6.0);
+        if is_selected {
+            painter.add(Shape::line(
+                screen_pts.clone(),
+                Stroke::new(stroke_w + 3.5_f32, Color32::from_rgba_unmultiplied(59, 130, 246, 70)),
+            ));
+        }
+
+        let is_animated = !matches!(edge.animation, EdgeAnimation::None);
+        if is_animated {
+            has_anim = true;
+        }
+
+        let edge_phase = ((edge.id % 17) as f32) * 0.13;
+        let mut path_len_px = 0.0_f32;
+        for w in screen_pts.windows(2) {
+            path_len_px += w[0].distance(w[1]);
+        }
+        let path_len_px = path_len_px.max(1.0);
+
+        match &edge.animation {
+            EdgeAnimation::None => {
+                draw_stroked_polyline(
+                    painter,
+                    &screen_pts,
+                    Stroke::new(stroke_w, color),
+                    BorderStyle::Solid,
+                    0.0,
+                );
+            }
+            EdgeAnimation::MarchingAnts {
+                speed,
+                dash_length: _,
+                gap_length: _,
+                reverse,
+            } => {
+                let dir = if *reverse { 1.0 } else { -1.0 };
+                let phase = now_sec * (*speed).max(10.0) * dir;
+                draw_stroked_polyline(
+                    painter,
+                    &screen_pts,
+                    Stroke::new(stroke_w, color),
+                    BorderStyle::Dashed,
+                    phase,
+                );
+            }
+            EdgeAnimation::PulseParticles {
+                speed,
+                particle_count,
+                radius,
+                color: pcol,
+            } => {
+                draw_stroked_polyline(
+                    painter,
+                    &screen_pts,
+                    Stroke::new(stroke_w, color),
+                    BorderStyle::Solid,
+                    0.0,
+                );
+                let count = (*particle_count).clamp(1, 12);
+                let rate = ((*speed).max(15.0) * zoom / path_len_px).clamp(0.15, 1.8);
+                let base_col = to_color32(*pcol);
+                let base_r = (*radius * zoom).clamp(2.5, 8.5);
+                for i in 0..count {
+                    let t = (now_sec * rate + edge_phase + i as f32 / count as f32).rem_euclid(1.0);
+                    if let Some((pos, _)) = sample_screen_polyline_at(&screen_pts, t) {
+                        painter.circle_filled(
+                            pos,
+                            base_r * 1.6,
+                            Color32::from_rgba_unmultiplied(base_col.r(), base_col.g(), base_col.b(), 70),
+                        );
+                        painter.circle_filled(pos, base_r, base_col);
+                    }
+                    if !matches!(edge.hit_effect, rustflow_core::NodeHitEffect::None) && t < 0.30 {
+                        if let Some(&impact_pos) = screen_pts.last() {
+                            pending_hits.push(PendingHitEffect {
+                                target_node: edge.target_node,
+                                effect: edge.hit_effect,
+                                color: base_col,
+                                progress: t / 0.30,
+                                impact_pos,
+                            });
+                        }
+                    }
+                }
+            }
+            EdgeAnimation::DataPackets {
+                speed,
+                packet_count,
+                color: pcol,
+            } => {
+                draw_stroked_polyline(
+                    painter,
+                    &screen_pts,
+                    Stroke::new(stroke_w, color),
+                    BorderStyle::Solid,
+                    0.0,
+                );
+                let count = (*packet_count).clamp(1, 10);
+                let rate = ((*speed).max(15.0) * zoom / path_len_px).clamp(0.15, 1.6);
+                let base_col = to_color32(*pcol);
+                let pkt_len = (10.0 * zoom).clamp(6.0, 18.0);
+                let pkt_w = (4.5 * zoom).clamp(2.8, 8.0);
+                for i in 0..count {
+                    let t = (now_sec * rate + edge_phase + i as f32 / count as f32).rem_euclid(1.0);
+                    if let Some((pos, dir)) = sample_screen_polyline_at(&screen_pts, t) {
+                        let a = pos - dir * (pkt_len * 0.5);
+                        let b = pos + dir * (pkt_len * 0.5);
+                        painter.line_segment([a, b], Stroke::new(pkt_w, base_col));
+                    }
+                    if !matches!(edge.hit_effect, rustflow_core::NodeHitEffect::None) && t < 0.32 {
+                        if let Some(&impact_pos) = screen_pts.last() {
+                            pending_hits.push(PendingHitEffect {
+                                target_node: edge.target_node,
+                                effect: edge.hit_effect,
+                                color: base_col,
+                                progress: t / 0.32,
+                                impact_pos,
+                            });
+                        }
+                    }
+                }
+            }
+            EdgeAnimation::NeonBeam {
+                speed,
+                beam_length,
+                color: pcol,
+            } => {
+                let base_col = to_color32(*pcol);
+                painter.add(Shape::line(
+                    screen_pts.clone(),
+                    Stroke::new(
+                        stroke_w + 3.0_f32,
+                        Color32::from_rgba_unmultiplied(base_col.r(), base_col.g(), base_col.b(), 55),
+                    ),
+                ));
+                draw_stroked_polyline(
+                    painter,
+                    &screen_pts,
+                    Stroke::new(stroke_w, base_col),
+                    BorderStyle::Solid,
+                    0.0,
+                );
+                let rate = ((*speed).max(20.0) * zoom / path_len_px).clamp(0.15, 1.6);
+                let head_t = (now_sec * rate + edge_phase).rem_euclid(1.0);
+                let frac = (*beam_length / 260.0).clamp(0.08, 0.35);
+                let mut beam_pts = Vec::with_capacity(8);
+                for k in 0..=7 {
+                    let u = (head_t - frac * (k as f32 / 7.0)).clamp(0.0, 1.0);
+                    if let Some((p, _)) = sample_screen_polyline_at(&screen_pts, u) {
+                        beam_pts.push(p);
+                    }
+                }
+                if beam_pts.len() >= 2 {
+                    painter.add(Shape::line(beam_pts, Stroke::new(stroke_w + 2.0_f32, Color32::WHITE)));
+                }
+                if !matches!(edge.hit_effect, rustflow_core::NodeHitEffect::None) && head_t < 0.34 {
+                    if let Some(&impact_pos) = screen_pts.last() {
+                        pending_hits.push(PendingHitEffect {
+                            target_node: edge.target_node,
+                            effect: edge.hit_effect,
+                            color: base_col,
+                            progress: head_t / 0.34,
+                            impact_pos,
+                        });
+                    }
+                }
+            }
+            EdgeAnimation::ErrorPacket {
+                speed,
+                packet_count,
+            } => {
+                let err_col = Color32::from_rgb(220, 38, 38);
+                draw_stroked_polyline(
+                    painter,
+                    &screen_pts,
+                    Stroke::new(stroke_w, err_col),
+                    BorderStyle::Dashed,
+                    -now_sec * 32.0,
+                );
+                let count = (*packet_count).clamp(1, 6);
+                let rate = ((*speed).max(20.0) * zoom / path_len_px).clamp(0.15, 1.5);
+                for i in 0..count {
+                    let t = (now_sec * rate + edge_phase + i as f32 / count as f32).rem_euclid(1.0);
+                    if let Some((pos, _)) = sample_screen_polyline_at(&screen_pts, t) {
+                        let r = (5.5 * zoom).clamp(4.0, 9.0);
+                        painter.circle_filled(pos, r, err_col);
+                        let d = r * 0.48;
+                        painter.line_segment(
+                            [Pos2::new(pos.x - d, pos.y - d), Pos2::new(pos.x + d, pos.y + d)],
+                            Stroke::new(1.5_f32, Color32::WHITE),
+                        );
+                        painter.line_segment(
+                            [Pos2::new(pos.x + d, pos.y - d), Pos2::new(pos.x - d, pos.y + d)],
+                            Stroke::new(1.5_f32, Color32::WHITE),
+                        );
+                    }
+                }
+                if !matches!(edge.hit_effect, rustflow_core::NodeHitEffect::None) {
+                    let cycle = (now_sec * 0.85 + edge_phase).rem_euclid(1.0);
+                    if cycle < 0.45 {
+                        if let Some(&impact_pos) = screen_pts.last() {
+                            pending_hits.push(PendingHitEffect {
+                                target_node: edge.target_node,
+                                effect: edge.hit_effect,
+                                color: err_col,
+                                progress: cycle / 0.45,
+                                impact_pos,
+                            });
+                        }
+                    }
+                }
+            }
+            EdgeAnimation::WarningIssue {
+                speed,
+                packet_count,
+            } => {
+                let warn_col = Color32::from_rgb(245, 158, 11);
+                draw_stroked_polyline(
+                    painter,
+                    &screen_pts,
+                    Stroke::new(stroke_w, warn_col),
+                    BorderStyle::Dashed,
+                    -now_sec * 24.0,
+                );
+                let count = (*packet_count).clamp(1, 6);
+                let rate = ((*speed).max(16.0) * zoom / path_len_px).clamp(0.15, 1.4);
+                for i in 0..count {
+                    let raw_t = (now_sec * rate + edge_phase + i as f32 / count as f32).rem_euclid(1.0);
+                    let t = (raw_t + (raw_t * std::f32::consts::TAU * 3.0).sin() * 0.02).clamp(0.0, 1.0);
+                    if let Some((pos, _)) = sample_screen_polyline_at(&screen_pts, t) {
+                        let r = (6.0 * zoom).clamp(4.5, 9.5);
+                        let tri = vec![
+                            Pos2::new(pos.x, pos.y - r),
+                            Pos2::new(pos.x + r * 0.9, pos.y + r * 0.72),
+                            Pos2::new(pos.x - r * 0.9, pos.y + r * 0.72),
+                        ];
+                        painter.add(Shape::convex_polygon(tri, warn_col, Stroke::NONE));
+                    }
+                    if !matches!(edge.hit_effect, rustflow_core::NodeHitEffect::None) && raw_t < 0.36 {
+                        if let Some(&impact_pos) = screen_pts.last() {
+                            pending_hits.push(PendingHitEffect {
+                                target_node: edge.target_node,
+                                effect: edge.hit_effect,
+                                color: warn_col,
+                                progress: raw_t / 0.36,
+                                impact_pos,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        // Arrowheads
+        if !matches!(edge.arrow, EdgeArrowStyle::None) {
+            if let Some((tip, prev)) = find_end_tangent(&screen_pts) {
+                draw_arrowhead(painter, tip, prev, color, edge.arrow, zoom);
+            }
+            if matches!(edge.arrow, EdgeArrowStyle::TwoWay) {
+                let rev: Vec<Pos2> = screen_pts.iter().rev().copied().collect();
+                if let Some((tip, prev)) = find_end_tangent(&rev) {
+                    draw_arrowhead(painter, tip, prev, color, EdgeArrowStyle::OneWay, zoom);
+                }
+            }
+        }
+
+        // Edge label
+        if !edge.label.trim().is_empty() && app.editing_edge != Some(edge.id) {
+            let ls = &edge.label_style;
+            let t = ls.position.clamp(0.08, 0.92);
+            if let Some((mid_s, _)) = sample_screen_polyline_at(&screen_pts, t) {
+                let font_px = (ls.font_size * zoom).clamp(8.5, 22.0);
+                let text_col = to_color32(ls.text_color);
+                if ls.show_bg {
+                    let est_w = (edge.label.chars().count() as f32) * font_px * 0.56 + 12.0;
+                    let pill = EguiRect::from_center_size(mid_s, Vec2::new(est_w.max(24.0), font_px + 6.0));
+                    painter.rect_filled(pill, 4.0, to_color32(ls.bg_color));
+                    painter.rect_stroke(
+                        pill,
+                        4.0,
+                        Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 140)),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                painter.text(
+                    mid_s,
+                    Align2::CENTER_CENTER,
+                    &edge.label,
+                    FontId::proportional(font_px),
+                    text_col,
+                );
+            }
+        }
+    }
+    has_anim
+}
+
+fn color_with_opacity(c: ColorRgba, opacity: f32) -> Color32 {
+    let a = (c.a * opacity).clamp(0.0, 1.0);
+    to_color32(ColorRgba::new(c.r, c.g, c.b, a))
+}
+
+fn draw_status_badge_3d(painter: &Painter, pos: Pos2, effect: NodeStatusEffect, scale: f32, now_sec: f32) {
+    let blink = (now_sec * 4.5).sin() * 0.5 + 0.5;
+    let r = (7.5 * scale).clamp(5.0, 12.0);
+    match effect {
+        NodeStatusEffect::None => {}
+        NodeStatusEffect::ErrorBlink => {
+            let halo_a = (45.0 + 115.0 * blink) as u8;
+            painter.circle_filled(pos, r * (1.2 + 0.35 * blink), Color32::from_rgba_unmultiplied(239, 68, 68, halo_a));
+            painter.circle_filled(pos, r, Color32::from_rgb(220, 38, 38));
+            let d = r * 0.42;
+            painter.line_segment(
+                [Pos2::new(pos.x - d, pos.y - d), Pos2::new(pos.x + d, pos.y + d)],
+                Stroke::new(1.6_f32, Color32::WHITE),
+            );
+            painter.line_segment(
+                [Pos2::new(pos.x + d, pos.y - d), Pos2::new(pos.x - d, pos.y + d)],
+                Stroke::new(1.6_f32, Color32::WHITE),
+            );
+        }
+        NodeStatusEffect::WarningBlink => {
+            let halo_a = (45.0 + 115.0 * blink) as u8;
+            painter.circle_filled(pos, r * (1.2 + 0.35 * blink), Color32::from_rgba_unmultiplied(245, 158, 11, halo_a));
+            let tri = vec![
+                Pos2::new(pos.x, pos.y - r * 1.05),
+                Pos2::new(pos.x + r * 0.95, pos.y + r * 0.78),
+                Pos2::new(pos.x - r * 0.95, pos.y + r * 0.78),
+            ];
+            painter.add(Shape::convex_polygon(tri, Color32::from_rgb(245, 158, 11), Stroke::NONE));
+            painter.line_segment(
+                [Pos2::new(pos.x, pos.y - r * 0.45), Pos2::new(pos.x, pos.y + r * 0.18)],
+                Stroke::new(1.5_f32, Color32::from_rgb(24, 24, 27)),
+            );
+            painter.circle_filled(Pos2::new(pos.x, pos.y + r * 0.46), (r * 0.14).max(1.0), Color32::from_rgb(24, 24, 27));
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_node_3d(
+    painter: &Painter,
+    canvas_rect: EguiRect,
+    app: &BohatDrawApp,
+    node: &Node,
+    is_selected: bool,
+    is_hovered: bool,
+    hovered_port: Option<(NodeId, PortId)>,
+    pointer_pos: Option<Pos2>,
+    now_sec: f32,
+) {
+    let blend = app.camera_3d.blend.clamp(0.0, 1.0);
+    let footprint = node_footprint_points(node);
+    let z0 = node.style.elevation_z.max(0.0) * blend;
+    let h = effective_node_height_3d(node) * blend;
+    let z1 = z0 + h;
+
+    let mut bot_s = Vec::with_capacity(footprint.len());
+    let mut top_s = Vec::with_capacity(footprint.len());
+    for &p in &footprint {
+        let Some((bp, _, _)) = project_3d(canvas_rect, app, Vec3::new(p.x, p.y, z0)) else {
+            return;
+        };
+        let Some((tp, _, _)) = project_3d(canvas_rect, app, Vec3::new(p.x, p.y, z1)) else {
+            return;
+        };
+        bot_s.push(bp);
+        top_s.push(tp);
+    }
+    if top_s.len() < 3 {
+        return;
+    }
+
+    let base_fill = node.style.fill;
+    let stroke_col = color_with_opacity(node.style.stroke, node.style.opacity);
+    let stroke_w = (node.style.stroke_width * app.bridge.viewport.zoom).clamp(0.8, 4.0);
+    let is_cylinder = matches!(node.shape, ShapeKind::Cylinder | ShapeKind::IsoDatabase);
+    let is_server = matches!(node.shape, ShapeKind::IsoServer | ShapeKind::IsoFirewall);
+
+    // 1. Backface-culled shaded side faces
+    let n = footprint.len();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let b0 = bot_s[i];
+        let b1 = bot_s[j];
+        let t1 = top_s[j];
+        let t0 = top_s[i];
+        if !side_quad_is_front(b0, b1, t0) {
+            continue;
+        }
+        let a = footprint[i];
+        let b = footprint[j];
+        let normal = Vec3::new(b.y - a.y, -(b.x - a.x), 0.0).normalized();
+        let shaded = Camera3D::shade_face(base_fill, normal);
+        let side_col = color_with_opacity(shaded, node.style.opacity);
+        let side_stroke = if is_cylinder {
+            Stroke::NONE
+        } else {
+            Stroke::new(stroke_w * 0.85, stroke_col)
+        };
+        painter.add(Shape::convex_polygon(vec![b0, b1, t1, t0], side_col, side_stroke));
+
+        // Server rack horizontal lines & status LEDs on front-facing side faces
+        if is_server && h > 18.0 {
+            let slots = 3;
+            for s in 1..=slots {
+                let frac = s as f32 / (slots as f32 + 1.0);
+                let lp0 = Pos2::new(
+                    b0.x + (t0.x - b0.x) * frac,
+                    b0.y + (t0.y - b0.y) * frac,
+                );
+                let lp1 = Pos2::new(
+                    b1.x + (t1.x - b1.x) * frac,
+                    b1.y + (t1.y - b1.y) * frac,
+                );
+                let l_start = Pos2::new(lp0.x + (lp1.x - lp0.x) * 0.12, lp0.y + (lp1.y - lp0.y) * 0.12);
+                let l_end = Pos2::new(lp0.x + (lp1.x - lp0.x) * 0.72, lp0.y + (lp1.y - lp0.y) * 0.72);
+                painter.line_segment(
+                    [l_start, l_end],
+                    Stroke::new(1.1_f32, Color32::from_rgba_unmultiplied(15, 23, 42, 110)),
+                );
+                let led_p = Pos2::new(lp0.x + (lp1.x - lp0.x) * 0.85, lp0.y + (lp1.y - lp0.y) * 0.85);
+                let led_col = if matches!(node.shape, ShapeKind::IsoFirewall) {
+                    Color32::from_rgb(249, 115, 22)
+                } else if s == 1 {
+                    Color32::from_rgb(34, 197, 94)
+                } else {
+                    Color32::from_rgb(56, 189, 248)
+                };
+                painter.circle_filled(led_p, 2.2, led_col);
+            }
+        }
+    }
+
+    // Subtle horizontal disk rings for 3D cylinders (Database / IsoDatabase)
+    if is_cylinder && h > 10.0 {
+        for ring_t in [0.33_f32, 0.66_f32] {
+            let zr = z0 + h * ring_t;
+            let mut ring_pts = Vec::with_capacity(n + 1);
+            for i in 0..n {
+                let j = (i + 1) % n;
+                if side_quad_is_front(bot_s[i], bot_s[j], top_s[i]) {
+                    if let (Some((p0, _, _)), Some((p1, _, _))) = (
+                        project_3d(canvas_rect, app, Vec3::new(footprint[i].x, footprint[i].y, zr)),
+                        project_3d(canvas_rect, app, Vec3::new(footprint[j].x, footprint[j].y, zr)),
+                    ) {
+                        ring_pts.push((p0, p1));
+                    }
+                }
+            }
+            for (p0, p1) in ring_pts {
+                painter.line_segment(
+                    [p0, p1],
+                    Stroke::new(0.9_f32, Color32::from_rgba_unmultiplied(stroke_col.r(), stroke_col.g(), stroke_col.b(), 110)),
+                );
+            }
+        }
+    }
+
+    // 2. Top face
+    let top_shaded = Camera3D::shade_face(base_fill, Vec3::new(0.0, 0.0, 1.0));
+    let top_col = color_with_opacity(top_shaded, node.style.opacity);
+    let top_stroke = if is_selected {
+        Stroke::new(2.2_f32, Color32::from_rgb(37, 99, 235))
+    } else if is_hovered {
+        Stroke::new(1.8_f32, Color32::from_rgb(59, 130, 246))
+    } else {
+        Stroke::new(stroke_w, stroke_col)
+    };
+    painter.add(Shape::convex_polygon(top_s.clone(), top_col, top_stroke));
+
+    // Selection glow ring on top face
+    if is_selected {
+        let mut closed = top_s.clone();
+        closed.push(top_s[0]);
+        painter.add(Shape::line(
+            closed,
+            Stroke::new(4.0_f32, Color32::from_rgba_unmultiplied(59, 130, 246, 75)),
+        ));
+    }
+
+    // 3. Top-face icon, title, body, and status badge
+    let c = node.bounds.center();
+    if let Some((top_c, _, scale)) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z1)) {
+        let font_size = (node.text_style.font_size * scale).clamp(8.5, 28.0);
+        let text_col = to_color32(node.text_style.color);
+        let editing_title = app.editing_node == Some(node.id) && !app.editing_focus_body;
+
+        if let Some(icon) = node.icon {
+            let icon_sz = (node.bounds.width.min(node.bounds.height) * 0.52 * scale).clamp(14.0, 46.0);
+            let icon_rect = EguiRect::from_center_size(
+                Pos2::new(top_c.x, top_c.y - font_size * 0.35),
+                Vec2::splat(icon_sz),
+            );
+            draw_symbol_icon(painter, icon_rect, icon);
+            if !editing_title && !node.title.trim().is_empty() {
+                painter.text(
+                    Pos2::new(top_c.x, icon_rect.max.y + font_size * 0.65),
+                    Align2::CENTER_CENTER,
+                    &node.title,
+                    FontId::proportional(font_size),
+                    text_col,
+                );
+            }
+            if !matches!(node.style.status_effect, NodeStatusEffect::None) {
+                let badge_pos = Pos2::new(icon_rect.max.x + 2.0, icon_rect.min.y + 2.0);
+                draw_status_badge_3d(painter, badge_pos, node.style.status_effect, scale, now_sec);
+            }
+        } else {
+            let has_body = node_supports_body(&node.shape) && !node.body.trim().is_empty();
+            if !editing_title && !node.title.trim().is_empty() {
+                let title_pos = if has_body {
+                    Pos2::new(top_c.x, top_c.y - font_size * 0.55)
+                } else {
+                    top_c
+                };
+                painter.text(
+                    title_pos,
+                    Align2::CENTER_CENTER,
+                    &node.title,
+                    FontId::proportional(font_size),
+                    text_col,
+                );
+            }
+            if has_body {
+                let body_fsz = (font_size * 0.80).clamp(7.5, 18.0);
+                let first_line = node.body.lines().next().unwrap_or("");
+                painter.text(
+                    Pos2::new(top_c.x, top_c.y + font_size * 0.65),
+                    Align2::CENTER_CENTER,
+                    first_line,
+                    FontId::proportional(body_fsz),
+                    Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 195),
+                );
+            }
+            if !matches!(node.style.status_effect, NodeStatusEffect::None) {
+                let badge_pos = top_s
+                    .iter()
+                    .copied()
+                    .max_by(|a, b| (a.x - a.y).total_cmp(&(b.x - b.y)))
+                    .unwrap_or(top_c);
+                draw_status_badge_3d(painter, badge_pos, node.style.status_effect, scale, now_sec);
+            }
+        }
+
+        // 4. Cyan vertical Z-Elevation handle for selected node
+        if is_selected {
+            if let Some(handle_pos) = node_z_handle_screen_pos(canvas_rect, app, node) {
+                let cyan = Color32::from_rgb(6, 182, 212);
+                let cyan_dark = Color32::from_rgb(14, 116, 144);
+                let is_dragging_this = app
+                    .dragging_z_node
+                    .is_some_and(|(id, _, _)| id == node.id);
+                let is_hovering_handle = pointer_pos.is_some_and(|p| p.distance(handle_pos) <= 13.0);
+
+                painter.line_segment([top_c, handle_pos], Stroke::new(2.0_f32, cyan));
+                let r = if is_dragging_this || is_hovering_handle {
+                    10.5_f32
+                } else {
+                    8.5_f32
+                };
+                painter.circle_filled(handle_pos, r, cyan);
+                painter.circle_stroke(handle_pos, r, Stroke::new(1.5_f32, Color32::WHITE));
+                // Up/Down chevron inside handle
+                painter.line_segment(
+                    [Pos2::new(handle_pos.x, handle_pos.y - 4.2), Pos2::new(handle_pos.x, handle_pos.y + 4.2)],
+                    Stroke::new(1.5_f32, Color32::WHITE),
+                );
+                painter.line_segment(
+                    [Pos2::new(handle_pos.x - 2.6, handle_pos.y - 1.8), Pos2::new(handle_pos.x, handle_pos.y - 4.4)],
+                    Stroke::new(1.4_f32, Color32::WHITE),
+                );
+                painter.line_segment(
+                    [Pos2::new(handle_pos.x + 2.6, handle_pos.y - 1.8), Pos2::new(handle_pos.x, handle_pos.y - 4.4)],
+                    Stroke::new(1.4_f32, Color32::WHITE),
+                );
+                painter.line_segment(
+                    [Pos2::new(handle_pos.x - 2.6, handle_pos.y + 1.8), Pos2::new(handle_pos.x, handle_pos.y + 4.4)],
+                    Stroke::new(1.4_f32, Color32::WHITE),
+                );
+                painter.line_segment(
+                    [Pos2::new(handle_pos.x + 2.6, handle_pos.y + 1.8), Pos2::new(handle_pos.x, handle_pos.y + 4.4)],
+                    Stroke::new(1.4_f32, Color32::WHITE),
+                );
+
+                if is_dragging_this || is_hovering_handle {
+                    let pill_txt = format!("Z: +{:.0}px", node.style.elevation_z);
+                    let pill_rect = EguiRect::from_center_size(
+                        Pos2::new(handle_pos.x, handle_pos.y - 20.0),
+                        Vec2::new(72.0, 18.0),
+                    );
+                    painter.rect_filled(pill_rect, 6.0, cyan_dark);
+                    painter.rect_stroke(
+                        pill_rect,
+                        6.0,
+                        Stroke::new(1.0_f32, Color32::WHITE),
+                        egui::StrokeKind::Inside,
+                    );
+                    painter.text(
+                        pill_rect.center(),
+                        Align2::CENTER_CENTER,
+                        pill_txt,
+                        FontId::proportional(10.0),
+                        Color32::WHITE,
+                    );
+                }
+            }
+        }
+    }
+
+    // 5. Projected outward port handles when hovered or connecting
+    if is_hovered || app.connecting_from.is_some() {
+        for port in &node.ports {
+            if let Some((edge_s, handle_s)) = port_handle_screen_pos_3d(canvas_rect, app, node, port) {
+                let is_hp = hovered_port == Some((node.id, port.id));
+                let pcol = if is_hp {
+                    Color32::from_rgb(16, 185, 129)
+                } else {
+                    Color32::from_rgb(59, 130, 246)
+                };
+                painter.line_segment(
+                    [edge_s, handle_s],
+                    Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), 150)),
+                );
+                painter.circle_filled(handle_s, if is_hp { 5.5 } else { 4.0 }, pcol);
+                painter.circle_stroke(handle_s, if is_hp { 5.5 } else { 4.0 }, Stroke::new(1.2_f32, Color32::WHITE));
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_scene_3d(
+    painter: &Painter,
+    canvas_rect: EguiRect,
+    app: &BohatDrawApp,
+    hovered_node: Option<NodeId>,
+    hovered_port: Option<(NodeId, PortId)>,
+    pointer_pos: Option<Pos2>,
+    now_sec: f32,
+    pending_hits: &mut Vec<PendingHitEffect>,
+) -> bool {
+    let mut has_visible_anim = false;
+
+    // 1. 3D perspective ground grid on z = 0
+    if app.show_grid {
+        draw_ground_grid_3d(painter, canvas_rect, app);
+    }
+
+    // 2. Ground shadows & vertical drop-pins
+    draw_ground_shadows_and_pins(painter, canvas_rect, app);
+
+    // 3. Depth-sorted sections first (ground platforms)
+    let blend = app.camera_3d.blend;
+    let mut sections: Vec<(usize, f32, i32, NodeId)> = Vec::new();
+    let mut regulars: Vec<(usize, f32, i32, NodeId)> = Vec::new();
+    for (idx, node) in app.bridge.scene.nodes().iter().enumerate() {
+        if !node.visible {
+            continue;
+        }
+        if node.style.border_anim
+            || !matches!(node.style.status_effect, NodeStatusEffect::None)
+        {
+            has_visible_anim = true;
+        }
+        let c = node.bounds.center();
+        let z_mid = (node.style.elevation_z + effective_node_height_3d(node) * 0.5) * blend;
+        let depth = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z_mid))
+            .map(|(_, d, _)| d)
+            .unwrap_or(-1e6);
+        if node.is_section || matches!(node.shape, ShapeKind::Section) {
+            sections.push((idx, depth, node.z_index, node.id));
+        } else {
+            regulars.push((idx, depth, node.z_index, node.id));
+        }
+    }
+    let cmp_back_to_front = |a: &(usize, f32, i32, NodeId), b: &(usize, f32, i32, NodeId)| {
+        a.1.total_cmp(&b.1)
+            .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.3.cmp(&b.3))
+    };
+    sections.sort_by(cmp_back_to_front);
+    regulars.sort_by(cmp_back_to_front);
+
+    for &(idx, _, _, nid) in &sections {
+        let node = &app.bridge.scene.nodes()[idx];
+        let is_selected = app.bridge.selection.selected_nodes.contains(&nid);
+        let is_hovered = hovered_node == Some(nid);
+        draw_node_3d(
+            painter,
+            canvas_rect,
+            app,
+            node,
+            is_selected,
+            is_hovered,
+            hovered_port,
+            pointer_pos,
+            now_sec,
+        );
+    }
+
+    // 4. 3D arched edges
+    if draw_edges_3d(painter, canvas_rect, app, now_sec, pending_hits) {
+        has_visible_anim = true;
+    }
+
+    // 5. Depth-sorted regular 3D nodes back-to-front
+    for &(idx, _, _, nid) in &regulars {
+        let node = &app.bridge.scene.nodes()[idx];
+        let is_selected = app.bridge.selection.selected_nodes.contains(&nid);
+        let is_hovered = hovered_node == Some(nid);
+        draw_node_3d(
+            painter,
+            canvas_rect,
+            app,
+            node,
+            is_selected,
+            is_hovered,
+            hovered_port,
+            pointer_pos,
+            now_sec,
+        );
+    }
+
+    has_visible_anim
+}
+
+pub(super) fn draw_3d_gizmo(ui: &mut egui::Ui, canvas_rect: EguiRect, app: &mut BohatDrawApp) {
+    if canvas_rect.width() < 260.0 || canvas_rect.height() < 180.0 {
+        return;
+    }
+    let panel_w = 188.0_f32;
+    let pos = Pos2::new(canvas_rect.max.x - panel_w - 12.0, canvas_rect.min.y + 12.0);
+    let is_dark = matches!(app.theme_mode, ThemeMode::Dark);
+    let bg = if is_dark {
+        Color32::from_rgba_unmultiplied(24, 28, 38, 224)
+    } else {
+        Color32::from_rgba_unmultiplied(248, 250, 252, 232)
+    };
+    let border = if is_dark {
+        Color32::from_rgba_unmultiplied(100, 116, 139, 140)
+    } else {
+        Color32::from_rgba_unmultiplied(148, 163, 184, 170)
+    };
+
+    egui::Area::new(egui::Id::new("canvas_3d_gizmo_overlay"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(pos)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::new()
+                .fill(bg)
+                .stroke(Stroke::new(1.0_f32, border))
+                .corner_radius(8.0)
+                .inner_margin(egui::Margin::same(6))
+                .show(ui, |ui| {
+                    ui.set_width(panel_w - 12.0);
+                    ui.horizontal(|ui| {
+                        // Axis tripod (44x44)
+                        let (tripod_rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(44.0), egui::Sense::hover());
+                        let p = ui.painter();
+                        let origin = tripod_rect.center();
+                        let eyaw = app.camera_3d.effective_yaw();
+                        let epitch = app.camera_3d.effective_pitch();
+                        let (sy, cy) = eyaw.sin_cos();
+                        let (sp, cp) = epitch.sin_cos();
+
+                        let mut axes = [
+                            ("X", Vec3::new(1.0, 0.0, 0.0), Color32::from_rgb(239, 68, 68)),
+                            ("Y", Vec3::new(0.0, 1.0, 0.0), Color32::from_rgb(34, 197, 94)),
+                            ("Z", Vec3::new(0.0, 0.0, 1.0), Color32::from_rgb(59, 130, 246)),
+                        ]
+                        .map(|(lbl, v, col)| {
+                            let rx = v.x * cy - v.y * sy;
+                            let ry = v.x * sy + v.y * cy;
+                            let rz = v.z;
+                            let cam_x = rx;
+                            let cam_y = ry * cp - rz * sp;
+                            let cam_z = ry * sp + rz * cp;
+                            (lbl, cam_x, cam_y, cam_z, col)
+                        });
+                        axes.sort_by(|a, b| a.3.total_cmp(&b.3));
+                        let len = 16.0_f32;
+                        for (lbl, cx, cy_a, _, col) in axes {
+                            let tip = Pos2::new(origin.x + cx * len, origin.y + cy_a * len);
+                            p.line_segment([origin, tip], Stroke::new(2.0_f32, col));
+                            p.circle_filled(tip, 2.2, col);
+                            let lbl_pos = Pos2::new(origin.x + cx * (len + 6.5), origin.y + cy_a * (len + 6.5));
+                            p.text(lbl_pos, Align2::CENTER_CENTER, lbl, FontId::proportional(9.0), col);
+                        }
+                        p.circle_filled(origin, 2.2, Color32::from_rgb(148, 163, 184));
+
+                        ui.vertical(|ui| {
+                            ui.label(
+                                egui::RichText::new("3D View • RMB Orbit")
+                                    .size(9.5)
+                                    .strong()
+                                    .color(if is_dark {
+                                        Color32::from_rgb(203, 213, 225)
+                                    } else {
+                                        Color32::from_rgb(51, 65, 85)
+                                    }),
+                            );
+                            ui.add_space(2.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(3.0, 3.0);
+                                let pill = |ui: &mut egui::Ui, lbl: &str, active: bool| -> bool {
+                                    let fill = if active {
+                                        Color32::from_rgb(37, 99, 235)
+                                    } else if is_dark {
+                                        Color32::from_rgb(51, 65, 85)
+                                    } else {
+                                        Color32::from_rgb(226, 232, 240)
+                                    };
+                                    let fg = if active || is_dark {
+                                        Color32::WHITE
+                                    } else {
+                                        Color32::from_rgb(30, 41, 59)
+                                    };
+                                    ui.add(
+                                        egui::Button::new(egui::RichText::new(lbl).size(9.5).color(fg))
+                                            .fill(fill)
+                                            .corner_radius(4.0)
+                                            .min_size(Vec2::new(26.0, 17.0)),
+                                    )
+                                    .clicked()
+                                };
+                                if pill(ui, "2D", !app.camera_3d.enabled) {
+                                    app.camera_3d.enabled = false;
+                                }
+                                let is_iso = app.camera_3d.enabled
+                                    && app.camera_3d.projection == ProjectionMode::Orthographic;
+                                if pill(ui, "Iso", is_iso) {
+                                    app.camera_3d.reset_isometric();
+                                }
+                                let is_persp = app.camera_3d.enabled
+                                    && app.camera_3d.projection == ProjectionMode::Perspective
+                                    && (app.camera_3d.yaw - (-0.55)).abs() < 0.25;
+                                if pill(ui, "Persp", is_persp) {
+                                    app.camera_3d.reset_perspective();
+                                }
+                                if pill(ui, "Front", app.camera_3d.enabled && app.camera_3d.yaw.abs() < 0.1) {
+                                    app.camera_3d.set_front();
+                                }
+                                if pill(
+                                    ui,
+                                    "Side",
+                                    app.camera_3d.enabled
+                                        && (app.camera_3d.yaw - (-std::f32::consts::FRAC_PI_2)).abs() < 0.1,
+                                ) {
+                                    app.camera_3d.set_side();
+                                }
+                            });
+                        });
+                    });
+                });
+        });
+}

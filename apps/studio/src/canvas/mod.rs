@@ -2,6 +2,7 @@
 mod interaction;
 mod minimap;
 mod render;
+mod render3d;
 
 pub use render::draw_simple_layer_shape;
 use interaction::{
@@ -94,10 +95,28 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
 
     handle_canvas_input(app, ui, &response, canvas_rect);
 
+    // Smoothly animate 3D camera blend (0.0 = 2D, 1.0 = 3D)
+    let dt_3d = ui.input(|i| i.stable_dt.clamp(0.001, 0.05));
+    let target_blend = if app.camera_3d.enabled { 1.0_f32 } else { 0.0_f32 };
+    let mut transitioning_3d = false;
+    if (app.camera_3d.blend - target_blend).abs() > 0.001 {
+        let step = dt_3d * 7.5;
+        if app.camera_3d.blend < target_blend {
+            app.camera_3d.blend = (app.camera_3d.blend + step).min(1.0);
+        } else {
+            app.camera_3d.blend = (app.camera_3d.blend - step).max(0.0);
+        }
+        transitioning_3d = true;
+    } else {
+        app.camera_3d.blend = target_blend;
+    }
+
+    let is_3d = app.camera_3d.is_active();
+
     let bg = canvas_bg_color(app.theme_mode);
     painter.rect_filled(canvas_rect, 0.0, bg);
 
-    if app.show_grid && !matches!(app.bg_style, CanvasBgStyle::None) {
+    if !is_3d && app.show_grid && !matches!(app.bg_style, CanvasBgStyle::None) {
         draw_canvas_background(&painter, canvas_rect, app, ui.ctx());
     }
 
@@ -106,6 +125,8 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
     let pointer_pos = ui.input(|i| i.pointer.latest_pos().or(i.pointer.hover_pos()));
     let busy_dragging = app.dragging_nodes
         || app.panning
+        || app.orbiting_3d
+        || app.dragging_z_node.is_some()
         || app.resizing_node.is_some()
         || app.marquee_screen.is_some();
     let hovered_port = if busy_dragging {
@@ -118,6 +139,10 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
     }
     let hovered_node = if busy_dragging {
         None
+    } else if is_3d {
+        hovered_port
+            .map(|(nid, _)| nid)
+            .or_else(|| pointer_pos.and_then(|p| render3d::hit_test_node_3d(canvas_rect, app, p)))
     } else {
         hovered_port.map(|(nid, _)| nid).or_else(|| {
             pointer_pos.and_then(|p| {
@@ -132,106 +157,125 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         })
     };
 
-    let mut node_indices: Vec<usize> = app
-        .bridge
-        .scene
-        .nodes()
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.visible)
-        .map(|(i, _)| i)
-        .collect();
-    node_indices.sort_by_key(|&i| {
-        let n = &app.bridge.scene.nodes()[i];
-        (n.z_index, n.id)
-    });
+    let mut has_visible_anim = transitioning_3d;
+    let mut pending_hits: Vec<PendingHitEffect> = Vec::new();
 
-    let skip_shadows = app.is_interacting() || node_indices.len() > 36;
-    let cull_rect = canvas_rect.expand(48.0);
-    let mut has_visible_anim = false;
-    for &idx in &node_indices {
-        let node = &app.bridge.scene.nodes()[idx];
-        if !(node.is_section || matches!(node.shape, ShapeKind::Section)) {
-            continue;
-        }
-        if !rect_to_screen(canvas_rect, app, node.bounds).intersects(cull_rect) {
-            continue;
-        }
-        if node.style.border_anim
-            || !matches!(node.style.status_effect, rustflow_core::NodeStatusEffect::None)
-        {
-            has_visible_anim = true;
-        }
-        let is_selected = app.bridge.selection.selected_nodes.contains(&node.id);
-        let is_hovered = hovered_node == Some(node.id);
-        draw_node(
+    if is_3d {
+        if render3d::draw_scene_3d(
             &painter,
             canvas_rect,
             app,
-            node,
-            is_selected,
-            is_hovered,
+            hovered_node,
             hovered_port,
             pointer_pos,
-            busy_dragging,
-            skip_shadows,
             now_f32,
-        );
-    }
-
-    let edge_count = app.bridge.scene.edges().len();
-    if app.edge_path_cache.len() > edge_count.saturating_mul(2).saturating_add(64) {
-        app.edge_path_cache.clear();
-    }
-    let mut placed_labels: Vec<Rect> = Vec::with_capacity(edge_count);
-    let mut pending_hits: Vec<PendingHitEffect> = Vec::new();
-    for edge_idx in 0..edge_count {
-        if draw_edge(
-            &painter,
-            canvas_rect,
-            cull_rect,
-            app,
-            edge_idx,
-            now_f32,
-            &mut placed_labels,
             &mut pending_hits,
         ) {
             has_visible_anim = true;
         }
-    }
+        if !pending_hits.is_empty() {
+            draw_node_hit_effects(&painter, canvas_rect, app, &pending_hits, now_f32);
+        }
+    } else {
+        let mut node_indices: Vec<usize> = app
+            .bridge
+            .scene
+            .nodes()
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.visible)
+            .map(|(i, _)| i)
+            .collect();
+        node_indices.sort_by_key(|&i| {
+            let n = &app.bridge.scene.nodes()[i];
+            (n.z_index, n.id)
+        });
 
-    for idx in node_indices {
-        let node = &app.bridge.scene.nodes()[idx];
-        if node.is_section || matches!(node.shape, ShapeKind::Section) {
-            continue;
+        let skip_shadows = app.is_interacting() || node_indices.len() > 36;
+        let cull_rect = canvas_rect.expand(48.0);
+        for &idx in &node_indices {
+            let node = &app.bridge.scene.nodes()[idx];
+            if !(node.is_section || matches!(node.shape, ShapeKind::Section)) {
+                continue;
+            }
+            if !rect_to_screen(canvas_rect, app, node.bounds).intersects(cull_rect) {
+                continue;
+            }
+            if node.style.border_anim
+                || !matches!(node.style.status_effect, rustflow_core::NodeStatusEffect::None)
+            {
+                has_visible_anim = true;
+            }
+            let is_selected = app.bridge.selection.selected_nodes.contains(&node.id);
+            let is_hovered = hovered_node == Some(node.id);
+            draw_node(
+                &painter,
+                canvas_rect,
+                app,
+                node,
+                is_selected,
+                is_hovered,
+                hovered_port,
+                pointer_pos,
+                busy_dragging,
+                skip_shadows,
+                now_f32,
+            );
         }
-        if !rect_to_screen(canvas_rect, app, node.bounds).intersects(cull_rect) {
-            continue;
-        }
-        if node.style.border_anim
-            || !matches!(node.style.status_effect, rustflow_core::NodeStatusEffect::None)
-        {
-            has_visible_anim = true;
-        }
-        let is_selected = app.bridge.selection.selected_nodes.contains(&node.id);
-        let is_hovered = hovered_node == Some(node.id);
-        draw_node(
-            &painter,
-            canvas_rect,
-            app,
-            node,
-            is_selected,
-            is_hovered,
-            hovered_port,
-            pointer_pos,
-            busy_dragging,
-            skip_shadows,
-            now_f32,
-        );
-    }
 
-    if !pending_hits.is_empty() {
-        draw_node_hit_effects(&painter, canvas_rect, app, &pending_hits, now_f32);
+        let edge_count = app.bridge.scene.edges().len();
+        if app.edge_path_cache.len() > edge_count.saturating_mul(2).saturating_add(64) {
+            app.edge_path_cache.clear();
+        }
+        let mut placed_labels: Vec<Rect> = Vec::with_capacity(edge_count);
+        for edge_idx in 0..edge_count {
+            if draw_edge(
+                &painter,
+                canvas_rect,
+                cull_rect,
+                app,
+                edge_idx,
+                now_f32,
+                &mut placed_labels,
+                &mut pending_hits,
+            ) {
+                has_visible_anim = true;
+            }
+        }
+
+        for idx in node_indices {
+            let node = &app.bridge.scene.nodes()[idx];
+            if node.is_section || matches!(node.shape, ShapeKind::Section) {
+                continue;
+            }
+            if !rect_to_screen(canvas_rect, app, node.bounds).intersects(cull_rect) {
+                continue;
+            }
+            if node.style.border_anim
+                || !matches!(node.style.status_effect, rustflow_core::NodeStatusEffect::None)
+            {
+                has_visible_anim = true;
+            }
+            let is_selected = app.bridge.selection.selected_nodes.contains(&node.id);
+            let is_hovered = hovered_node == Some(node.id);
+            draw_node(
+                &painter,
+                canvas_rect,
+                app,
+                node,
+                is_selected,
+                is_hovered,
+                hovered_port,
+                pointer_pos,
+                busy_dragging,
+                skip_shadows,
+                now_f32,
+            );
+        }
+
+        if !pending_hits.is_empty() {
+            draw_node_hit_effects(&painter, canvas_rect, app, &pending_hits, now_f32);
+        }
     }
 
     if (app.dragging_nodes || app.dragging_waypoint.is_some())
@@ -243,29 +287,52 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
     if let Some((src_nid, src_pid)) = app.connecting_from {
         if let Some(src_node) = app.bridge.scene.get_node(src_nid) {
             let src_bounds = src_node.bounds;
+            let src_z = (src_node.style.elevation_z
+                + render3d::effective_node_height_3d(src_node) * 0.5)
+                * app.camera_3d.blend;
             let start_w = src_node
                 .port_position(src_pid)
                 .unwrap_or_else(|| src_node.bounds.center());
             let start_side = src_node.port_side(src_pid).unwrap_or(PortSide::Right);
             if let Some(cur_pos) = pointer_pos {
-                let cur_w = screen_to_world(canvas_rect, app, cur_pos);
+                let cur_w = if is_3d {
+                    render3d::unproject_3d_plane(canvas_rect, app, cur_pos, src_node.style.elevation_z)
+                        .unwrap_or_else(|| screen_to_world(canvas_rect, app, cur_pos))
+                } else {
+                    screen_to_world(canvas_rect, app, cur_pos)
+                };
                 let snap_r = 34.0 / app.bridge.viewport.zoom;
                 let snapped = app
                     .bridge
                     .scene
                     .resolve_connection_target_from_port(cur_w, snap_r, src_nid, src_pid);
-                let (end_w, end_side, is_self_target) = if let Some((dst_nid, dst_pid, pt)) = snapped {
+                let (end_w, end_z, end_side, is_self_target) = if let Some((dst_nid, dst_pid, pt)) = snapped {
                     let side = dst_pid
                         .and_then(|pid| app.bridge.scene.get_node(dst_nid)?.port_side(pid))
                         .unwrap_or(PortSide::Left);
-                    let snap_s = world_to_screen(canvas_rect, app, pt);
+                    let dst_z = app
+                        .bridge
+                        .scene
+                        .get_node(dst_nid)
+                        .map(|n| {
+                            (n.style.elevation_z + render3d::effective_node_height_3d(n) * 0.5)
+                                * app.camera_3d.blend
+                        })
+                        .unwrap_or(0.0);
+                    let snap_s = if is_3d {
+                        render3d::project_3d(canvas_rect, app, rustflow_core::Vec3::new(pt.x, pt.y, dst_z))
+                            .map(|(p, _, _)| p)
+                            .unwrap_or_else(|| world_to_screen(canvas_rect, app, pt))
+                    } else {
+                        world_to_screen(canvas_rect, app, pt)
+                    };
                     painter.circle_stroke(
                         snap_s,
                         9.0,
                         Stroke::new(2.0_f32, Color32::from_rgb(16, 185, 129)),
                     );
                     painter.circle_filled(snap_s, 4.5, Color32::from_rgb(16, 185, 129));
-                    (pt, side, dst_nid == src_nid)
+                    (pt, dst_z, side, dst_nid == src_nid)
                 } else {
                     let dx = cur_w.x - start_w.x;
                     let dy = cur_w.y - start_w.y;
@@ -276,7 +343,7 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                     } else {
                         PortSide::Bottom
                     };
-                    (cur_w, inferred, false)
+                    (cur_w, src_z, inferred, false)
                 };
                 let preview_w = if is_self_target {
                     tessellate_self_loop(
@@ -296,10 +363,24 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         }
                     }
                 };
-                let preview_s: Vec<Pos2> = preview_w
-                    .iter()
-                    .map(|&p| world_to_screen(canvas_rect, app, p))
-                    .collect();
+                let preview_s: Vec<Pos2> = if is_3d {
+                    let denom = (preview_w.len().saturating_sub(1)).max(1) as f32;
+                    preview_w
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, &p)| {
+                            let t = i as f32 / denom;
+                            let z = src_z + (end_z - src_z) * t + 24.0 * app.camera_3d.blend * 4.0 * t * (1.0 - t);
+                            render3d::project_3d(canvas_rect, app, rustflow_core::Vec3::new(p.x, p.y, z))
+                                .map(|(sp, _, _)| sp)
+                        })
+                        .collect()
+                } else {
+                    preview_w
+                        .iter()
+                        .map(|&p| world_to_screen(canvas_rect, app, p))
+                        .collect()
+                };
                 let preview_col = if snapped.is_some() {
                     Color32::from_rgb(16, 185, 129)
                 } else {
@@ -368,6 +449,10 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         }
     }
 
+    if is_3d {
+        render3d::draw_3d_gizmo(ui, canvas_rect, app);
+    }
+
     if let Some(edit_id) = app.editing_node {
         if let Some((bounds, supports_body, title_pos, font_size, text_col)) = app
             .bridge
@@ -375,7 +460,12 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
             .get_node(edit_id)
             .map(|n| {
                 let srect = rect_to_screen(canvas_rect, app, n.bounds);
-                let (tpos, fsz) = node_title_screen_pos(srect, n, app.bridge.viewport.zoom);
+                let (tpos, fsz) = if is_3d {
+                    render3d::node_title_screen_pos_3d(canvas_rect, app, n)
+                        .unwrap_or_else(|| node_title_screen_pos(srect, n, app.bridge.viewport.zoom))
+                } else {
+                    node_title_screen_pos(srect, n, app.bridge.viewport.zoom)
+                };
                 (
                     n.bounds,
                     node_supports_body(&n.shape),
@@ -732,7 +822,12 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
             }
             if !primary_down {
                 if canvas_rect.contains(cur_pos) {
-                    let wp = screen_to_world(canvas_rect, app, cur_pos);
+                    let wp = if is_3d {
+                        render3d::unproject_3d_plane(canvas_rect, app, cur_pos, 0.0)
+                            .unwrap_or_else(|| screen_to_world(canvas_rect, app, cur_pos))
+                    } else {
+                        screen_to_world(canvas_rect, app, cur_pos)
+                    };
                     app.spawn_stencil_at_world(
                         &drag.label,
                         drag.width,

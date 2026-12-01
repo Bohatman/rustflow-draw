@@ -422,6 +422,7 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         let mut changed = false;
         let mut trigger_img_upload = false;
         let mut clear_img = false;
+        let mut changed_3d: Option<(f32, f32)> = None;
         if let Some(node) = app.bridge.scene.get_node_mut(nid) {
             if matches!(node.shape, ShapeKind::ImageNode) {
                 inspector_card(ui, "Image", |ui| {
@@ -505,6 +506,60 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                     }
                 });
             });
+
+            inspector_card(ui, "3D Transform", |ui| {
+                let mut t3d_changed = false;
+                if ui
+                    .add(
+                        egui::Slider::new(&mut node.style.elevation_z, 0.0..=240.0)
+                            .text("Elevation Z"),
+                    )
+                    .changed()
+                {
+                    t3d_changed = true;
+                }
+                let gap = ui.spacing().item_spacing.x;
+                let bw = ((ui.available_width() - gap * 2.0) / 3.0).floor().max(56.0);
+                ui.horizontal(|ui| {
+                    for (lbl, z_val) in [
+                        ("Ground (0)", 0.0_f32),
+                        ("Tier 1 (60)", 60.0_f32),
+                        ("Tier 2 (120)", 120.0_f32),
+                    ] {
+                        let active = (node.style.elevation_z - z_val).abs() < 0.5;
+                        if seg_btn(ui, active, lbl, bw).clicked() {
+                            node.style.elevation_z = z_val;
+                            t3d_changed = true;
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+                if ui
+                    .add(
+                        egui::Slider::new(&mut node.style.height_3d, 0.0..=120.0)
+                            .text("3D Height"),
+                    )
+                    .on_hover_text("0 = Automatic height based on shape")
+                    .changed()
+                {
+                    t3d_changed = true;
+                }
+                if t3d_changed {
+                    changed = true;
+                    changed_3d = Some((node.style.elevation_z, node.style.height_3d));
+                }
+            });
+        }
+        if let Some((ez, h3d)) = changed_3d {
+            let sel: Vec<_> = app.bridge.selection.selected_nodes.clone();
+            for other_id in sel {
+                if other_id != nid {
+                    if let Some(n) = app.bridge.scene.get_node_mut(other_id) {
+                        n.style.elevation_z = ez;
+                        n.style.height_3d = h3d;
+                    }
+                }
+            }
         }
         if clear_img {
             app.image_textures.remove(&nid);

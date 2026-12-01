@@ -3,7 +3,8 @@ use crate::{
 };
 use ab_glyph::{Font, FontArc, GlyphId, PxScale, ScaleFont};
 use rustflow_core::{
-    BorderStyle, EdgeAnimation, EdgeArrowStyle, Node, Point, SceneGraph, ShapeKind, Viewport,
+    BorderStyle, Camera3D, ColorRgba, EdgeAnimation, EdgeArrowStyle, Node, Point, SceneGraph,
+    ShapeKind, Vec3, Viewport,
 };
 use std::sync::OnceLock;
 
@@ -15,6 +16,12 @@ pub enum ExportBgStyle {
     Crosshair,
     Isometric,
     None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RasterExportConfig {
+    pub bg_style: ExportBgStyle,
+    pub camera_3d: Option<Camera3D>,
 }
 
 fn ui_fonts() -> &'static [FontArc] {
@@ -178,6 +185,33 @@ impl HeadlessFramebuffer {
             (src[2] as f32 * a + dst[2] as f32 * inv).round() as u8,
             255,
         ];
+    }
+
+    pub fn render_scene_with_config(
+        &mut self,
+        scene: &SceneGraph,
+        vp: &Viewport,
+        time_seconds: f32,
+        config: &RasterExportConfig,
+    ) {
+        self.render_scene_with_camera(scene, vp, time_seconds, config.bg_style, config.camera_3d);
+    }
+
+    pub fn render_scene_with_camera(
+        &mut self,
+        scene: &SceneGraph,
+        vp: &Viewport,
+        time_seconds: f32,
+        bg_style: ExportBgStyle,
+        camera_3d: Option<Camera3D>,
+    ) {
+        if let Some(cam) = camera_3d {
+            if cam.is_active() {
+                self.render_scene_3d(scene, vp, time_seconds, bg_style, cam);
+                return;
+            }
+        }
+        self.render_scene_with_bg(scene, vp, time_seconds, bg_style);
     }
 
     pub fn render_scene_with_bg(
@@ -2737,6 +2771,563 @@ fn raster_icon_accent(icon: rustflow_core::SymbolIcon) -> [u8; 4] {
     }
 }
 
+fn node_3d_height(node: &Node) -> f32 {
+    if node.style.height_3d > 0.0 {
+        return node.style.height_3d;
+    }
+    if node.style.depth_25d > 0.0 {
+        return node.style.depth_25d;
+    }
+    if node.is_section || matches!(node.shape, ShapeKind::Section) {
+        return 4.0;
+    }
+    match node.shape {
+        ShapeKind::Cylinder | ShapeKind::IsoDatabase => 42.0,
+        ShapeKind::IsoServer | ShapeKind::IsoCube | ShapeKind::Server => 36.0,
+        ShapeKind::Ellipse | ShapeKind::Diamond => 28.0,
+        ShapeKind::Note | ShapeKind::Callout | ShapeKind::IsoPlatform => 10.0,
+        _ => 24.0,
+    }
+}
+
+fn node_3d_footprint(node: &Node) -> Vec<Point> {
+    let b = node.bounds;
+    let cx = b.x + b.width * 0.5;
+    let cy = b.y + b.height * 0.5;
+    let rx = (b.width * 0.5).max(1.0);
+    let ry = (b.height * 0.5).max(1.0);
+    match node.shape {
+        ShapeKind::Cylinder | ShapeKind::IsoDatabase | ShapeKind::Ellipse => {
+            let segs = 16usize;
+            (0..segs)
+                .map(|i| {
+                    let a = (i as f32 / segs as f32) * std::f32::consts::TAU;
+                    Point::new(cx + a.cos() * rx, cy + a.sin() * ry)
+                })
+                .collect()
+        }
+        ShapeKind::Diamond => vec![
+            Point::new(cx, b.y),
+            Point::new(b.right(), cy),
+            Point::new(cx, b.bottom()),
+            Point::new(b.x, cy),
+        ],
+        ShapeKind::Hexagon => {
+            let dx = b.width * 0.22;
+            vec![
+                Point::new(b.x + dx, b.y),
+                Point::new(b.right() - dx, b.y),
+                Point::new(b.right(), cy),
+                Point::new(b.right() - dx, b.bottom()),
+                Point::new(b.x + dx, b.bottom()),
+                Point::new(b.x, cy),
+            ]
+        }
+        ShapeKind::Triangle => vec![
+            Point::new(cx, b.y),
+            Point::new(b.right(), b.bottom()),
+            Point::new(b.x, b.bottom()),
+        ],
+        _ => vec![
+            Point::new(b.x, b.y),
+            Point::new(b.right(), b.y),
+            Point::new(b.right(), b.bottom()),
+            Point::new(b.x, b.bottom()),
+        ],
+    }
+}
+
+fn sample_polyline_3d_at(pts: &[Vec3], t: f32) -> Option<Vec3> {
+    if pts.is_empty() {
+        return None;
+    }
+    if pts.len() == 1 {
+        return Some(pts[0]);
+    }
+    let total: f32 = pts.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+    if total <= 1e-5 {
+        return Some(pts[0]);
+    }
+    let target = t.clamp(0.0, 1.0) * total;
+    let mut acc = 0.0f32;
+    for w in pts.windows(2) {
+        let seg = (w[1] - w[0]).length();
+        if acc + seg >= target && seg > 1e-5 {
+            let local_t = ((target - acc) / seg).clamp(0.0, 1.0);
+            return Some(w[0].lerp(w[1], local_t));
+        }
+        acc += seg;
+    }
+    pts.last().copied()
+}
+
+impl HeadlessFramebuffer {
+    fn render_scene_3d(
+        &mut self,
+        scene: &SceneGraph,
+        vp: &Viewport,
+        time_seconds: f32,
+        bg_style: ExportBgStyle,
+        cam: Camera3D,
+    ) {
+        let canvas_bg = self.pixels.first().copied().unwrap_or([248, 250, 252, 255]);
+        let center = Point::new(self.width as f32 * 0.5, self.height as f32 * 0.5);
+
+        self.render_background_3d(scene, vp, bg_style, cam, center, canvas_bg);
+
+        // Pass 1: Section / container ground plates.
+        let mut sections: Vec<(&Node, f32)> = scene
+            .nodes()
+            .iter()
+            .filter(|n| n.is_section || matches!(n.shape, ShapeKind::Section))
+            .filter_map(|n| {
+                let c = n.bounds.center();
+                let z = n.style.elevation_z + node_3d_height(n) * 0.5;
+                cam.project(Vec3::new(c.x, c.y, z), vp, center)
+                    .map(|(_, d, _)| (n, d))
+            })
+            .collect();
+        sections.sort_by(|a, b| a.1.total_cmp(&b.1));
+        for (node, _) in sections {
+            self.render_node_3d(node, vp, cam, center, canvas_bg);
+        }
+
+        // Pass 2: Soft ground shadows for non-section nodes.
+        let shadow_col = if srgb_luminance(canvas_bg) < 0.45 {
+            [0, 0, 0, 64]
+        } else {
+            [15, 23, 42, 34]
+        };
+        for node in scene.nodes() {
+            if node.is_section || matches!(node.shape, ShapeKind::Section) {
+                continue;
+            }
+            let fp = node_3d_footprint(node);
+            let off = 6.0 + node.style.elevation_z.max(0.0) * 0.16;
+            let mut shadow_pts = Vec::with_capacity(fp.len());
+            let mut ok = true;
+            for p in &fp {
+                if let Some((sp, _, _)) = cam.project(Vec3::new(p.x + off, p.y + off, 0.0), vp, center) {
+                    shadow_pts.push(sp);
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok && shadow_pts.len() >= 3 {
+                self.fill_polygon(&shadow_pts, shadow_col);
+            }
+        }
+
+        // Pass 3: 3D arched edges with ground shadows and animations.
+        for edge in scene.edges() {
+            self.render_edge_3d(scene, edge, vp, time_seconds, cam, center, canvas_bg);
+        }
+
+        // Pass 4: Non-section 3D extruded nodes sorted back-to-front (painter's algorithm).
+        let mut sorted_nodes: Vec<(&Node, f32)> = scene
+            .nodes()
+            .iter()
+            .filter(|n| !(n.is_section || matches!(n.shape, ShapeKind::Section)))
+            .filter_map(|n| {
+                let c = n.bounds.center();
+                let z = n.style.elevation_z + node_3d_height(n) * 0.5;
+                cam.project(Vec3::new(c.x, c.y, z), vp, center)
+                    .map(|(_, d, _)| (n, d))
+            })
+            .collect();
+        sorted_nodes.sort_by(|a, b| a.1.total_cmp(&b.1));
+        for (node, _) in sorted_nodes {
+            self.render_node_3d(node, vp, cam, center, canvas_bg);
+        }
+    }
+
+    fn render_background_3d(
+        &mut self,
+        scene: &SceneGraph,
+        vp: &Viewport,
+        bg_style: ExportBgStyle,
+        cam: Camera3D,
+        center: Point,
+        canvas_bg: [u8; 4],
+    ) {
+        if matches!(bg_style, ExportBgStyle::None) {
+            return;
+        }
+        let is_dark = srgb_luminance(canvas_bg) < 0.45;
+        let line_col = if is_dark {
+            [148, 163, 184, 34]
+        } else {
+            [148, 163, 184, 52]
+        };
+
+        let bounds = scene
+            .nodes()
+            .iter()
+            .map(|n| n.bounds)
+            .reduce(|a, b| a.union(&b))
+            .unwrap_or_else(|| vp.visible_world_rect())
+            .expand(240.0);
+
+        let step = (vp.grid_size.max(20.0) * 2.0).clamp(40.0, 120.0);
+        let min_x = (bounds.x / step).floor() * step;
+        let max_x = (bounds.right() / step).ceil() * step;
+        let min_y = (bounds.y / step).floor() * step;
+        let max_y = (bounds.bottom() / step).ceil() * step;
+
+        let mut x = min_x;
+        let mut count_x = 0usize;
+        while x <= max_x && count_x < 64 {
+            if let (Some((p0, _, _)), Some((p1, _, _))) = (
+                cam.project(Vec3::new(x, min_y, 0.0), vp, center),
+                cam.project(Vec3::new(x, max_y, 0.0), vp, center),
+            ) {
+                self.draw_thick_line_aa(p0, p1, line_col, 1);
+            }
+            x += step;
+            count_x += 1;
+        }
+
+        let mut y = min_y;
+        let mut count_y = 0usize;
+        while y <= max_y && count_y < 64 {
+            if let (Some((p0, _, _)), Some((p1, _, _))) = (
+                cam.project(Vec3::new(min_x, y, 0.0), vp, center),
+                cam.project(Vec3::new(max_x, y, 0.0), vp, center),
+            ) {
+                self.draw_thick_line_aa(p0, p1, line_col, 1);
+            }
+            y += step;
+            count_y += 1;
+        }
+    }
+
+    fn render_node_3d(
+        &mut self,
+        node: &Node,
+        vp: &Viewport,
+        cam: Camera3D,
+        center: Point,
+        canvas_bg: [u8; 4],
+    ) {
+        let fp = node_3d_footprint(node);
+        if fp.len() < 3 {
+            return;
+        }
+        let z0 = node.style.elevation_z.max(0.0);
+        let h = node_3d_height(node);
+        let z1 = z0 + h;
+        let opacity = node.style.opacity.clamp(0.0, 1.0);
+        let base_fill = ColorRgba::new(
+            node.style.fill.r,
+            node.style.fill.g,
+            node.style.fill.b,
+            node.style.fill.a * opacity,
+        );
+        let stroke_u8 = rgba_u8(
+            node.style.stroke.r,
+            node.style.stroke.g,
+            node.style.stroke.b,
+            (node.style.stroke.a * opacity).clamp(0.0, 1.0),
+        );
+
+        let mut bot_proj = Vec::with_capacity(fp.len());
+        let mut top_proj = Vec::with_capacity(fp.len());
+        for p in &fp {
+            let Some(bp) = cam.project(Vec3::new(p.x, p.y, z0), vp, center) else {
+                return;
+            };
+            let Some(tp) = cam.project(Vec3::new(p.x, p.y, z1), vp, center) else {
+                return;
+            };
+            bot_proj.push(bp);
+            top_proj.push(tp);
+        }
+
+        // Compute footprint centroid so every side normal points outward.
+        let cx = fp.iter().map(|p| p.x).sum::<f32>() / fp.len() as f32;
+        let cy = fp.iter().map(|p| p.y).sum::<f32>() / fp.len() as f32;
+
+        // Collect side quads and sort back-to-front by average depth.
+        struct SideQuad {
+            pts: [Point; 4],
+            depth: f32,
+            color: [u8; 4],
+        }
+        let mut sides = Vec::with_capacity(fp.len());
+        for i in 0..fp.len() {
+            let j = (i + 1) % fp.len();
+            let p0 = fp[i];
+            let p1 = fp[j];
+            let dx = p1.x - p0.x;
+            let dy = p1.y - p0.y;
+            let mut nx = dy;
+            let mut ny = -dx;
+            let mid_x = (p0.x + p1.x) * 0.5 - cx;
+            let mid_y = (p0.y + p1.y) * 0.5 - cy;
+            if nx * mid_x + ny * mid_y < 0.0 {
+                nx = -nx;
+                ny = -ny;
+            }
+            let shaded = Camera3D::shade_face(base_fill, Vec3::new(nx, ny, 0.0));
+            let avg_depth =
+                (bot_proj[i].1 + bot_proj[j].1 + top_proj[j].1 + top_proj[i].1) * 0.25;
+            sides.push(SideQuad {
+                pts: [bot_proj[i].0, bot_proj[j].0, top_proj[j].0, top_proj[i].0],
+                depth: avg_depth,
+                color: rgba_u8(shaded.r, shaded.g, shaded.b, shaded.a),
+            });
+        }
+        sides.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+
+        let side_edge_col = rgba_u8(
+            node.style.stroke.r * 0.82,
+            node.style.stroke.g * 0.82,
+            node.style.stroke.b * 0.82,
+            (node.style.stroke.a * opacity * 0.65).clamp(0.0, 1.0),
+        );
+        for side in &sides {
+            self.fill_polygon(&side.pts, side.color);
+            if !matches!(node.style.border_style, BorderStyle::None) {
+                self.draw_thick_line_aa(side.pts[0], side.pts[1], side_edge_col, 1);
+                self.draw_thick_line_aa(side.pts[1], side.pts[2], side_edge_col, 1);
+            }
+        }
+
+        // Top cap face.
+        let top_pts: Vec<Point> = top_proj.iter().map(|(p, _, _)| *p).collect();
+        let top_shaded = Camera3D::shade_face(base_fill, Vec3::new(0.0, 0.0, 1.0));
+        let top_u8 = rgba_u8(top_shaded.r, top_shaded.g, top_shaded.b, top_shaded.a);
+        self.fill_polygon(&top_pts, top_u8);
+
+        if !matches!(node.style.border_style, BorderStyle::None) {
+            let sw = ((node.style.stroke_width * vp.zoom).round() as i32).clamp(1, 3);
+            let mut closed = top_pts.clone();
+            closed.push(top_pts[0]);
+            self.draw_polyline_aa(&closed, stroke_u8, sw);
+        }
+
+        // Node title centered on projected top face.
+        if !node.title.trim().is_empty() {
+            if let Some((label_pos, _, scale)) =
+                cam.project(Vec3::new(cx, cy, z1 + 0.5), vp, center)
+            {
+                let font_px = (node.text_style.font_size * scale * 0.88).clamp(8.0, 26.0);
+                let top_bg = alpha_blend_over(top_u8, canvas_bg);
+                let raw_txt = rgba_u8(
+                    node.text_style.color.r,
+                    node.text_style.color.g,
+                    node.text_style.color.b,
+                    opacity,
+                );
+                let txt_col = ensure_contrast_against(raw_txt, top_bg);
+                let max_w = (node.bounds.width * scale * 0.92).max(24.0);
+                let clipped = self.truncate_text_to_width(node.title.trim(), font_px, max_w);
+                self.draw_text_aa(label_pos.x, label_pos.y, &clipped, font_px, txt_col, true);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_edge_3d(
+        &mut self,
+        scene: &SceneGraph,
+        edge: &rustflow_core::Edge,
+        vp: &Viewport,
+        time_seconds: f32,
+        cam: Camera3D,
+        center: Point,
+        canvas_bg: [u8; 4],
+    ) {
+        let pts_2d = tessellate_edge_path(scene, edge);
+        if pts_2d.len() < 2 {
+            return;
+        }
+        let src_z = scene
+            .get_node(edge.source_node)
+            .map(|n| n.style.elevation_z.max(0.0) + node_3d_height(n) * 0.5)
+            .unwrap_or(12.0);
+        let dst_z = scene
+            .get_node(edge.target_node)
+            .map(|n| n.style.elevation_z.max(0.0) + node_3d_height(n) * 0.5)
+            .unwrap_or(12.0);
+
+        let mut cum_len = Vec::with_capacity(pts_2d.len());
+        let mut total_len = 0.0f32;
+        cum_len.push(0.0f32);
+        for w in pts_2d.windows(2) {
+            total_len += w[0].distance_to(w[1]);
+            cum_len.push(total_len);
+        }
+        let total_safe = total_len.max(1.0);
+        let arch = (total_len * 0.12).clamp(10.0, 46.0);
+
+        let mut pts_3d = Vec::with_capacity(pts_2d.len());
+        let mut screen_pts = Vec::with_capacity(pts_2d.len());
+        let mut shadow_pts = Vec::with_capacity(pts_2d.len());
+        for (i, &p) in pts_2d.iter().enumerate() {
+            let t = (cum_len[i] / total_safe).clamp(0.0, 1.0);
+            let z = src_z + (dst_z - src_z) * t + 4.0 * arch * t * (1.0 - t);
+            let w3 = Vec3::new(p.x, p.y, z);
+            pts_3d.push(w3);
+            if let Some((sp, _, _)) = cam.project(w3, vp, center) {
+                screen_pts.push(sp);
+            }
+            if let Some((gp, _, _)) = cam.project(Vec3::new(p.x, p.y, 0.0), vp, center) {
+                shadow_pts.push(gp);
+            }
+        }
+        if screen_pts.len() < 2 {
+            return;
+        }
+
+        // Ground shadow of the arched edge.
+        if shadow_pts.len() >= 2 {
+            let edge_shadow = if srgb_luminance(canvas_bg) < 0.45 {
+                [0, 0, 0, 42]
+            } else {
+                [15, 23, 42, 24]
+            };
+            self.draw_polyline_aa(&shadow_pts, edge_shadow, 1);
+        }
+
+        let color = rgba_u8(edge.stroke.r, edge.stroke.g, edge.stroke.b, 1.0);
+        let thickness = ((edge.stroke_width * vp.zoom).round() as i32).clamp(1, 5);
+        let h = edge.id.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let edge_phase = ((h >> 32) as u32 as f32) / (u32::MAX as f32);
+        let speed_factor = 0.86 + (((h & 0xFFFF) as u32 as f32) / 65535.0) * 0.28;
+
+        match edge.animation {
+            EdgeAnimation::MarchingAnts {
+                speed,
+                dash_length,
+                gap_length,
+                reverse,
+            } => {
+                let dir = if reverse { 1.0 } else { -1.0 };
+                let dash = (dash_length * vp.zoom).max(4.0);
+                let gap = (gap_length * vp.zoom).max(3.0);
+                let offset = (time_seconds * speed * speed_factor * 0.9 + edge_phase * 24.0) * dir;
+                self.draw_dashed_polyline_aa(&screen_pts, color, thickness, dash, gap, offset);
+            }
+            EdgeAnimation::PulseParticles {
+                speed,
+                particle_count,
+                radius,
+                color: pcol,
+            } => {
+                self.draw_polyline_aa(&screen_pts, color, thickness);
+                let count = particle_count.clamp(1, 12);
+                let pr = ((radius * vp.zoom).round() as i32).clamp(2, 9);
+                let pc = rgba_u8(pcol.r, pcol.g, pcol.b, 1.0);
+                let vel_px = (if speed > 4.0 { speed * 1.65 } else { speed * 145.0 }) * speed_factor;
+                let rate = (vel_px / total_safe.max(48.0)).clamp(0.12, 1.35);
+                for idx in 0..count {
+                    let t = (time_seconds * rate + edge_phase + idx as f32 / count as f32)
+                        .rem_euclid(1.0);
+                    if let Some(w3) = sample_polyline_3d_at(&pts_3d, t) {
+                        if let Some((sp, _, _)) = cam.project(w3, vp, center) {
+                            self.fill_circle_aa(sp.x.round() as i32, sp.y.round() as i32, pr, pc);
+                        }
+                    }
+                }
+            }
+            EdgeAnimation::DataPackets {
+                speed,
+                packet_count,
+                color: pcol,
+            } => {
+                self.draw_polyline_aa(&screen_pts, color, thickness);
+                let count = packet_count.clamp(1, 10);
+                let pc = rgba_u8(pcol.r, pcol.g, pcol.b, 1.0);
+                let vel_px = (if speed > 4.0 { speed * 1.5 } else { speed * 130.0 }) * speed_factor;
+                let rate = (vel_px / total_safe.max(48.0)).clamp(0.10, 1.25);
+                let pkt_w = (4.5 * vp.zoom).round().clamp(3.0, 8.0) as i32;
+                let dt = (10.0 / total_safe.max(48.0)).clamp(0.02, 0.12);
+                for idx in 0..count {
+                    let t = (time_seconds * rate + edge_phase + idx as f32 / count as f32)
+                        .rem_euclid(1.0);
+                    if let (Some(w0), Some(w1)) = (
+                        sample_polyline_3d_at(&pts_3d, (t - dt * 0.5).clamp(0.0, 1.0)),
+                        sample_polyline_3d_at(&pts_3d, (t + dt * 0.5).clamp(0.0, 1.0)),
+                    ) {
+                        if let (Some((p0, _, _)), Some((p1, _, _))) =
+                            (cam.project(w0, vp, center), cam.project(w1, vp, center))
+                        {
+                            self.draw_thick_line_aa(p0, p1, pc, pkt_w);
+                        }
+                    }
+                }
+            }
+            EdgeAnimation::NeonBeam {
+                speed,
+                beam_length,
+                color: pcol,
+            } => {
+                self.draw_polyline_aa(&screen_pts, color, thickness);
+                let vel_px = (if speed > 4.0 { speed * 2.0 } else { speed * 180.0 }) * speed_factor;
+                let rate = (vel_px / total_safe.max(48.0)).clamp(0.15, 1.6);
+                let head_t = (time_seconds * rate + edge_phase).rem_euclid(1.0);
+                let span = beam_length.clamp(0.08, 0.45);
+                let steps = 8usize;
+                for s in 0..steps {
+                    let f0 = s as f32 / steps as f32;
+                    let f1 = (s + 1) as f32 / steps as f32;
+                    let t0 = (head_t - span * (1.0 - f0)).clamp(0.0, 1.0);
+                    let t1 = (head_t - span * (1.0 - f1)).clamp(0.0, 1.0);
+                    if t1 > t0 + 1e-4 {
+                        if let (Some(w0), Some(w1)) = (
+                            sample_polyline_3d_at(&pts_3d, t0),
+                            sample_polyline_3d_at(&pts_3d, t1),
+                        ) {
+                            if let (Some((p0, _, _)), Some((p1, _, _))) =
+                                (cam.project(w0, vp, center), cam.project(w1, vp, center))
+                            {
+                                let bc = rgba_u8(
+                                    pcol.r,
+                                    pcol.g,
+                                    pcol.b,
+                                    (0.2 + 0.8 * f1).clamp(0.0, 1.0),
+                                );
+                                self.draw_thick_line_aa(p0, p1, bc, (thickness + 2).min(7));
+                            }
+                        }
+                    }
+                }
+            }
+            EdgeAnimation::ErrorPacket { .. } => {
+                let err_col = [220, 38, 38, 255];
+                let dash = (7.0 * vp.zoom).max(4.0);
+                let gap = (5.0 * vp.zoom).max(3.0);
+                self.draw_dashed_polyline_aa(&screen_pts, err_col, thickness, dash, gap, 0.0);
+            }
+            EdgeAnimation::WarningIssue { speed, .. } => {
+                let warn_col = [217, 119, 6, 255];
+                let dash = (9.0 * vp.zoom).max(5.0);
+                let gap = (5.0 * vp.zoom).max(3.0);
+                let offset = -(time_seconds * speed * speed_factor * 0.55);
+                self.draw_dashed_polyline_aa(&screen_pts, warn_col, thickness, dash, gap, offset);
+            }
+            EdgeAnimation::None => {
+                self.draw_polyline_aa(&screen_pts, color, thickness);
+            }
+        }
+
+        if !matches!(edge.arrow, EdgeArrowStyle::None) {
+            let tip = *screen_pts.last().unwrap();
+            if let Some(&prev) = screen_pts
+                .iter()
+                .rev()
+                .skip(1)
+                .find(|p| p.distance_to(tip) > 1.5)
+            {
+                let arrow_size = (9.0 * vp.zoom).clamp(5.0, 14.0);
+                self.draw_arrow_styled(tip, prev, color, edge.arrow, arrow_size);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2785,5 +3376,65 @@ mod tests {
         let dark_text = [15, 23, 42, 255];
         let adjusted = ensure_contrast_against(dark_text, dark_canvas);
         assert!(srgb_luminance(adjusted) > 0.7);
+    }
+
+    #[test]
+    fn render_scene_3d_produces_distinct_output_and_preserves_2d() {
+        let mut scene = SceneGraph::new();
+        let mut n1 = Node::new_react_flow_card(
+            1,
+            "API Gateway",
+            rustflow_core::Rect::new(80.0, 100.0, 140.0, 70.0),
+        );
+        n1.style.elevation_z = 12.0;
+        n1.style.height_3d = 32.0;
+        let mut n2 = Node::new_react_flow_card(
+            2,
+            "Database",
+            rustflow_core::Rect::new(340.0, 160.0, 120.0, 70.0),
+        );
+        n2.shape = ShapeKind::Cylinder;
+        scene.insert_node(n1);
+        scene.insert_node(n2);
+        let mut edge = rustflow_core::Edge::new_bezier(10, 1, 2);
+        edge.animation = EdgeAnimation::PulseParticles {
+            speed: 1.0,
+            particle_count: 3,
+            radius: 4.0,
+            color: ColorRgba::INDIGO_500,
+        };
+        scene.insert_edge(edge);
+
+        let vp = Viewport::new(640.0, 360.0);
+        let bg = [248, 250, 252, 255];
+
+        let mut fb_2d_ref = HeadlessFramebuffer::new(640, 360, bg);
+        fb_2d_ref.render_scene_with_bg(&scene, &vp, 0.25, ExportBgStyle::Dots);
+
+        let mut fb_2d_cfg = HeadlessFramebuffer::new(640, 360, bg);
+        fb_2d_cfg.render_scene_with_config(&scene, &vp, 0.25, &RasterExportConfig::default());
+        assert_eq!(
+            fb_2d_ref.checksum(),
+            fb_2d_cfg.checksum(),
+            "camera_3d=None must match 2D export bit-for-bit"
+        );
+
+        let mut cam = Camera3D::default();
+        cam.reset_perspective();
+        cam.blend = 1.0;
+        let mut fb_3d = HeadlessFramebuffer::new(640, 360, bg);
+        fb_3d.render_scene_with_config(
+            &scene,
+            &vp,
+            0.25,
+            &RasterExportConfig {
+                bg_style: ExportBgStyle::Dots,
+                camera_3d: Some(cam),
+            },
+        );
+        assert!(
+            fb_3d.pixel_diff_ratio(&fb_2d_ref) > 0.02,
+            "3D render should differ visually from flat 2D render"
+        );
     }
 }

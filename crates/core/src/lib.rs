@@ -3,6 +3,7 @@
 pub mod command;
 pub mod crdt;
 pub mod document;
+pub mod math3d;
 pub mod plugin;
 pub mod scene;
 pub mod selection;
@@ -12,6 +13,7 @@ pub mod telemetry;
 pub use command::{Command, CommandHistory};
 pub use crdt::{CrdtOp, CrdtReplica, HlcTimestamp, ThemeTokens};
 pub use document::{Document, MinimapNodeBox, MinimapSnapshot, Page};
+pub use math3d::{Camera3D, ProjectionMode, Vec3};
 pub use plugin::{
     CustomLayoutPlugin, EdgeShaderPlugin, PluginRegistry, PluginStencilDescriptor,
     RadialLayoutPlugin, SemVer,

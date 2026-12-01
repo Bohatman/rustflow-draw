@@ -1649,21 +1649,33 @@ pub(super) fn draw_node_hit_effects(
         }
     }
 
+    let is_3d = app.camera_3d.is_active();
     let mut corner_slots: HashMap<NodeId, usize> = HashMap::new();
     for hit in merged {
         let Some(node) = app.bridge.scene.get_node(hit.target_node) else {
             continue;
         };
-        let srect = rect_to_screen(canvas_rect, app, node.bounds);
+        let (srect, corner_3d, eff_scale) = if is_3d {
+            match super::render3d::node_top_screen_bounds_3d(canvas_rect, app, node) {
+                Some((r, corner, scale)) => (r, Some(corner), scale),
+                None => continue,
+            }
+        } else {
+            (
+                rect_to_screen(canvas_rect, app, node.bounds),
+                None,
+                app.bridge.viewport.zoom,
+            )
+        };
         let p = hit.progress.clamp(0.0, 1.0);
         let fade = (1.0 - p) * (1.0 - p);
         let c = hit.color;
         match hit.effect {
             NodeHitEffect::None => {}
             NodeHitEffect::PulseGlow => {
-                let expand = 2.0 + p * 12.0 * app.bridge.viewport.zoom.clamp(0.5, 2.0);
+                let expand = 2.0 + p * 12.0 * eff_scale.clamp(0.5, 2.0);
                 let glow_r = srect.expand(expand);
-                let cr = (node.style.corner_radius * app.bridge.viewport.zoom + expand * 0.5).clamp(4.0, 28.0);
+                let cr = (node.style.corner_radius * eff_scale + expand * 0.5).clamp(4.0, 28.0);
                 painter.rect_filled(
                     glow_r,
                     cr,
@@ -1704,8 +1716,8 @@ pub(super) fn draw_node_hit_effects(
                 }
             }
             NodeHitEffect::Bounce => {
-                let pop = (p * std::f32::consts::PI).sin() * 6.0 * app.bridge.viewport.zoom.clamp(0.6, 1.8);
-                let cr = (node.style.corner_radius * app.bridge.viewport.zoom + 3.0).clamp(4.0, 22.0);
+                let pop = (p * std::f32::consts::PI).sin() * 6.0 * eff_scale.clamp(0.6, 1.8);
+                let cr = (node.style.corner_radius * eff_scale + 3.0).clamp(4.0, 22.0);
                 painter.rect_stroke(
                     srect.expand(pop),
                     cr,
@@ -1717,7 +1729,7 @@ pub(super) fn draw_node_hit_effects(
                 );
             }
             NodeHitEffect::SparkBurst => {
-                let reach = (18.0 * app.bridge.viewport.zoom).clamp(10.0, 34.0);
+                let reach = (18.0 * eff_scale).clamp(10.0, 34.0);
                 let spark_col = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (245.0 * fade) as u8);
                 for k in 0..8 {
                     let ang = (k as f32) * std::f32::consts::FRAC_PI_4 + 0.25;
@@ -1744,8 +1756,8 @@ pub(super) fn draw_node_hit_effects(
                 let idle_pulse = (now_sec * 5.2 + phase).sin().abs();
                 let pulse = (idle_pulse * 0.65 + fade * 0.35).clamp(0.0, 1.0);
                 let base_r = (srect.width().min(srect.height()) * 0.105).clamp(5.0, 9.0);
-                let base_corner = symbol_top_right_corner(srect, node, app.bridge.viewport.zoom);
-                let shake_x = (p * std::f32::consts::TAU * 3.0).sin() * 2.5 * (1.0 - p) * app.bridge.viewport.zoom.clamp(0.6, 1.8);
+                let base_corner = corner_3d.unwrap_or_else(|| symbol_top_right_corner(srect, node, eff_scale));
+                let shake_x = (p * std::f32::consts::TAU * 3.0).sin() * 2.5 * (1.0 - p) * eff_scale.clamp(0.6, 1.8);
                 let bc = Pos2::new(base_corner.x - slot_idx as f32 * (base_r * 2.35) + shake_x, base_corner.y);
                 let br = base_r * (0.94 + 0.12 * pulse);
                 painter.circle_filled(bc, base_r * (1.22 + 0.38 * pulse), Color32::from_rgba_unmultiplied(220, 38, 38, (45.0 + 80.0 * pulse) as u8));
@@ -1767,7 +1779,7 @@ pub(super) fn draw_node_hit_effects(
                 let idle_pulse = (now_sec * 5.2 + phase).sin().abs();
                 let pulse = (idle_pulse * 0.65 + fade * 0.35).clamp(0.0, 1.0);
                 let base_r = (srect.width().min(srect.height()) * 0.105).clamp(5.0, 9.0);
-                let base_corner = symbol_top_right_corner(srect, node, app.bridge.viewport.zoom);
+                let base_corner = corner_3d.unwrap_or_else(|| symbol_top_right_corner(srect, node, eff_scale));
                 let bc = Pos2::new(base_corner.x - slot_idx as f32 * (base_r * 2.35), base_corner.y);
                 let br = base_r * (0.94 + 0.12 * pulse) * 1.12;
                 painter.circle_filled(bc, base_r * (1.22 + 0.38 * pulse), Color32::from_rgba_unmultiplied(245, 158, 11, (42.0 + 78.0 * pulse) as u8));

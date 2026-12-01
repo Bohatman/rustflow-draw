@@ -2,7 +2,7 @@
 //! GPU instance buffer generation, and headless rasterizer for RustFlow Draw.
 
 pub mod raster;
-pub use raster::ExportBgStyle;
+pub use raster::{ExportBgStyle, RasterExportConfig};
 
 use rustflow_core::{
     Edge, EdgeAnimation, EdgeKind, GridStyle, Node, Point, PortSide, Rect, SceneGraph, Viewport,
