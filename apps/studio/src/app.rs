@@ -81,6 +81,17 @@ pub struct DragStencilPayload {
     pub layers: Vec<SymbolLayer>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct SymmetryGuide {
+    /// true = horizontal mirror across a vertical axis (X = axis_coord),
+    /// false = vertical mirror across a horizontal axis (Y = axis_coord).
+    pub is_vertical_axis: bool,
+    pub axis_coord: f32,
+    pub cross_coord: f32,
+    pub distance: f32,
+    pub axis_ref_cross: f32,
+}
+
 pub struct BohatDrawApp {
     pub bridge: EngineBridge,
     pub theme_mode: ThemeMode,
@@ -109,6 +120,7 @@ pub struct BohatDrawApp {
     pub drag_origin_world: Point,
     pub drag_start_positions: Vec<(NodeId, Point)>,
     pub active_guides: Vec<(bool, f32, bool)>,
+    pub active_symmetry_guides: Vec<SymmetryGuide>,
     pub resizing_node: Option<(NodeId, ResizeHandle, Rect)>,
     pub connecting_from: Option<(NodeId, PortId)>,
     pub dragging_waypoint: Option<(EdgeId, usize)>,
@@ -269,6 +281,7 @@ impl BohatDrawApp {
             drag_origin_world: Point::ZERO,
             drag_start_positions: Vec::new(),
             active_guides: Vec::new(),
+            active_symmetry_guides: Vec::new(),
             resizing_node: None,
             connecting_from: None,
             dragging_waypoint: None,

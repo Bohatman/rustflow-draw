@@ -37,6 +37,93 @@ pub(super) fn draw_smart_guides(painter: &Painter, canvas_rect: EguiRect, app: &
             );
         }
     }
+
+    // Symmetry / Mirror guides (cyan mirror axis + equal-distance dimension bars)
+    let sym_col = Color32::from_rgb(6, 182, 212);
+    let sym_stroke = Stroke::new(1.5_f32, sym_col);
+    let axis_stroke = Stroke::new(1.3_f32, Color32::from_rgba_unmultiplied(6, 182, 212, 200));
+    for sg in &app.active_symmetry_guides {
+        let dist_lbl = format!("{}px", sg.distance.round() as i32);
+        if sg.is_vertical_axis {
+            let left_s = world_to_screen(canvas_rect, app, Point::new(sg.axis_coord - sg.distance, sg.cross_coord));
+            let mid_s = world_to_screen(canvas_rect, app, Point::new(sg.axis_coord, sg.cross_coord));
+            let right_s = world_to_screen(canvas_rect, app, Point::new(sg.axis_coord + sg.distance, sg.cross_coord));
+            let ref_s = world_to_screen(canvas_rect, app, Point::new(sg.axis_coord, sg.axis_ref_cross));
+            // Vertical mirror axis line
+            let ax_top = ref_s.y.min(mid_s.y) - 24.0;
+            let ax_bot = ref_s.y.max(mid_s.y) + 24.0;
+            draw_stroked_polyline(
+                painter,
+                &[Pos2::new(mid_s.x, ax_top), Pos2::new(mid_s.x, ax_bot)],
+                axis_stroke,
+                BorderStyle::Dashed,
+                0.0,
+            );
+            // Equal-distance horizontal dimension bars & end ticks
+            painter.line_segment([left_s, right_s], sym_stroke);
+            for x in [left_s.x, mid_s.x, right_s.x] {
+                painter.line_segment([Pos2::new(x, mid_s.y - 5.0), Pos2::new(x, mid_s.y + 5.0)], sym_stroke);
+            }
+            // Mirror diamond on center axis
+            let d = 4.0_f32;
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(mid_s.x, mid_s.y - d),
+                    Pos2::new(mid_s.x + d, mid_s.y),
+                    Pos2::new(mid_s.x, mid_s.y + d),
+                    Pos2::new(mid_s.x - d, mid_s.y),
+                ],
+                sym_col,
+                Stroke::new(1.0_f32, Color32::WHITE),
+            ));
+            // Distance pills on both sides
+            for cx in [(left_s.x + mid_s.x) * 0.5, (mid_s.x + right_s.x) * 0.5] {
+                let p = Pos2::new(cx, mid_s.y - 12.0);
+                let pill = EguiRect::from_center_size(p, Vec2::new(38.0, 14.0));
+                painter.rect_filled(pill, 4.0, sym_col);
+                painter.text(p, Align2::CENTER_CENTER, &dist_lbl, FontId::proportional(9.5), Color32::WHITE);
+            }
+        } else {
+            let top_s = world_to_screen(canvas_rect, app, Point::new(sg.cross_coord, sg.axis_coord - sg.distance));
+            let mid_s = world_to_screen(canvas_rect, app, Point::new(sg.cross_coord, sg.axis_coord));
+            let bot_s = world_to_screen(canvas_rect, app, Point::new(sg.cross_coord, sg.axis_coord + sg.distance));
+            let ref_s = world_to_screen(canvas_rect, app, Point::new(sg.axis_ref_cross, sg.axis_coord));
+            // Horizontal mirror axis line
+            let ax_left = ref_s.x.min(mid_s.x) - 24.0;
+            let ax_right = ref_s.x.max(mid_s.x) + 24.0;
+            draw_stroked_polyline(
+                painter,
+                &[Pos2::new(ax_left, mid_s.y), Pos2::new(ax_right, mid_s.y)],
+                axis_stroke,
+                BorderStyle::Dashed,
+                0.0,
+            );
+            // Equal-distance vertical dimension bars & end ticks
+            painter.line_segment([top_s, bot_s], sym_stroke);
+            for y in [top_s.y, mid_s.y, bot_s.y] {
+                painter.line_segment([Pos2::new(mid_s.x - 5.0, y), Pos2::new(mid_s.x + 5.0, y)], sym_stroke);
+            }
+            // Mirror diamond on center axis
+            let d = 4.0_f32;
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(mid_s.x, mid_s.y - d),
+                    Pos2::new(mid_s.x + d, mid_s.y),
+                    Pos2::new(mid_s.x, mid_s.y + d),
+                    Pos2::new(mid_s.x - d, mid_s.y),
+                ],
+                sym_col,
+                Stroke::new(1.0_f32, Color32::WHITE),
+            ));
+            // Distance pills on both sides
+            for cy in [(top_s.y + mid_s.y) * 0.5, (mid_s.y + bot_s.y) * 0.5] {
+                let p = Pos2::new(mid_s.x + 24.0, cy);
+                let pill = EguiRect::from_center_size(p, Vec2::new(38.0, 14.0));
+                painter.rect_filled(pill, 4.0, sym_col);
+                painter.text(p, Align2::CENTER_CENTER, &dist_lbl, FontId::proportional(9.5), Color32::WHITE);
+            }
+        }
+    }
 }
 
 fn push_mesh_segment(mesh: &mut egui::Mesh, a: Pos2, b: Pos2, width: f32, color: Color32) {

@@ -382,6 +382,7 @@ pub(super) fn handle_canvas_input(
                             })
                             .collect();
                         app.active_guides.clear();
+                        app.active_symmetry_guides.clear();
                         app.collab.send(&ClientMsg::Lock { item_id: nid });
                     }
                 } else if app.hand_pan_mode {
@@ -474,6 +475,7 @@ pub(super) fn handle_canvas_input(
                 let mut dx = cur_w.x - app.drag_origin_world.x;
                 let mut dy = cur_w.y - app.drag_origin_world.y;
                 app.active_guides.clear();
+                app.active_symmetry_guides.clear();
 
                 let drag_speed = ui.input(|i| i.pointer.velocity().length());
                 if !modifiers.alt && drag_speed < 380.0 {
@@ -568,12 +570,164 @@ pub(super) fn handle_canvas_input(
                                 }
                             }
 
-                            if let Some((_, snap_dx, guide_x, is_c)) = best_x {
+                            // Symmetry / Mirror snap: snap to mirrored position across a center node (2*M - A)
+                            // or exact midpoint between two sibling nodes ((A + M) / 2) on both X and Y axes.
+                            let mut best_sym_x: Option<(f32, f32, crate::app::SymmetryGuide)> = None;
+                            let mut best_sym_y: Option<(f32, f32, crate::app::SymmetryGuide)> = None;
+                            if app.bridge.scene.nodes().len() <= 60 {
+                                let raw_cx = raw_x + pw * 0.5;
+                                let raw_cy = raw_y + ph * 0.5;
+                                let sym_thresh = (5.0 / app.bridge.viewport.zoom).clamp(3.5, 8.0);
+                                let mut nearby: Vec<Point> = Vec::new();
+                                for other in app.bridge.scene.nodes() {
+                                    if !other.visible
+                                        || app.drag_start_positions.iter().any(|(id, _)| *id == other.id)
+                                    {
+                                        continue;
+                                    }
+                                    let oc = other.bounds.center();
+                                    if (oc.x - raw_cx).abs() <= 720.0 && (oc.y - raw_cy).abs() <= 720.0 {
+                                        nearby.push(oc);
+                                    }
+                                }
+                                for i in 0..nearby.len() {
+                                    let m = nearby[i];
+                                    for j in 0..nearby.len() {
+                                        if i == j {
+                                            continue;
+                                        }
+                                        let a = nearby[j];
+                                        // Horizontal mirror across m.x
+                                        let dist_x = (m.x - a.x).abs();
+                                        if (24.0..=650.0).contains(&dist_x)
+                                            && (a.y - raw_cy).abs() <= 460.0
+                                            && (m.y - raw_cy).abs() <= 560.0
+                                        {
+                                            let mirror_cx = 2.0 * m.x - a.x;
+                                            let diff = mirror_cx - raw_cx;
+                                            let ad = diff.abs();
+                                            let score = ad * 0.65;
+                                            if ad <= sym_thresh && best_sym_x.is_none_or(|(bd, ..)| score < bd) {
+                                                best_sym_x = Some((
+                                                    score,
+                                                    diff,
+                                                    crate::app::SymmetryGuide {
+                                                        is_vertical_axis: true,
+                                                        axis_coord: m.x,
+                                                        cross_coord: raw_cy,
+                                                        distance: dist_x,
+                                                        axis_ref_cross: m.y,
+                                                    },
+                                                ));
+                                            }
+                                            if i < j {
+                                                let half_x = dist_x * 0.5;
+                                                if half_x >= 24.0 {
+                                                    let mid_cx = (m.x + a.x) * 0.5;
+                                                    let diff = mid_cx - raw_cx;
+                                                    let ad = diff.abs();
+                                                    let score = ad * 0.68;
+                                                    if ad <= sym_thresh && best_sym_x.is_none_or(|(bd, ..)| score < bd) {
+                                                        best_sym_x = Some((
+                                                            score,
+                                                            diff,
+                                                            crate::app::SymmetryGuide {
+                                                                is_vertical_axis: true,
+                                                                axis_coord: mid_cx,
+                                                                cross_coord: raw_cy,
+                                                                distance: half_x,
+                                                                axis_ref_cross: (m.y + a.y) * 0.5,
+                                                            },
+                                                        ));
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        // Vertical mirror across m.y
+                                        let dist_y = (m.y - a.y).abs();
+                                        if (24.0..=650.0).contains(&dist_y)
+                                            && (a.x - raw_cx).abs() <= 460.0
+                                            && (m.x - raw_cx).abs() <= 560.0
+                                        {
+                                            let mirror_cy = 2.0 * m.y - a.y;
+                                            let diff = mirror_cy - raw_cy;
+                                            let ad = diff.abs();
+                                            let score = ad * 0.65;
+                                            if ad <= sym_thresh && best_sym_y.is_none_or(|(bd, ..)| score < bd) {
+                                                best_sym_y = Some((
+                                                    score,
+                                                    diff,
+                                                    crate::app::SymmetryGuide {
+                                                        is_vertical_axis: false,
+                                                        axis_coord: m.y,
+                                                        cross_coord: raw_cx,
+                                                        distance: dist_y,
+                                                        axis_ref_cross: m.x,
+                                                    },
+                                                ));
+                                            }
+                                            if i < j {
+                                                let half_y = dist_y * 0.5;
+                                                if half_y >= 24.0 {
+                                                    let mid_cy = (m.y + a.y) * 0.5;
+                                                    let diff = mid_cy - raw_cy;
+                                                    let ad = diff.abs();
+                                                    let score = ad * 0.68;
+                                                    if ad <= sym_thresh && best_sym_y.is_none_or(|(bd, ..)| score < bd) {
+                                                        best_sym_y = Some((
+                                                            score,
+                                                            diff,
+                                                            crate::app::SymmetryGuide {
+                                                                is_vertical_axis: false,
+                                                                axis_coord: mid_cy,
+                                                                cross_coord: raw_cx,
+                                                                distance: half_y,
+                                                                axis_ref_cross: (m.x + a.x) * 0.5,
+                                                            },
+                                                        ));
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            let use_sym_x = match (best_sym_x, best_x) {
+                                (Some((ss, ..)), Some((as_, ..))) => ss < as_,
+                                (Some(_), None) => true,
+                                _ => false,
+                            };
+                            let use_sym_y = match (best_sym_y, best_y) {
+                                (Some((ss, ..)), Some((as_, ..))) => ss < as_,
+                                (Some(_), None) => true,
+                                _ => false,
+                            };
+
+                            if use_sym_x {
+                                if let Some((_, snap_dx, mut sg)) = best_sym_x {
+                                    dx += snap_dx;
+                                    if let Some((_, snap_dy, ..)) = if use_sym_y { None } else { best_y } {
+                                        sg.cross_coord = raw_y + ph * 0.5 + snap_dy;
+                                    } else if let Some((_, snap_dy, _)) = best_sym_y {
+                                        if use_sym_y {
+                                            sg.cross_coord = raw_y + ph * 0.5 + snap_dy;
+                                        }
+                                    }
+                                    app.active_symmetry_guides.push(sg);
+                                }
+                            } else if let Some((_, snap_dx, guide_x, is_c)) = best_x {
                                 dx += snap_dx;
                                 app.active_guides.push((true, guide_x, is_c));
                             }
 
-                            if let Some((_, snap_dy, guide_y, is_c)) = best_y {
+                            if use_sym_y {
+                                if let Some((_, snap_dy, mut sg)) = best_sym_y {
+                                    dy += snap_dy;
+                                    sg.cross_coord = primary_start.x + dx + pw * 0.5;
+                                    app.active_symmetry_guides.push(sg);
+                                }
+                            } else if let Some((_, snap_dy, guide_y, is_c)) = best_y {
                                 dy += snap_dy;
                                 app.active_guides.push((false, guide_y, is_c));
                             }
@@ -674,7 +828,11 @@ pub(super) fn handle_canvas_input(
             }
         }
         if app.dragging_nodes {
-            if app.snap_to_grid && app.active_guides.is_empty() && !modifiers.alt {
+            if app.snap_to_grid
+                && app.active_guides.is_empty()
+                && app.active_symmetry_guides.is_empty()
+                && !modifiers.alt
+            {
                 let g = app.bridge.viewport.grid_size.max(4.0);
                 if let Some(&(primary_id, _)) = app.drag_start_positions.first() {
                     if let Some(n) = app.bridge.scene.get_node(primary_id) {
@@ -733,6 +891,7 @@ pub(super) fn handle_canvas_input(
         app.dragging_nodes = false;
         app.drag_start_positions.clear();
         app.active_guides.clear();
+        app.active_symmetry_guides.clear();
         app.resizing_node = None;
     }
 
