@@ -1967,17 +1967,22 @@ pub(super) fn draw_edge(
         }
     }
 
-    let arrow_color = if is_selected {
-        color
-    } else {
-        match &edge.animation {
-            EdgeAnimation::ErrorPacket { .. } => Color32::from_rgb(220, 38, 38),
-            EdgeAnimation::WarningIssue { .. } => Color32::from_rgb(217, 119, 6),
-            EdgeAnimation::NeonBeam { color: pcol, .. }
-            | EdgeAnimation::DataPackets { color: pcol, .. }
-            | EdgeAnimation::PulseParticles { color: pcol, .. } => to_color32(*pcol),
-            _ => color,
+    let arrow_color = match &edge.animation {
+        EdgeAnimation::ErrorPacket { .. } => {
+            let pulse = 0.65 + 0.35 * (now_sec * 5.0 + edge_phase * 6.0).sin().abs();
+            Color32::from_rgba_unmultiplied(220, 38, 38, (255.0 * pulse) as u8)
         }
+        EdgeAnimation::WarningIssue { .. } => Color32::from_rgb(217, 119, 6),
+        EdgeAnimation::NeonBeam { color: pcol, .. }
+        | EdgeAnimation::DataPackets { color: pcol, .. }
+        | EdgeAnimation::PulseParticles { color: pcol, .. } => {
+            if is_selected {
+                color
+            } else {
+                to_color32(*pcol)
+            }
+        }
+        _ => color,
     };
     if let Some((tip, prev)) = find_end_tangent(&screen_pts) {
         draw_arrowhead(
