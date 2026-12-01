@@ -19,6 +19,23 @@ use std::sync::Arc;
 const FOLDER_MIME: &str = "application/vnd.google-apps.folder";
 const DIAGRAM_MIME: &str = "application/json";
 const ROOT_FOLDER_NAME: &str = "Bohat Draw.io";
+const MAX_DIAGRAM_JSON_BYTES: usize = 8 * 1024 * 1024;
+
+pub(crate) fn is_valid_drive_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn invalid_id_response() -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(serde_json::json!({ "error": "Invalid Google Drive item ID" })),
+    )
+        .into_response()
+}
 
 fn drive_err_response(status: reqwest::StatusCode, context: &str, body: &str) -> Response {
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
@@ -183,10 +200,13 @@ pub async fn drive_list(
     };
     let current_id = query
         .folder_id
-        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
         .unwrap_or_else(|| root_id.clone());
-    let safe_id = current_id.replace('\'', "");
-    let q = format!("'{safe_id}' in parents and trashed = false");
+    if !is_valid_drive_id(&current_id) {
+        return invalid_id_response();
+    }
+    let q = format!("'{current_id}' in parents and trashed = false");
     let url = format!(
         "https://www.googleapis.com/drive/v3/files?q={}&orderBy=folder,name&fields=files(id,name,mimeType,parents,modifiedTime,size)&pageSize=200",
         urlencoding::encode(&q)
@@ -259,8 +279,10 @@ pub async fn drive_browse_folders(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "root".to_string());
-    let safe_id = parent_id.replace('\'', "");
-    let q = format!("'{safe_id}' in parents and mimeType = '{FOLDER_MIME}' and trashed = false");
+    if !is_valid_drive_id(&parent_id) {
+        return invalid_id_response();
+    }
+    let q = format!("'{parent_id}' in parents and mimeType = '{FOLDER_MIME}' and trashed = false");
     let url = format!(
         "https://www.googleapis.com/drive/v3/files?q={}&orderBy=name&fields=files(id,name,mimeType,parents,modifiedTime)&pageSize=200",
         urlencoding::encode(&q)
@@ -320,7 +342,14 @@ pub async fn drive_set_root(
         .filter(|s| !s.is_empty());
 
     if let Some(fid) = folder_id {
-        let fname = folder_name.unwrap_or_else(|| "Selected Folder".to_string());
+        if !is_valid_drive_id(&fid) {
+            return invalid_id_response();
+        }
+        let fname: String = folder_name
+            .unwrap_or_else(|| "Selected Folder".to_string())
+            .chars()
+            .take(128)
+            .collect();
         state
             .auth
             .set_root_folder(&tok, Some(fid.clone()), Some(fname.clone()))
@@ -369,8 +398,13 @@ pub async fn drive_create_folder(
         )
             .into_response();
     }
-    let parent_id = match req.parent_id.filter(|s| !s.trim().is_empty()) {
-        Some(pid) => pid,
+    let parent_id = match req.parent_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        Some(pid) => {
+            if !is_valid_drive_id(&pid) {
+                return invalid_id_response();
+            }
+            pid
+        }
         None => match ensure_root_folder(&state, &tok, &sess).await {
             Ok(id) => id,
             Err(err) => {
@@ -448,13 +482,26 @@ pub async fn drive_save_diagram(
         )
             .into_response();
     }
-    let file_name = if raw_name.ends_with(".bohat.json") {
-        raw_name.to_string()
+    if req.scene_json.len() > MAX_DIAGRAM_JSON_BYTES {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(serde_json::json!({ "error": "Diagram payload exceeds 8 MB limit" })),
+        )
+            .into_response();
+    }
+    let clean_name: String = raw_name.chars().take(180).collect();
+    let file_name = if clean_name.ends_with(".bohat.json") {
+        clean_name
     } else {
-        format!("{raw_name}.bohat.json")
+        format!("{clean_name}.bohat.json")
     };
-    let parent_id = match req.parent_folder_id.filter(|s| !s.trim().is_empty()) {
-        Some(pid) => pid,
+    let parent_id = match req.parent_folder_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        Some(pid) => {
+            if !is_valid_drive_id(&pid) {
+                return invalid_id_response();
+            }
+            pid
+        }
         None => match ensure_root_folder(&state, &tok, &sess).await {
             Ok(id) => id,
             Err(err) => {
@@ -466,9 +513,19 @@ pub async fn drive_save_diagram(
             }
         },
     };
+    let existing_file_id = req.file_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    if let Some(ref fid) = existing_file_id {
+        if !is_valid_drive_id(fid) {
+            return invalid_id_response();
+        }
+    }
 
-    let boundary = "bohat_drive_multipart_7e3a91c";
-    let metadata = if req.file_id.is_some() {
+    // Cryptographically random boundary prevents multipart boundary injection
+    let mut boundary = format!("bohat_drive_{}", crate::auth::random_token_b64(18));
+    while req.scene_json.contains(&boundary) {
+        boundary = format!("bohat_drive_{}", crate::auth::random_token_b64(18));
+    }
+    let metadata = if existing_file_id.is_some() {
         serde_json::json!({ "name": file_name })
     } else {
         serde_json::json!({
@@ -483,7 +540,7 @@ pub async fn drive_save_diagram(
     );
     let content_type = format!("multipart/related; boundary={boundary}");
 
-    let request = if let Some(fid) = req.file_id.filter(|s| !s.trim().is_empty()) {
+    let request = if let Some(fid) = existing_file_id {
         let url = format!(
             "https://www.googleapis.com/upload/drive/v3/files/{}?uploadType=multipart&fields=id,name,parents",
             urlencoding::encode(&fid)
@@ -548,6 +605,9 @@ pub async fn drive_load_diagram(
         Ok(v) => v,
         Err(resp) => return resp,
     };
+    if !is_valid_drive_id(&id) {
+        return invalid_id_response();
+    }
     let meta_url = format!(
         "https://www.googleapis.com/drive/v3/files/{}?fields=id,name,parents",
         urlencoding::encode(&id)
@@ -634,11 +694,17 @@ pub async fn drive_update_item(
         Ok(v) => v,
         Err(resp) => return resp,
     };
+    if !is_valid_drive_id(&id) {
+        return invalid_id_response();
+    }
     let mut url = format!(
         "https://www.googleapis.com/drive/v3/files/{}?fields=id,name,mimeType,parents,modifiedTime",
         urlencoding::encode(&id)
     );
     if let (Some(new_p), Some(old_p)) = (&req.new_parent_id, &req.old_parent_id) {
+        if !is_valid_drive_id(new_p) || !is_valid_drive_id(old_p) {
+            return invalid_id_response();
+        }
         url.push_str(&format!(
             "&addParents={}&removeParents={}",
             urlencoding::encode(new_p),
@@ -703,6 +769,9 @@ pub async fn drive_delete_item(
         Ok(v) => v,
         Err(resp) => return resp,
     };
+    if !is_valid_drive_id(&id) {
+        return invalid_id_response();
+    }
     let url = format!(
         "https://www.googleapis.com/drive/v3/files/{}",
         urlencoding::encode(&id)

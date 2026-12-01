@@ -4,9 +4,9 @@ pub mod drive;
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        Query, State,
+        DefaultBodyLimit, Query, State,
     },
-    http::{header, HeaderValue, StatusCode},
+    http::{header, HeaderValue, Method, StatusCode},
     response::IntoResponse,
     routing::{delete, get, patch, post},
     Json, Router,
@@ -32,6 +32,11 @@ use tower_http::{
 };
 
 const DUEL_DURATION_MS: u64 = 5_000;
+const MAX_ROOMS: usize = 1_024;
+const MAX_CLIENTS_PER_ROOM: usize = 64;
+const MAX_WS_MSG_BYTES: usize = 2 * 1024 * 1024;
+const MAX_SNAPSHOT_BYTES: usize = 2 * 1024 * 1024;
+const MAX_LOCKS_PER_ROOM: usize = 4_096;
 
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
@@ -52,7 +57,7 @@ impl Default for ServerConfig {
 
 struct ClientConn {
     info: PeerInfo,
-    tx: mpsc::UnboundedSender<String>,
+    tx: mpsc::Sender<String>,
 }
 
 struct ActiveDuel {
@@ -79,7 +84,7 @@ impl RoomState {
                 if exclude.is_some_and(|ex| ex == cid) {
                     continue;
                 }
-                let _ = conn.tx.send(text.clone());
+                let _ = conn.tx.try_send(text.clone());
             }
         }
     }
@@ -87,7 +92,7 @@ impl RoomState {
     fn send_to(&self, client_id: &str, msg: &ServerMsg) {
         if let Some(conn) = self.clients.get(client_id) {
             if let Ok(text) = serde_json::to_string(msg) {
-                let _ = conn.tx.send(text);
+                let _ = conn.tx.try_send(text);
             }
         }
     }
@@ -112,19 +117,34 @@ impl AppState {
         })
     }
 
-    async fn get_or_create_room(&self, room_id: &str) -> Arc<RwLock<RoomState>> {
+    async fn get_or_create_room(&self, room_id: &str) -> Option<Arc<RwLock<RoomState>>> {
         {
             let guard = self.rooms.read().await;
             if let Some(room) = guard.get(room_id) {
-                return Arc::clone(room);
+                return Some(Arc::clone(room));
             }
         }
         let mut guard = self.rooms.write().await;
-        Arc::clone(
-            guard
-                .entry(room_id.to_string())
-                .or_insert_with(|| Arc::new(RwLock::new(RoomState::default()))),
-        )
+        if let Some(room) = guard.get(room_id) {
+            return Some(Arc::clone(room));
+        }
+        if guard.len() >= MAX_ROOMS {
+            return None;
+        }
+        let created = Arc::new(RwLock::new(RoomState::default()));
+        guard.insert(room_id.to_string(), Arc::clone(&created));
+        Some(created)
+    }
+
+    async fn cleanup_room_if_empty(&self, room_id: &str) {
+        let mut guard = self.rooms.write().await;
+        let should_remove = guard
+            .get(room_id)
+            .and_then(|room_arc| room_arc.try_read().ok().map(|r| r.clients.is_empty() && r.duels.is_empty()))
+            .unwrap_or(false);
+        if should_remove {
+            guard.remove(room_id);
+        }
     }
 }
 
@@ -151,8 +171,20 @@ pub fn build_router(config: &ServerConfig) -> Router {
         .route("/ws", get(ws_handler))
         .fallback_service(static_service)
         .with_state(state)
+        .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
+        .layer(axum::middleware::from_fn(csrf_and_origin_guard))
         .layer(axum::middleware::from_fn(static_cache_headers))
         .layer(CompressionLayer::new())
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(
+                "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' ws: wss: https:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'",
+            ),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::HeaderName::from_static("permissions-policy"),
+            HeaderValue::from_static("camera=(), microphone=(), geolocation=(), payment=()"),
+        ))
         .layer(SetResponseHeaderLayer::overriding(
             header::X_CONTENT_TYPE_OPTIONS,
             HeaderValue::from_static("nosniff"),
@@ -165,6 +197,47 @@ pub fn build_router(config: &ServerConfig) -> Router {
             header::REFERRER_POLICY,
             HeaderValue::from_static("strict-origin-when-cross-origin"),
         ))
+}
+
+fn extract_origin_host(origin: &str) -> Option<&str> {
+    let rest = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))?;
+    Some(rest.split('/').next()?.trim())
+}
+
+async fn csrf_and_origin_guard(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = req.uri().path();
+    let method = req.method();
+    let is_mutating_api = path.starts_with("/api/")
+        && matches!(method, &Method::POST | &Method::PATCH | &Method::DELETE | &Method::PUT);
+    let is_ws = path == "/ws";
+
+    if is_mutating_api || is_ws {
+        let headers = req.headers();
+        if let Some(sfs) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
+            if sfs.eq_ignore_ascii_case("cross-site") {
+                return (StatusCode::FORBIDDEN, "Cross-site request blocked").into_response();
+            }
+        }
+        if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+            let origin_host = extract_origin_host(origin).unwrap_or("");
+            let req_host = headers
+                .get("x-forwarded-host")
+                .or_else(|| headers.get(header::HOST))
+                .and_then(|v| v.to_str().ok())
+                .and_then(|h| h.split(',').next())
+                .map(str::trim)
+                .unwrap_or("");
+            if origin_host.is_empty() || (!req_host.is_empty() && !origin_host.eq_ignore_ascii_case(req_host)) {
+                return (StatusCode::FORBIDDEN, "Origin mismatch").into_response();
+            }
+        }
+    }
+    next.run(req).await
 }
 
 async fn static_cache_headers(
@@ -227,29 +300,28 @@ async fn ws_handler(
     } else {
         room_id
     };
-    ws.on_upgrade(move |socket| handle_socket(socket, room_id, state))
+    ws.max_message_size(MAX_WS_MSG_BYTES)
+        .max_frame_size(512 * 1024)
+        .on_upgrade(move |socket| handle_socket(socket, room_id, state))
 }
 
 async fn handle_socket(socket: WebSocket, room_id: String, state: Arc<AppState>) {
+    let Some(room) = state.get_or_create_room(&room_id).await else {
+        return;
+    };
     let seq = state.next_client.fetch_add(1, Ordering::Relaxed);
     let client_id = format!("p{seq}");
     let palette = ["#3b82f6", "#ef4444", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899"];
     let default_color = palette[(seq as usize) % palette.len()].to_string();
 
     let (mut ws_tx, mut ws_rx) = socket.split();
-    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let (tx, mut rx) = mpsc::channel::<String>(128);
 
-    let write_task = tokio::spawn(async move {
-        while let Some(text) = rx.recv().await {
-            if ws_tx.send(Message::Text(text.into())).await.is_err() {
-                break;
-            }
-        }
-    });
-
-    let room = state.get_or_create_room(&room_id).await;
     {
         let mut r = room.write().await;
+        if r.clients.len() >= MAX_CLIENTS_PER_ROOM {
+            return;
+        }
         r.clients.insert(
             client_id.clone(),
             ClientConn {
@@ -273,11 +345,21 @@ async fn handle_socket(socket: WebSocket, room_id: String, state: Arc<AppState>)
         r.broadcast(&ServerMsg::Peers { peers: r.peer_list() }, Some(&client_id));
     }
 
+    let write_task = tokio::spawn(async move {
+        while let Some(text) = rx.recv().await {
+            if ws_tx.send(Message::Text(text.into())).await.is_err() {
+                break;
+            }
+        }
+    });
+
     while let Some(Ok(msg)) = ws_rx.next().await {
         match msg {
             Message::Text(text) => {
-                if let Ok(parsed) = serde_json::from_str::<ClientMsg>(&text) {
-                    handle_client_msg(&room, &client_id, parsed).await;
+                if text.len() <= MAX_WS_MSG_BYTES {
+                    if let Ok(parsed) = serde_json::from_str::<ClientMsg>(&text) {
+                        handle_client_msg(&room, &client_id, parsed).await;
+                    }
                 }
             }
             Message::Close(_) => break,
@@ -306,6 +388,7 @@ async fn handle_socket(socket: WebSocket, room_id: String, state: Arc<AppState>)
             );
         }
     }
+    state.cleanup_room_if_empty(&room_id).await;
     write_task.abort();
 }
 
@@ -319,12 +402,23 @@ async fn handle_client_msg(room: &Arc<RwLock<RoomState>>, client_id: &str, msg: 
                     c.info.name = clean_name.chars().take(24).collect();
                 }
                 if !color.trim().is_empty() {
-                    c.info.color = color.trim().chars().take(16).collect();
+                    let safe_col: String = color
+                        .trim()
+                        .chars()
+                        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '#')
+                        .take(16)
+                        .collect();
+                    if !safe_col.is_empty() {
+                        c.info.color = safe_col;
+                    }
                 }
             }
             r.broadcast(&ServerMsg::Peers { peers: r.peer_list() }, None);
         }
         ClientMsg::Cursor { x, y } => {
+            if !x.is_finite() || !y.is_finite() || x.abs() > 1e7 || y.abs() > 1e7 {
+                return;
+            }
             let mut r = room.write().await;
             if let Some(c) = r.clients.get_mut(client_id) {
                 c.info.cursor = Some([x, y]);
@@ -339,6 +433,9 @@ async fn handle_client_msg(room: &Arc<RwLock<RoomState>>, client_id: &str, msg: 
             );
         }
         ClientMsg::Snapshot { scene_json } => {
+            if scene_json.len() > MAX_SNAPSHOT_BYTES {
+                return;
+            }
             let mut r = room.write().await;
             r.snapshot = Some(scene_json.clone());
             r.broadcast(
@@ -351,6 +448,9 @@ async fn handle_client_msg(room: &Arc<RwLock<RoomState>>, client_id: &str, msg: 
         }
         ClientMsg::Lock { item_id } => {
             let mut r = room.write().await;
+            if !r.locks.contains_key(&item_id) && r.locks.len() >= MAX_LOCKS_PER_ROOM {
+                return;
+            }
             let can_lock = match r.locks.get(&item_id) {
                 None => true,
                 Some(owner) => owner == client_id || !r.clients.contains_key(owner),
@@ -394,7 +494,7 @@ async fn handle_client_msg(room: &Arc<RwLock<RoomState>>, client_id: &str, msg: 
                         if let (Some(ch), Some(df)) = (challenger, defender) {
                             let duel_info = DuelInfo {
                                 item_id,
-                                item_label,
+                                item_label: item_label.chars().take(120).collect(),
                                 challenger_id: ch.id,
                                 challenger_name: ch.name,
                                 challenger_color: ch.color,
@@ -594,6 +694,93 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(drive_resp.status(), StatusCode::UNAUTHORIZED);
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn security_headers_csrf_xss_and_drive_id_validation() {
+        // 1. Drive ID validation blocks query/path injection
+        assert!(drive::is_valid_drive_id("root"));
+        assert!(drive::is_valid_drive_id("1a2B3c_d4E5f-XYZ987"));
+        assert!(!drive::is_valid_drive_id(""));
+        assert!(!drive::is_valid_drive_id("123' or '1'='1"));
+        assert!(!drive::is_valid_drive_id("../etc/passwd"));
+        assert!(!drive::is_valid_drive_id("id/with/slash"));
+        assert!(!drive::is_valid_drive_id(&"a".repeat(129)));
+
+        // 2. HTML escaping neutralizes script payloads
+        let escaped = auth::escape_html("<script>alert(\"xss\")</script>");
+        assert_eq!(escaped, "&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;");
+        assert!(!escaped.contains('<'));
+
+        let cfg = ServerConfig {
+            host: "127.0.0.1".into(),
+            port: 0,
+            static_dir: PathBuf::from("."),
+        };
+        let app = build_router(&cfg);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = reqwest::Client::new();
+
+        // 3. Security headers present on responses
+        let health = client
+            .get(format!("http://{addr}/healthz"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(health.status(), StatusCode::OK);
+        let hdrs = health.headers();
+        assert!(hdrs.contains_key("content-security-policy"));
+        assert!(hdrs.contains_key("permissions-policy"));
+        assert_eq!(hdrs.get("x-content-type-options").unwrap(), "nosniff");
+        assert_eq!(hdrs.get("x-frame-options").unwrap(), "SAMEORIGIN");
+
+        // 4. OAuth callback escapes reflected error parameter
+        let cb = client
+            .get(format!(
+                "http://{addr}/api/auth/google/callback?error=%3Cscript%3Ealert(1)%3C/script%3E"
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(cb.status(), StatusCode::BAD_REQUEST);
+        let body = cb.text().await.unwrap();
+        assert!(!body.contains("<script>alert(1)</script>"));
+        assert!(body.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+
+        // 5. CSRF Origin / Sec-Fetch-Site guard blocks cross-origin POSTs
+        let cross_post = client
+            .post(format!("http://{addr}/api/auth/logout"))
+            .header("Host", addr.to_string())
+            .header("Origin", "https://evil.example")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(cross_post.status(), StatusCode::FORBIDDEN);
+
+        let fetch_site_post = client
+            .post(format!("http://{addr}/api/auth/logout"))
+            .header("Host", addr.to_string())
+            .header("Sec-Fetch-Site", "cross-site")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(fetch_site_post.status(), StatusCode::FORBIDDEN);
+
+        let same_origin_post = client
+            .post(format!("http://{addr}/api/auth/logout"))
+            .header("Host", addr.to_string())
+            .header("Origin", format!("http://{addr}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(same_origin_post.status(), StatusCode::OK);
+
         server_task.abort();
     }
 }

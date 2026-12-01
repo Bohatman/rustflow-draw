@@ -1,3 +1,16 @@
+fn sanitize_room_id(room: &str) -> String {
+    let clean: String = room
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(48)
+        .collect();
+    if clean.is_empty() {
+        "lobby".to_string()
+    } else {
+        clean
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn pipe_to_command(program: &str, args: &[&str], data: &[u8]) -> bool {
     use std::io::Write;
@@ -167,12 +180,14 @@ pub fn trigger_wasm_text_picker(
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn default_ws_url(room: &str) -> String {
-    format!("ws://127.0.0.1:6129/ws?room={room}")
+    let safe = sanitize_room_id(room);
+    format!("ws://127.0.0.1:6129/ws?room={safe}")
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn share_room_url(room: &str) -> String {
-    format!("http://127.0.0.1:6129/?room={room}")
+    let safe = sanitize_room_id(room);
+    format!("http://127.0.0.1:6129/?room={safe}")
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -385,6 +400,9 @@ pub fn trigger_wasm_image_picker(
         let onload = Closure::<dyn FnMut()>::new(move || {
             if let Ok(res) = reader_clone.result() {
                 let arr = js_sys::Uint8Array::new(&res);
+                if (arr.length() as usize) > 16 * 1024 * 1024 {
+                    return;
+                }
                 let mut bytes = vec![0u8; arr.length() as usize];
                 arr.copy_to(&mut bytes);
                 *slot_clone.borrow_mut() = Some((target_node, name.clone(), bytes));
@@ -429,6 +447,9 @@ pub fn trigger_wasm_text_picker(
         let onload = Closure::<dyn FnMut()>::new(move || {
             if let Ok(res) = reader_clone.result() {
                 if let Some(text) = res.as_string() {
+                    if text.len() > 16 * 1024 * 1024 {
+                        return;
+                    }
                     *slot_clone.borrow_mut() = Some((name.clone(), text));
                     ctx_clone.request_repaint();
                 }
@@ -445,25 +466,27 @@ pub fn trigger_wasm_text_picker(
 
 #[cfg(target_arch = "wasm32")]
 pub fn default_ws_url(room: &str) -> String {
+    let safe = sanitize_room_id(room);
     if let Some(win) = web_sys::window() {
         let loc = win.location();
         let proto = loc.protocol().unwrap_or_else(|_| "http:".into());
         let host = loc.host().unwrap_or_else(|_| "127.0.0.1:6129".into());
         let ws_proto = if proto == "https:" { "wss" } else { "ws" };
-        return format!("{ws_proto}://{host}/ws?room={room}");
+        return format!("{ws_proto}://{host}/ws?room={safe}");
     }
-    format!("ws://127.0.0.1:6129/ws?room={room}")
+    format!("ws://127.0.0.1:6129/ws?room={safe}")
 }
 
 #[cfg(target_arch = "wasm32")]
 pub fn share_room_url(room: &str) -> String {
+    let safe = sanitize_room_id(room);
     if let Some(win) = web_sys::window() {
         let loc = win.location();
         let proto = loc.protocol().unwrap_or_else(|_| "http:".into());
         let host = loc.host().unwrap_or_else(|_| "127.0.0.1:6129".into());
-        return format!("{proto}//{host}/?room={room}");
+        return format!("{proto}//{host}/?room={safe}");
     }
-    format!("http://127.0.0.1:6129/?room={room}")
+    format!("http://127.0.0.1:6129/?room={safe}")
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -480,7 +503,7 @@ pub fn initial_room_from_url() -> Option<String> {
     for pair in search.trim_start_matches('?').split('&') {
         if let Some(val) = pair.strip_prefix("room=") {
             if !val.is_empty() {
-                return Some(val.to_string());
+                return Some(sanitize_room_id(val));
             }
         }
     }

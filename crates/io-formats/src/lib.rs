@@ -177,8 +177,13 @@ fn extract_json_num_field(line: &str, key: &str) -> Option<f64> {
     rest[..end].trim().parse::<f64>().ok()
 }
 
+const MAX_IMPORT_BYTES: usize = 16 * 1024 * 1024;
+
 /// Import a `SceneGraph` from the native JSON format with zero-panic `Result` handling.
 pub fn import_native_json(json: &str) -> Result<SceneGraph, FormatError> {
+    if json.len() > MAX_IMPORT_BYTES {
+        return Err(FormatError::InvalidJson("input exceeds 16 MB limit".into()));
+    }
     let trimmed = json.trim();
     if !trimmed.starts_with('{') || !trimmed.ends_with('}') {
         return Err(FormatError::InvalidJson(
@@ -464,6 +469,11 @@ fn extract_style_prop(style: &str, key: &str) -> Option<String> {
 
 /// Import a `SceneGraph` from Draw.io (`mxfile` / `mxGraphModel`) XML with zero-panic error handling.
 pub fn import_drawio_xml(xml: &str) -> Result<SceneGraph, FormatError> {
+    if xml.len() > MAX_IMPORT_BYTES {
+        return Err(FormatError::InvalidDrawioXml(
+            "XML exceeds 16 MB limit".into(),
+        ));
+    }
     if !xml.contains("<mxfile") || !xml.contains("<mxGraphModel") {
         return Err(FormatError::InvalidDrawioXml(
             "missing <mxfile> or <mxGraphModel> root tags".into(),
@@ -1112,6 +1122,9 @@ pub fn export_scene_serde_json(scene: &SceneGraph) -> Result<String, FormatError
 }
 
 pub fn import_scene_serde_json(json: &str) -> Result<SceneGraph, FormatError> {
+    if json.len() > MAX_IMPORT_BYTES {
+        return Err(FormatError::InvalidJson("JSON exceeds 16 MB limit".into()));
+    }
     if let Ok(doc_payload) = serde_json::from_str::<SerdeDocumentPayload>(json) {
         if !doc_payload.pages.is_empty() {
             let idx = doc_payload
@@ -1174,6 +1187,9 @@ pub fn import_document_serde_json(
     width: f32,
     height: f32,
 ) -> Result<Document, FormatError> {
+    if json.len() > MAX_IMPORT_BYTES {
+        return Err(FormatError::InvalidJson("Document JSON exceeds 16 MB limit".into()));
+    }
     if let Ok(doc_payload) = serde_json::from_str::<SerdeDocumentPayload>(json) {
         if !doc_payload.pages.is_empty() {
             let title = if doc_payload.title.trim().is_empty() {
@@ -1303,6 +1319,9 @@ fn split_mermaid_edge(line: &str) -> Option<(String, String, String, EdgeArrowSt
 
 /// Import a Mermaid `flowchart` / `graph` snippet into an auto-laid-out `SceneGraph`.
 pub fn import_mermaid_flowchart(input: &str) -> Result<SceneGraph, FormatError> {
+    if input.len() > MAX_IMPORT_BYTES {
+        return Err(FormatError::InvalidJson("Mermaid input exceeds 16 MB limit".into()));
+    }
     use std::collections::{HashMap, VecDeque};
 
     let mut horizontal = true;

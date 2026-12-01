@@ -92,9 +92,14 @@ impl AuthStore {
             .ok()
             .and_then(|raw| serde_json::from_str::<HashMap<String, StoredSession>>(&raw).ok())
             .unwrap_or_default();
+        let http = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(5))
+            .timeout(std::time::Duration::from_secs(15))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             oauth: GoogleOAuthConfig::from_env(),
-            http: reqwest::Client::new(),
+            http,
             sessions: RwLock::new(loaded),
             pending: RwLock::new(HashMap::new()),
             store_path,
@@ -105,9 +110,38 @@ impl AuthStore {
         let guard = self.sessions.read().await;
         if let Some(parent) = self.store_path.parent() {
             let _ = std::fs::create_dir_all(parent);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+            }
         }
         if let Ok(raw) = serde_json::to_string_pretty(&*guard) {
-            let _ = std::fs::write(&self.store_path, raw);
+            let tmp_path = self.store_path.with_extension("json.tmp");
+            #[cfg(unix)]
+            {
+                use std::io::Write;
+                use std::os::unix::fs::OpenOptionsExt;
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .mode(0o600)
+                    .open(&tmp_path)
+                {
+                    if f.write_all(raw.as_bytes()).is_ok() && f.sync_all().is_ok() {
+                        let _ = std::fs::rename(&tmp_path, &self.store_path);
+                    } else {
+                        let _ = std::fs::remove_file(&tmp_path);
+                    }
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                if std::fs::write(&tmp_path, raw).is_ok() {
+                    let _ = std::fs::rename(&tmp_path, &self.store_path);
+                }
+            }
         }
     }
 
@@ -192,6 +226,21 @@ pub fn random_token_b64(num_bytes: usize) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&bytes)
 }
 
+pub fn escape_html(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#x27;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 pub fn pkce_code_challenge(verifier: &str) -> String {
     let digest = Sha256::digest(verifier.as_bytes());
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
@@ -246,15 +295,26 @@ pub async fn google_login(
     let verifier = random_token_b64(32);
     let challenge = pkce_code_challenge(&verifier);
 
+    let allow_native_loopback = !cfg.is_https()
+        || std::env::var("ALLOW_NATIVE_LOOPBACK_OAUTH")
+            .ok()
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    let safe_native_port = query
+        .native_port
+        .filter(|&p| allow_native_loopback && p >= 1024);
+
     {
         let mut pending = state.auth.pending.write().await;
         let cutoff = unix_now().saturating_sub(600);
         pending.retain(|_, v| v.created_at >= cutoff);
+        if pending.len() >= 1024 {
+            return (StatusCode::TOO_MANY_REQUESTS, "Too many pending login attempts").into_response();
+        }
         pending.insert(
             state_tok.clone(),
             PendingOAuthState {
                 code_verifier: verifier,
-                native_port: query.native_port,
+                native_port: safe_native_port,
                 created_at: unix_now(),
             },
         );
@@ -304,10 +364,12 @@ pub async fn google_callback(
     Query(query): Query<CallbackQuery>,
 ) -> Response {
     if let Some(err) = query.error {
+        let clean_err: String = err.chars().take(160).collect();
+        let safe_err = escape_html(&clean_err);
         return (
             StatusCode::BAD_REQUEST,
             Html(format!(
-                "<html><body style='font-family:sans-serif;padding:24px'><h2>Google Sign-In Cancelled</h2><p>{err}</p><p><a href='/'>Return to Bohat Draw.io</a></p></body></html>"
+                "<html><body style='font-family:sans-serif;padding:24px'><h2>Google Sign-In Cancelled</h2><p>{safe_err}</p><p><a href='/'>Return to Bohat Draw.io</a></p></body></html>"
             )),
         )
             .into_response();
@@ -411,12 +473,14 @@ pub async fn google_callback(
         root_folder_name: None,
     };
 
-    state
-        .auth
-        .sessions
-        .write()
-        .await
-        .insert(session_token.clone(), sess);
+    {
+        let mut sessions = state.auth.sessions.write().await;
+        let now = unix_now();
+        if sessions.len() >= 5_000 {
+            sessions.retain(|_, v| v.refresh_token.is_some() || v.expires_at > now);
+        }
+        sessions.insert(session_token.clone(), sess);
+    }
     state.auth.persist().await;
 
     if let Some(native_port) = pending.native_port {
