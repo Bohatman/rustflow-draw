@@ -3143,31 +3143,63 @@ impl HeadlessFramebuffer {
         if pts_2d.len() < 2 {
             return;
         }
+        let src_base = scene
+            .get_node(edge.source_node)
+            .map(|n| n.style.elevation_z.max(0.0))
+            .unwrap_or(0.0);
+        let dst_base = scene
+            .get_node(edge.target_node)
+            .map(|n| n.style.elevation_z.max(0.0))
+            .unwrap_or(0.0);
         let src_z = scene
             .get_node(edge.source_node)
-            .map(|n| n.style.elevation_z.max(0.0) + node_3d_height(n) * 0.5)
-            .unwrap_or(12.0);
+            .map(|n| n.style.elevation_z.max(0.0) + node_3d_height(n) * 0.36)
+            .unwrap_or(8.0);
         let dst_z = scene
             .get_node(edge.target_node)
-            .map(|n| n.style.elevation_z.max(0.0) + node_3d_height(n) * 0.5)
-            .unwrap_or(12.0);
+            .map(|n| n.style.elevation_z.max(0.0) + node_3d_height(n) * 0.36)
+            .unwrap_or(8.0);
+        let z_floor = src_base.min(dst_base) + 2.2;
 
-        let mut cum_len = Vec::with_capacity(pts_2d.len());
         let mut total_len = 0.0f32;
-        cum_len.push(0.0f32);
         for w in pts_2d.windows(2) {
             total_len += w[0].distance_to(w[1]);
-            cum_len.push(total_len);
         }
-        let total_safe = total_len.max(1.0);
-        let arch = (total_len * 0.12).clamp(10.0, 46.0);
+        let dense_2d: Vec<Point> = if total_len > 1e-3 && pts_2d.len() < 20 {
+            (0..=24)
+                .filter_map(|s| sample_polyline_at(&pts_2d, s as f32 / 24.0))
+                .collect()
+        } else {
+            pts_2d
+        };
+        let mut cum_len = Vec::with_capacity(dense_2d.len());
+        let mut acc_len = 0.0f32;
+        cum_len.push(0.0f32);
+        for w in dense_2d.windows(2) {
+            acc_len += w[0].distance_to(w[1]);
+            cum_len.push(acc_len);
+        }
+        let total_safe = acc_len.max(1.0);
+        let ramp = if acc_len > 56.0 { 0.14_f32 } else { 0.32_f32 };
 
-        let mut pts_3d = Vec::with_capacity(pts_2d.len());
-        let mut screen_pts = Vec::with_capacity(pts_2d.len());
-        let mut shadow_pts = Vec::with_capacity(pts_2d.len());
-        for (i, &p) in pts_2d.iter().enumerate() {
+        let mut pts_3d = Vec::with_capacity(dense_2d.len());
+        let mut screen_pts = Vec::with_capacity(dense_2d.len());
+        let mut shadow_pts = Vec::with_capacity(dense_2d.len());
+        for (i, &p) in dense_2d.iter().enumerate() {
             let t = (cum_len[i] / total_safe).clamp(0.0, 1.0);
-            let z = src_z + (dst_z - src_z) * t + 4.0 * arch * t * (1.0 - t);
+            let z = if acc_len <= 36.0 {
+                (src_z + (dst_z - src_z) * t - 3.5 * 4.0 * t * (1.0 - t)).max(z_floor)
+            } else if t < ramp {
+                let u = t / ramp;
+                let s = 0.5 - 0.5 * (u * std::f32::consts::PI).cos();
+                src_z + (z_floor - src_z) * s
+            } else if t > 1.0 - ramp {
+                let u = (t - (1.0 - ramp)) / ramp;
+                let s = 0.5 - 0.5 * (u * std::f32::consts::PI).cos();
+                z_floor + (dst_z - z_floor) * s
+            } else {
+                z_floor
+            };
             let w3 = Vec3::new(p.x, p.y, z);
             pts_3d.push(w3);
             if let Some((sp, _, _)) = cam.project(w3, vp, center) {
@@ -3181,14 +3213,14 @@ impl HeadlessFramebuffer {
             return;
         }
 
-        // Ground shadow of the arched edge.
+        // Ground contact shadow directly under the physical wire.
         if shadow_pts.len() >= 2 {
             let edge_shadow = if srgb_luminance(canvas_bg) < 0.45 {
-                [0, 0, 0, 42]
+                [0, 0, 0, 52]
             } else {
-                [15, 23, 42, 24]
+                [15, 23, 42, 34]
             };
-            self.draw_polyline_aa(&shadow_pts, edge_shadow, 1);
+            self.draw_polyline_aa(&shadow_pts, edge_shadow, 2);
         }
 
         let color = rgba_u8(edge.stroke.r, edge.stroke.g, edge.stroke.b, 1.0);

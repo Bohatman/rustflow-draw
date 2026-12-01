@@ -1,9 +1,10 @@
 use crate::app::BohatDrawApp;
-use crate::theme::{draw_symbol_icon, to_color32};
+use crate::theme::{draw_symbol_icon, symbol_icon_accent, to_color32};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect as EguiRect, Shape, Stroke, Vec2};
 use rustflow_core::{
     BorderStyle, Camera3D, ColorRgba, EdgeAnimation, EdgeArrowStyle, Node, NodeId,
-    NodeStatusEffect, Point, Port, PortId, PortSide, ProjectionMode, ShapeKind, ThemeMode, Vec3,
+    NodeStatusEffect, Point, Port, PortId, PortSide, ProjectionMode, ShapeKind, SymbolIcon,
+    ThemeMode, Vec3,
 };
 use rustflow_renderer::tessellate_edge_path;
 
@@ -44,19 +45,213 @@ pub(super) fn unproject_3d_plane(
         .unproject_to_plane_z(local, plane_z, &app.bridge.viewport, center)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Node3DForm {
+    Box,
+    Cylinder,
+    ServerTower,
+    Shield,
+    HexHub,
+    Cloud,
+    Diamond,
+    BevelDevice,
+    UserDisc,
+}
+
+fn node_3d_form(node: &Node) -> Node3DForm {
+    if let Some(icon) = node.icon {
+        return match icon {
+            // Databases, Storage, Caches, Disks -> 3D Cylinder
+            SymbolIcon::AwsS3
+            | SymbolIcon::AwsEbs
+            | SymbolIcon::AwsEfs
+            | SymbolIcon::AwsGlacier
+            | SymbolIcon::AwsBackup
+            | SymbolIcon::AwsRds
+            | SymbolIcon::AwsDynamoDb
+            | SymbolIcon::AwsAurora
+            | SymbolIcon::AwsElastiCache
+            | SymbolIcon::AwsRedshift
+            | SymbolIcon::AwsDocumentDb
+            | SymbolIcon::AwsNeptune
+            | SymbolIcon::AwsTimestream
+            | SymbolIcon::AwsMemoryDb
+            | SymbolIcon::AwsKeyspaces
+            | SymbolIcon::AzureBlob
+            | SymbolIcon::AzureFiles
+            | SymbolIcon::AzureDisk
+            | SymbolIcon::AzureDataLake
+            | SymbolIcon::AzureSql
+            | SymbolIcon::AzureCosmosDb
+            | SymbolIcon::AzurePostgres
+            | SymbolIcon::AzureRedis
+            | SymbolIcon::AzureSynapse
+            | SymbolIcon::GcpBigQuery
+            | SymbolIcon::GcpCloudStorage
+            | SymbolIcon::GcpCloudSql
+            | SymbolIcon::Postgres
+            | SymbolIcon::Redis
+            | SymbolIcon::Disk
+            | SymbolIcon::Cache
+            | SymbolIcon::Storage
+            | SymbolIcon::Elasticsearch => Node3DForm::Cylinder,
+
+            // Servers, Compute, Containers, Brokers -> Tall 3D Server Rack Tower
+            SymbolIcon::AwsEc2
+            | SymbolIcon::AwsEcs
+            | SymbolIcon::AwsEks
+            | SymbolIcon::AwsEcr
+            | SymbolIcon::AwsFargate
+            | SymbolIcon::AwsAppRunner
+            | SymbolIcon::AwsElasticBeanstalk
+            | SymbolIcon::AwsLightsail
+            | SymbolIcon::AwsBatch
+            | SymbolIcon::AwsOutposts
+            | SymbolIcon::AzureVm
+            | SymbolIcon::AzureAks
+            | SymbolIcon::AzureContainerApps
+            | SymbolIcon::AzureContainerInstances
+            | SymbolIcon::AzureAppService
+            | SymbolIcon::AzureSpringApps
+            | SymbolIcon::GcpCloudRun
+            | SymbolIcon::GcpGke
+            | SymbolIcon::Kubernetes
+            | SymbolIcon::Docker
+            | SymbolIcon::Kafka
+            | SymbolIcon::Nginx
+            | SymbolIcon::VirtualMachine
+            | SymbolIcon::ServerNode
+            | SymbolIcon::Microservice
+            | SymbolIcon::RabbitMq
+            | SymbolIcon::MessageQueue
+            | SymbolIcon::AwsMsk
+            | SymbolIcon::AwsMq
+            | SymbolIcon::AzureServiceBus
+            | SymbolIcon::AzureEventHubs => Node3DForm::ServerTower,
+
+            // Security, Firewalls, Auth -> 3D Extruded Shield
+            SymbolIcon::AwsIam
+            | SymbolIcon::AwsCognito
+            | SymbolIcon::AwsKms
+            | SymbolIcon::AwsWaf
+            | SymbolIcon::AwsShield
+            | SymbolIcon::AwsGuardDuty
+            | SymbolIcon::AwsSecretsManager
+            | SymbolIcon::AzureFirewall
+            | SymbolIcon::AzureEntraId
+            | SymbolIcon::AzureKeyVault
+            | SymbolIcon::Firewall
+            | SymbolIcon::Vpn
+            | SymbolIcon::Lock
+            | SymbolIcon::Key => Node3DForm::Shield,
+
+            // Clouds, CDNs, Global Edge -> 3D Sculpted Cloud
+            SymbolIcon::AwsCloudFront
+            | SymbolIcon::AzureFrontDoor
+            | SymbolIcon::Cdn
+            | SymbolIcon::Globe => Node3DForm::Cloud,
+
+            // Networking, Gateways, Load Balancers, APIs, Serverless -> 3D Hexagonal Hub
+            SymbolIcon::AwsVpc
+            | SymbolIcon::AwsApiGateway
+            | SymbolIcon::AwsRoute53
+            | SymbolIcon::AwsElb
+            | SymbolIcon::AwsDirectConnect
+            | SymbolIcon::AwsTransitGateway
+            | SymbolIcon::AwsPrivateLink
+            | SymbolIcon::AwsGlobalAccelerator
+            | SymbolIcon::AwsNatGateway
+            | SymbolIcon::AwsLambda
+            | SymbolIcon::AwsStepFunctions
+            | SymbolIcon::AwsAppSync
+            | SymbolIcon::AwsEventBridge
+            | SymbolIcon::AwsSqs
+            | SymbolIcon::AwsSns
+            | SymbolIcon::AzureVnet
+            | SymbolIcon::AzureAppGateway
+            | SymbolIcon::AzureLoadBalancer
+            | SymbolIcon::AzureDns
+            | SymbolIcon::AzureApiManagement
+            | SymbolIcon::AzureFunctions
+            | SymbolIcon::AzureLogicApps
+            | SymbolIcon::AzureEventGrid
+            | SymbolIcon::GcpPubSub
+            | SymbolIcon::LoadBalancer
+            | SymbolIcon::Router
+            | SymbolIcon::Switch
+            | SymbolIcon::Dns
+            | SymbolIcon::Api
+            | SymbolIcon::Webhook
+            | SymbolIcon::Postman
+            | SymbolIcon::Swagger => Node3DForm::HexHub,
+
+            // AI / ML / Analytics / Monitoring -> 3D Faceted Diamond
+            SymbolIcon::AwsBedrock
+            | SymbolIcon::AwsSageMaker
+            | SymbolIcon::AwsRekognition
+            | SymbolIcon::AwsTextract
+            | SymbolIcon::AwsPolly
+            | SymbolIcon::AwsQ
+            | SymbolIcon::AzureOpenAi
+            | SymbolIcon::AzureAiSearch
+            | SymbolIcon::AiModel
+            | SymbolIcon::AwsAthena
+            | SymbolIcon::AwsGlue
+            | SymbolIcon::AwsEmr
+            | SymbolIcon::AwsKinesis
+            | SymbolIcon::AwsDataFirehose
+            | SymbolIcon::AwsFlink
+            | SymbolIcon::AwsQuickSight
+            | SymbolIcon::AwsLakeFormation
+            | SymbolIcon::AwsOpenSearch
+            | SymbolIcon::AwsCloudWatch
+            | SymbolIcon::AwsCloudTrail
+            | SymbolIcon::AwsXRay
+            | SymbolIcon::Grafana
+            | SymbolIcon::Prometheus
+            | SymbolIcon::AzureMonitor => Node3DForm::Diamond,
+
+            // Users / Actors -> 3D Circular Pedestal Disc
+            SymbolIcon::User | SymbolIcon::Users => Node3DForm::UserDisc,
+
+            // IDEs, Browsers, Dev Tools, Mobile, Apps -> 3D Beveled Octagon Device Plinth
+            _ => Node3DForm::BevelDevice,
+        };
+    }
+
+    match node.shape {
+        ShapeKind::Cylinder | ShapeKind::IsoDatabase => Node3DForm::Cylinder,
+        ShapeKind::IsoServer => Node3DForm::ServerTower,
+        ShapeKind::Shield | ShapeKind::IsoFirewall => Node3DForm::Shield,
+        ShapeKind::Hexagon | ShapeKind::IsoCube => Node3DForm::HexHub,
+        ShapeKind::Cloud | ShapeKind::IsoCloud => Node3DForm::Cloud,
+        ShapeKind::Diamond => Node3DForm::Diamond,
+        ShapeKind::Actor | ShapeKind::Ellipse => Node3DForm::UserDisc,
+        ShapeKind::IsoLaptop => Node3DForm::BevelDevice,
+        _ => Node3DForm::Box,
+    }
+}
+
 pub(super) fn effective_node_height_3d(node: &Node) -> f32 {
     if node.style.height_3d > 0.5 {
         node.style.height_3d
     } else if node.style.depth_25d > 0.5 {
         node.style.depth_25d
+    } else if matches!(node.shape, ShapeKind::Section) {
+        6.0
+    } else if matches!(node.shape, ShapeKind::IsoPlatform) {
+        10.0
     } else {
-        match node.shape {
-            ShapeKind::Section => 6.0,
-            ShapeKind::IsoPlatform => 10.0,
-            ShapeKind::IsoServer | ShapeKind::IsoFirewall => 56.0,
-            ShapeKind::Cylinder | ShapeKind::IsoDatabase => 44.0,
-            _ if node.icon.is_some() => 22.0,
-            _ => 26.0,
+        match node_3d_form(node) {
+            Node3DForm::ServerTower => 48.0,
+            Node3DForm::Cylinder => 38.0,
+            Node3DForm::Shield => 34.0,
+            Node3DForm::Diamond => 28.0,
+            Node3DForm::HexHub => 26.0,
+            Node3DForm::Cloud => 22.0,
+            Node3DForm::BevelDevice => 20.0,
+            Node3DForm::UserDisc => 18.0,
+            Node3DForm::Box => 24.0,
         }
     }
 }
@@ -166,15 +361,15 @@ fn node_footprint_points(node: &Node) -> Vec<Point> {
     let y1 = b.bottom();
     let cx = b.center().x;
     let cy = b.center().y;
-    match node.shape {
-        ShapeKind::Diamond => vec![
+    match node_3d_form(node) {
+        Node3DForm::Diamond => vec![
             Point::new(cx, y0),
             Point::new(x1, cy),
             Point::new(cx, y1),
             Point::new(x0, cy),
         ],
-        ShapeKind::Hexagon => {
-            let inset = b.width * 0.22;
+        Node3DForm::HexHub => {
+            let inset = b.width * 0.23;
             vec![
                 Point::new(x0 + inset, y0),
                 Point::new(x1 - inset, y0),
@@ -184,7 +379,7 @@ fn node_footprint_points(node: &Node) -> Vec<Point> {
                 Point::new(x0, cy),
             ]
         }
-        ShapeKind::Shield => {
+        Node3DForm::Shield => {
             let inset = b.width * 0.14;
             vec![
                 Point::new(x0, y0 + b.height * 0.12),
@@ -195,9 +390,9 @@ fn node_footprint_points(node: &Node) -> Vec<Point> {
                 Point::new(x0 + inset * 0.5, y0 + b.height * 0.68),
             ]
         }
-        ShapeKind::Cylinder | ShapeKind::IsoDatabase => {
-            let rx = b.width * 0.5;
-            let ry = b.height * 0.5;
+        Node3DForm::Cylinder | Node3DForm::UserDisc => {
+            let rx = b.width * 0.46;
+            let ry = b.height * 0.46;
             let segs = 16usize;
             (0..segs)
                 .map(|i| {
@@ -206,7 +401,42 @@ fn node_footprint_points(node: &Node) -> Vec<Point> {
                 })
                 .collect()
         }
-        _ => vec![
+        Node3DForm::Cloud => {
+            // Smooth 14-point stadium/oval cloud base (top sculpted cloud domes added in draw_node_3d)
+            let rx = b.width * 0.49;
+            let ry = b.height * 0.36;
+            let segs = 14usize;
+            (0..segs)
+                .map(|i| {
+                    let a = (i as f32) * std::f32::consts::TAU / (segs as f32);
+                    Point::new(cx + rx * a.cos(), cy + ry * a.sin())
+                })
+                .collect()
+        }
+        Node3DForm::ServerTower => {
+            let hw = b.width * 0.40;
+            let hh = b.height * 0.40;
+            vec![
+                Point::new(cx - hw, cy - hh),
+                Point::new(cx + hw, cy - hh),
+                Point::new(cx + hw, cy + hh),
+                Point::new(cx - hw, cy + hh),
+            ]
+        }
+        Node3DForm::BevelDevice => {
+            let ch = (b.width.min(b.height) * 0.22).clamp(6.0, 22.0);
+            vec![
+                Point::new(x0 + ch, y0),
+                Point::new(x1 - ch, y0),
+                Point::new(x1, y0 + ch),
+                Point::new(x1, y1 - ch),
+                Point::new(x1 - ch, y1),
+                Point::new(x0 + ch, y1),
+                Point::new(x0, y1 - ch),
+                Point::new(x0, y0 + ch),
+            ]
+        }
+        Node3DForm::Box => vec![
             Point::new(x0, y0),
             Point::new(x1, y0),
             Point::new(x1, y1),
@@ -475,38 +705,80 @@ fn draw_edges_3d(
         if pts_2d.len() < 2 {
             continue;
         }
+        let z_src_base = app
+            .bridge
+            .scene
+            .get_node(edge.source_node)
+            .map(|n| n.style.elevation_z.max(0.0))
+            .unwrap_or(0.0);
+        let z_dst_base = app
+            .bridge
+            .scene
+            .get_node(edge.target_node)
+            .map(|n| n.style.elevation_z.max(0.0))
+            .unwrap_or(0.0);
         let z_src = app
             .bridge
             .scene
             .get_node(edge.source_node)
-            .map(|n| (n.style.elevation_z + effective_node_height_3d(n) * 0.5) * blend)
+            .map(|n| (n.style.elevation_z.max(0.0) + effective_node_height_3d(n) * 0.36) * blend)
             .unwrap_or(0.0);
         let z_dst = app
             .bridge
             .scene
             .get_node(edge.target_node)
-            .map(|n| (n.style.elevation_z + effective_node_height_3d(n) * 0.5) * blend)
+            .map(|n| (n.style.elevation_z.max(0.0) + effective_node_height_3d(n) * 0.36) * blend)
             .unwrap_or(0.0);
+        // Physical grounded cable tray floor: drops down onto the floor / lower tier instead of floating!
+        let z_floor = (z_src_base.min(z_dst_base) + 2.2) * blend;
 
+        // Resample path smoothly so short straight edges still get clean physical drop/rise transitions
+        let mut dense_2d: Vec<Point> = Vec::with_capacity(pts_2d.len().max(24));
         let mut total_2d = 0.0_f32;
         for w in pts_2d.windows(2) {
             total_2d += w[0].distance_to(w[1]);
         }
-        let arch_h = (total_2d * 0.10).clamp(10.0, 56.0) * blend;
+        if total_2d > 1e-3 && pts_2d.len() < 20 {
+            let steps = 24usize;
+            for s in 0..=steps {
+                let u = s as f32 / steps as f32;
+                if let Some(pt) = rustflow_renderer::sample_polyline_at(&pts_2d, u) {
+                    dense_2d.push(pt);
+                }
+            }
+        } else {
+            dense_2d.extend_from_slice(&pts_2d);
+        }
 
-        let mut shadow_pts: Vec<Pos2> = Vec::with_capacity(pts_2d.len());
-        let mut screen_pts: Vec<Pos2> = Vec::with_capacity(pts_2d.len());
+        let mut shadow_pts: Vec<Pos2> = Vec::with_capacity(dense_2d.len());
+        let mut screen_pts: Vec<Pos2> = Vec::with_capacity(dense_2d.len());
         let mut acc = 0.0_f32;
-        for (i, &p) in pts_2d.iter().enumerate() {
+        let ramp = if total_2d > 56.0 { 0.14_f32 } else { 0.32_f32 };
+        for (i, &p) in dense_2d.iter().enumerate() {
             if i > 0 {
-                acc += pts_2d[i - 1].distance_to(p);
+                acc += dense_2d[i - 1].distance_to(p);
             }
             let t = if total_2d > 1e-4 {
                 (acc / total_2d).clamp(0.0, 1.0)
             } else {
                 0.0
             };
-            let z = z_src + (z_dst - z_src) * t + arch_h * 4.0 * t * (1.0 - t);
+            // Smooth physical wire profile: exits port -> drops down to floor tray -> runs grounded -> rises into target port
+            let z = if total_2d <= 36.0 {
+                let base_z = z_src + (z_dst - z_src) * t;
+                let sag = (3.5 * blend) * 4.0 * t * (1.0 - t);
+                (base_z - sag).max(z_floor)
+            } else if t < ramp {
+                let u = t / ramp;
+                let s = 0.5 - 0.5 * (u * std::f32::consts::PI).cos();
+                z_src + (z_floor - z_src) * s
+            } else if t > 1.0 - ramp {
+                let u = (t - (1.0 - ramp)) / ramp;
+                let s = 0.5 - 0.5 * (u * std::f32::consts::PI).cos();
+                z_floor + (z_dst - z_floor) * s
+            } else {
+                z_floor
+            };
             if let Some((sp, _, _)) = project_3d(canvas_rect, app, Vec3::new(p.x, p.y, 0.0)) {
                 shadow_pts.push(sp);
             }
@@ -518,10 +790,10 @@ fn draw_edges_3d(
             continue;
         }
 
-        // Ground shadow line on z = 0
+        // Ground contact shadow directly underneath the physical wire
         if shadow_pts.len() >= 2 {
-            let sh_col = Color32::from_rgba_unmultiplied(15, 23, 42, 26);
-            painter.add(Shape::line(shadow_pts, Stroke::new(1.5_f32, sh_col)));
+            let sh_col = Color32::from_rgba_unmultiplied(15, 23, 42, 42);
+            painter.add(Shape::line(shadow_pts, Stroke::new(3.2_f32, sh_col)));
         }
 
         let is_selected = app.bridge.selection.selected_edges.contains(&edge.id);
@@ -530,12 +802,38 @@ fn draw_edges_3d(
         } else {
             to_color32(edge.stroke)
         };
-        let stroke_w = (edge.stroke_width * zoom).clamp(1.2, 6.0);
+        let stroke_w = ((edge.stroke_width + 0.8) * zoom).clamp(2.0, 7.0);
         if is_selected {
             painter.add(Shape::line(
                 screen_pts.clone(),
-                Stroke::new(stroke_w + 3.5_f32, Color32::from_rgba_unmultiplied(59, 130, 246, 70)),
+                Stroke::new(stroke_w + 4.5_f32, Color32::from_rgba_unmultiplied(59, 130, 246, 75)),
             ));
+        }
+
+        // Helper closure to paint a physical 3D cylindrical insulated cable (dark sheath + body + glossy highlight)
+        let draw_physical_wire = |pts: &[Pos2], w: f32, col: Color32, style: BorderStyle, phase: f32| {
+            let jacket = Color32::from_rgba_unmultiplied(
+                (col.r() as f32 * 0.42) as u8,
+                (col.g() as f32 * 0.42) as u8,
+                (col.b() as f32 * 0.42) as u8,
+                col.a(),
+            );
+            draw_stroked_polyline(painter, pts, Stroke::new(w + 2.2_f32, jacket), style, phase);
+            draw_stroked_polyline(painter, pts, Stroke::new(w, col), style, phase);
+            if matches!(style, BorderStyle::Solid) {
+                let hi_pts: Vec<Pos2> = pts.iter().map(|p| Pos2::new(p.x - 0.65, p.y - 0.75)).collect();
+                painter.add(Shape::line(
+                    hi_pts,
+                    Stroke::new((w * 0.34).max(0.8), Color32::from_rgba_unmultiplied(255, 255, 255, 115)),
+                ));
+            }
+        };
+
+        // 3D connector plug / socket collars at both endpoints
+        for &end_pt in [screen_pts.first(), screen_pts.last()].into_iter().flatten() {
+            let plug_r = (stroke_w * 0.72).clamp(2.4, 5.2);
+            painter.circle_filled(end_pt, plug_r + 1.0, Color32::from_rgb(30, 41, 59));
+            painter.circle_filled(end_pt, plug_r * 0.68, color);
         }
 
         let is_animated = !matches!(edge.animation, EdgeAnimation::None);
@@ -552,13 +850,7 @@ fn draw_edges_3d(
 
         match &edge.animation {
             EdgeAnimation::None => {
-                draw_stroked_polyline(
-                    painter,
-                    &screen_pts,
-                    Stroke::new(stroke_w, color),
-                    BorderStyle::Solid,
-                    0.0,
-                );
+                draw_physical_wire(&screen_pts, stroke_w, color, BorderStyle::Solid, 0.0);
             }
             EdgeAnimation::MarchingAnts {
                 speed,
@@ -568,13 +860,7 @@ fn draw_edges_3d(
             } => {
                 let dir = if *reverse { 1.0 } else { -1.0 };
                 let phase = now_sec * (*speed).max(10.0) * dir;
-                draw_stroked_polyline(
-                    painter,
-                    &screen_pts,
-                    Stroke::new(stroke_w, color),
-                    BorderStyle::Dashed,
-                    phase,
-                );
+                draw_physical_wire(&screen_pts, stroke_w, color, BorderStyle::Dashed, phase);
             }
             EdgeAnimation::PulseParticles {
                 speed,
@@ -582,13 +868,7 @@ fn draw_edges_3d(
                 radius,
                 color: pcol,
             } => {
-                draw_stroked_polyline(
-                    painter,
-                    &screen_pts,
-                    Stroke::new(stroke_w, color),
-                    BorderStyle::Solid,
-                    0.0,
-                );
+                draw_physical_wire(&screen_pts, stroke_w, color, BorderStyle::Solid, 0.0);
                 let count = (*particle_count).clamp(1, 12);
                 let rate = ((*speed).max(15.0) * zoom / path_len_px).clamp(0.15, 1.8);
                 let base_col = to_color32(*pcol);
@@ -621,13 +901,7 @@ fn draw_edges_3d(
                 packet_count,
                 color: pcol,
             } => {
-                draw_stroked_polyline(
-                    painter,
-                    &screen_pts,
-                    Stroke::new(stroke_w, color),
-                    BorderStyle::Solid,
-                    0.0,
-                );
+                draw_physical_wire(&screen_pts, stroke_w, color, BorderStyle::Solid, 0.0);
                 let count = (*packet_count).clamp(1, 10);
                 let rate = ((*speed).max(15.0) * zoom / path_len_px).clamp(0.15, 1.6);
                 let base_col = to_color32(*pcol);
@@ -904,11 +1178,38 @@ fn draw_node_3d(
         return;
     }
 
-    let base_fill = node.style.fill;
-    let stroke_col = color_with_opacity(node.style.stroke, node.style.opacity);
+    let form = node_3d_form(node);
+    // Give symbol-icon nodes a subtle brand-tinted 3D material if their 2D fill is plain white or transparent
+    let base_fill = if let Some(icon) = node.icon {
+        let f = node.style.fill;
+        let is_plain = f.a < 0.15 || (f.r > 0.94 && f.g > 0.94 && f.b > 0.94);
+        if is_plain {
+            let ac = symbol_icon_accent(icon);
+            ColorRgba::new(
+                0.76 + (ac.r() as f32 / 255.0) * 0.20,
+                0.76 + (ac.g() as f32 / 255.0) * 0.20,
+                0.76 + (ac.b() as f32 / 255.0) * 0.20,
+                1.0,
+            )
+        } else {
+            f
+        }
+    } else {
+        node.style.fill
+    };
+    let stroke_col = if let Some(icon) = node.icon {
+        if node.style.fill.a < 0.15 {
+            let ac = symbol_icon_accent(icon);
+            Color32::from_rgba_unmultiplied(ac.r(), ac.g(), ac.b(), 190)
+        } else {
+            color_with_opacity(node.style.stroke, node.style.opacity)
+        }
+    } else {
+        color_with_opacity(node.style.stroke, node.style.opacity)
+    };
     let stroke_w = (node.style.stroke_width * app.bridge.viewport.zoom).clamp(0.8, 4.0);
-    let is_cylinder = matches!(node.shape, ShapeKind::Cylinder | ShapeKind::IsoDatabase);
-    let is_server = matches!(node.shape, ShapeKind::IsoServer | ShapeKind::IsoFirewall);
+    let is_cylinder = matches!(form, Node3DForm::Cylinder | Node3DForm::UserDisc | Node3DForm::Cloud);
+    let is_server = matches!(form, Node3DForm::ServerTower);
 
     // 1. Backface-culled shaded side faces
     let n = footprint.len();
@@ -965,8 +1266,8 @@ fn draw_node_3d(
         }
     }
 
-    // Subtle horizontal disk rings for 3D cylinders (Database / IsoDatabase)
-    if is_cylinder && h > 10.0 {
+    // Subtle horizontal disk rings for 3D cylinders (Database / Storage / Cache)
+    if matches!(form, Node3DForm::Cylinder) && h > 10.0 {
         for ring_t in [0.33_f32, 0.66_f32] {
             let zr = z0 + h * ring_t;
             let mut ring_pts = Vec::with_capacity(n + 1);
@@ -1001,6 +1302,24 @@ fn draw_node_3d(
         Stroke::new(stroke_w, stroke_col)
     };
     painter.add(Shape::convex_polygon(top_s.clone(), top_col, top_stroke));
+
+    // Sculpted 3D cloud puffs on top for Cloud / CDN / Globe nodes
+    if matches!(form, Node3DForm::Cloud) {
+        let c = node.bounds.center();
+        let w = node.bounds.width;
+        let bh = node.bounds.height;
+        for (ox, oy, rad_f, z_off) in [
+            (-w * 0.18, -bh * 0.04, 0.24_f32, h * 0.35),
+            (w * 0.18, -bh * 0.02, 0.22_f32, h * 0.30),
+            (0.0, -bh * 0.08, 0.28_f32, h * 0.50),
+        ] {
+            if let Some((cp, _, sc)) = project_3d(canvas_rect, app, Vec3::new(c.x + ox, c.y + oy, z1 + z_off)) {
+                let r = (w.min(bh) * rad_f * sc).clamp(6.0, 34.0);
+                painter.circle_filled(cp, r, top_col);
+                painter.circle_stroke(cp, r, Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(stroke_col.r(), stroke_col.g(), stroke_col.b(), 110)));
+            }
+        }
+    }
 
     // Selection glow ring on top face
     if is_selected {
