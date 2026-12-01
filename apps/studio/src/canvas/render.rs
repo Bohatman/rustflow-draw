@@ -2114,7 +2114,7 @@ pub(super) fn draw_edge(
         }
     }
 
-    if !edge.label.is_empty() {
+    if !edge.label.is_empty() && app.editing_edge != Some(edge.id) {
         let ls = edge.label_style.clone();
         let label_text = edge.label.clone();
         let zoom = app.bridge.viewport.zoom.max(0.1);

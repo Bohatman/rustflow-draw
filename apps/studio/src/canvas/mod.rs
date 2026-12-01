@@ -555,57 +555,107 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
     }
 
     if let Some(edit_eid) = app.editing_edge {
-        let edge_mid_screen = app.bridge.scene.get_edge(edit_eid).and_then(|e| {
+        let edge_edit_info = app.bridge.scene.get_edge(edit_eid).and_then(|e| {
             let pts = tessellate_edge_path(&app.bridge.scene, e);
-            if pts.is_empty() {
-                None
-            } else {
-                let mid = pts[pts.len() / 2];
-                Some(world_to_screen(canvas_rect, app, mid))
+            if pts.len() < 2 {
+                return None;
             }
+            let zoom = app.bridge.viewport.zoom.max(0.1);
+            let ls = &e.label_style;
+            let font_px = (ls.font_size * zoom).clamp(8.5, 28.0);
+            let t = ls.position.clamp(0.08, 0.92);
+            let mut world_pt = rustflow_renderer::sample_polyline_at(&pts, t)
+                .unwrap_or(pts[pts.len() / 2]);
+            match ls.placement {
+                rustflow_core::EdgeLabelPlacement::Above => {
+                    world_pt.y -= (14.0 / zoom) + ls.offset_y.abs();
+                }
+                rustflow_core::EdgeLabelPlacement::Below => {
+                    world_pt.y += (14.0 / zoom) + ls.offset_y.abs();
+                }
+                rustflow_core::EdgeLabelPlacement::Center
+                | rustflow_core::EdgeLabelPlacement::AlongPath => {
+                    world_pt.y += ls.offset_y;
+                }
+            }
+            Some((
+                world_to_screen(canvas_rect, app, world_pt),
+                font_px,
+                to_color32(ls.text_color),
+                to_color32(ls.bg_color),
+                ls.show_bg,
+                to_color32(e.stroke),
+            ))
         });
-        if let Some(mid_s) = edge_mid_screen {
-            let editor_w = 190.0_f32;
-            let px = (mid_s.x - editor_w * 0.5)
-                .clamp(canvas_rect.min.x + 8.0, (canvas_rect.max.x - editor_w - 8.0).max(canvas_rect.min.x + 8.0));
-            let py = (mid_s.y - 18.0)
-                .clamp(canvas_rect.min.y + 8.0, (canvas_rect.max.y - 44.0).max(canvas_rect.min.y + 8.0));
+        if let Some((mid_s, font_px, text_col, bg_col, show_bg, stroke_col)) = edge_edit_info {
+            let editor_w = 180.0_f32;
+            let line_h = (font_px * 1.45).max(18.0);
+            let px = mid_s.x - editor_w * 0.5;
+            let py = mid_s.y - line_h * 0.5;
             let mut commit = false;
             let mut cancel = false;
             let needs_focus = app.editing_edge_needs_focus;
             let mut focused_now = false;
-            egui::Area::new(egui::Id::new("inline_edge_editor"))
+            egui::Area::new(egui::Id::new("inline_edge_editor_direct"))
                 .order(egui::Order::Foreground)
                 .fixed_pos(Pos2::new(px, py))
                 .show(ui.ctx(), |ui| {
-                    egui::Frame::popup(ui.style())
-                        .inner_margin(egui::Margin::same(5))
-                        .show(ui, |ui| {
-                            ui.set_width(editor_w);
-                            if let Some(edge) = app.bridge.scene.get_edge_mut(edit_eid) {
-                                let (enter_pressed, esc_pressed) = ui.input(|i| {
-                                    (
-                                        i.key_pressed(egui::Key::Enter),
-                                        i.key_pressed(egui::Key::Escape),
-                                    )
-                                });
-                                let resp = ui.add_sized(
-                                    [editor_w, 24.0],
-                                    egui::TextEdit::singleline(&mut edge.label)
-                                        .hint_text("Edge label..."),
-                                );
-                                if needs_focus {
-                                    resp.request_focus();
-                                    focused_now = true;
-                                }
-                                if enter_pressed {
-                                    commit = true;
-                                }
-                                if esc_pressed {
-                                    cancel = true;
-                                }
-                            }
+                    ui.set_width(editor_w);
+                    if let Some(edge) = app.bridge.scene.get_edge_mut(edit_eid) {
+                        let (enter_pressed, esc_pressed) = ui.input(|i| {
+                            (
+                                i.key_pressed(egui::Key::Enter),
+                                i.key_pressed(egui::Key::Escape),
+                            )
                         });
+                        if show_bg {
+                            let est_text_w = ((edge.label.chars().count().max(6) as f32) * font_px * 0.58 + 18.0)
+                                .clamp(56.0, editor_w);
+                            let pill = EguiRect::from_center_size(
+                                Pos2::new(px + editor_w * 0.5, py + line_h * 0.5),
+                                Vec2::new(est_text_w, line_h + 4.0),
+                            );
+                            ui.painter().rect_filled(pill, 4.0, bg_col);
+                            ui.painter().rect_stroke(
+                                pill,
+                                4.0,
+                                Stroke::new(1.0_f32, stroke_col),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        let resp = ui.add_sized(
+                            [editor_w, line_h],
+                            egui::TextEdit::singleline(&mut edge.label)
+                                .frame(false)
+                                .margin(egui::Margin::ZERO)
+                                .horizontal_align(egui::Align::Center)
+                                .font(egui::FontId::proportional(font_px))
+                                .text_color(text_col)
+                                .hint_text("Label..."),
+                        );
+                        let ul_y = resp.rect.max.y + 1.0;
+                        let ul_half = (resp.rect.width() * 0.34).clamp(22.0, 72.0);
+                        ui.painter().line_segment(
+                            [
+                                Pos2::new(resp.rect.center().x - ul_half, ul_y),
+                                Pos2::new(resp.rect.center().x + ul_half, ul_y),
+                            ],
+                            Stroke::new(
+                                1.2_f32,
+                                Color32::from_rgba_unmultiplied(59, 130, 246, 175),
+                            ),
+                        );
+                        if needs_focus {
+                            resp.request_focus();
+                            focused_now = true;
+                        }
+                        if enter_pressed {
+                            commit = true;
+                        }
+                        if esc_pressed {
+                            cancel = true;
+                        }
+                    }
                 });
             if focused_now {
                 app.editing_edge_needs_focus = false;
