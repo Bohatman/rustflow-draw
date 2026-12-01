@@ -1,7 +1,7 @@
 use crate::{
     compute_visible_grid_dots, sample_polyline_at, tessellate_edge_path, HeadlessFramebuffer,
 };
-use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
+use ab_glyph::{Font, FontArc, GlyphId, PxScale, ScaleFont};
 use rustflow_core::{
     BorderStyle, EdgeAnimation, EdgeArrowStyle, Node, Point, SceneGraph, ShapeKind, Viewport,
 };
@@ -17,15 +17,59 @@ pub enum ExportBgStyle {
     None,
 }
 
-fn ui_font() -> Option<&'static FontRef<'static>> {
-    static FONT: OnceLock<Option<FontRef<'static>>> = OnceLock::new();
-    FONT.get_or_init(|| FontRef::try_from_slice(epaint_default_fonts::UBUNTU_LIGHT).ok())
-        .as_ref()
+fn ui_fonts() -> &'static [FontArc] {
+    static FONTS: OnceLock<Vec<FontArc>> = OnceLock::new();
+    FONTS.get_or_init(|| {
+        let mut list = Vec::new();
+        if let Ok(primary) = FontArc::try_from_slice(epaint_default_fonts::UBUNTU_LIGHT) {
+            list.push(primary);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let system_paths = [
+                "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
+                "/usr/share/fonts/opentype/tlwg/Loma.otf",
+                "/usr/share/fonts/truetype/tlwg/Garuda.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+                "/usr/share/fonts/opentype/ipafont-gothic/ipagp.ttf",
+                "/usr/share/fonts/opentype/unifont/unifont.otf",
+                "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+                "C:\\Windows\\Fonts\\leelawui.ttf",
+                "C:\\Windows\\Fonts\\seguisym.ttf",
+            ];
+            for path in system_paths {
+                if let Ok(bytes) = std::fs::read(path) {
+                    if let Ok(f) = FontArc::try_from_vec(bytes) {
+                        list.push(f);
+                    }
+                }
+            }
+        }
+        if let Ok(hack) = FontArc::try_from_slice(epaint_default_fonts::HACK_REGULAR) {
+            list.push(hack);
+        }
+        if let Ok(emoji) = FontArc::try_from_slice(epaint_default_fonts::NOTO_EMOJI_REGULAR) {
+            list.push(emoji);
+        }
+        list
+    })
+}
+
+fn pick_font_for_char(ch: char) -> Option<(&'static FontArc, GlyphId)> {
+    let fonts = ui_fonts();
+    for f in fonts {
+        let gid = f.glyph_id(ch);
+        if gid.0 != 0 {
+            return Some((f, gid));
+        }
+    }
+    fonts.first().map(|f| (f, f.glyph_id(ch)))
 }
 
 /// Convert a CSS/egui pixel font size into an `ab_glyph::PxScale` matching em-height
 /// (rather than `ab_glyph`'s default `ascent - descent`, which renders ~12% smaller).
-fn px_scale_for_em(font: &FontRef<'static>, font_px: f32) -> PxScale {
+fn px_scale_for_em(font: &FontArc, font_px: f32) -> PxScale {
     if let Some(upem) = font.units_per_em() {
         let h_unscaled = font.height_unscaled();
         if upem > 0.0 && h_unscaled > 0.0 {
@@ -1495,19 +1539,24 @@ impl HeadlessFramebuffer {
     }
 
     fn measure_text_width(&self, text: &str, font_px: f32) -> f32 {
-        let Some(font) = ui_font() else {
+        if ui_fonts().is_empty() {
             return text.chars().count() as f32 * font_px * 0.55;
-        };
-        let scaled = font.as_scaled(px_scale_for_em(font, font_px));
+        }
         let mut w = 0.0_f32;
-        let mut prev: Option<ab_glyph::GlyphId> = None;
+        let mut prev: Option<(*const FontArc, GlyphId)> = None;
         for ch in text.chars() {
-            let gid = scaled.glyph_id(ch);
-            if let Some(p) = prev {
-                w += scaled.kern(p, gid);
+            let Some((font, gid)) = pick_font_for_char(ch) else {
+                continue;
+            };
+            let scaled = font.as_scaled(px_scale_for_em(font, font_px));
+            let fptr = font as *const FontArc;
+            if let Some((pf, pg)) = prev {
+                if pf == fptr {
+                    w += scaled.kern(pg, gid);
+                }
             }
             w += scaled.h_advance(gid);
-            prev = Some(gid);
+            prev = Some((fptr, gid));
         }
         w
     }
@@ -1594,23 +1643,29 @@ impl HeadlessFramebuffer {
         color: [u8; 4],
         centered: bool,
     ) {
-        let Some(font) = ui_font() else {
+        let Some(primary) = ui_fonts().first() else {
             return;
         };
-        let scale = px_scale_for_em(font, font_px);
-        let scaled = font.as_scaled(scale);
+        let primary_scaled = primary.as_scaled(px_scale_for_em(primary, font_px));
         let total_w = self.measure_text_width(text, font_px);
         let mut cursor_x = if centered {
             (anchor_x - total_w * 0.5).round()
         } else {
             anchor_x.round()
         };
-        let baseline_y = (anchor_y + (scaled.ascent() + scaled.descent()) * 0.5).round();
-        let mut prev: Option<ab_glyph::GlyphId> = None;
+        let baseline_y = (anchor_y + (primary_scaled.ascent() + primary_scaled.descent()) * 0.5).round();
+        let mut prev: Option<(*const FontArc, GlyphId)> = None;
         for ch in text.chars() {
-            let gid = scaled.glyph_id(ch);
-            if let Some(p) = prev {
-                cursor_x += scaled.kern(p, gid);
+            let Some((font, gid)) = pick_font_for_char(ch) else {
+                continue;
+            };
+            let scale = px_scale_for_em(font, font_px);
+            let scaled = font.as_scaled(scale);
+            let fptr = font as *const FontArc;
+            if let Some((pf, pg)) = prev {
+                if pf == fptr {
+                    cursor_x += scaled.kern(pg, gid);
+                }
             }
             let glyph = gid.with_scale_and_position(scale, ab_glyph::point(cursor_x, baseline_y));
             if let Some(outlined) = font.outline_glyph(glyph) {
@@ -1629,7 +1684,7 @@ impl HeadlessFramebuffer {
                 });
             }
             cursor_x += scaled.h_advance(gid);
-            prev = Some(gid);
+            prev = Some((fptr, gid));
         }
     }
 
@@ -1645,7 +1700,7 @@ impl HeadlessFramebuffer {
         bg_color: [u8; 4],
         show_bg: bool,
     ) {
-        let Some(font) = ui_font() else {
+        let Some(primary) = ui_fonts().first() else {
             return;
         };
         if screen_pts.len() < 2 || text.is_empty() {
@@ -1684,8 +1739,7 @@ impl HeadlessFramebuffer {
             (p1, (p1.y - p0.y).atan2(p1.x - p0.x))
         };
 
-        let scale = px_scale_for_em(font, font_px);
-        let scaled = font.as_scaled(scale);
+        let primary_scaled = primary.as_scaled(px_scale_for_em(primary, font_px));
         let avail_len = (total_len - 12.0).max(0.0);
         if avail_len < font_px * 0.5 {
             return;
@@ -1712,9 +1766,9 @@ impl HeadlessFramebuffer {
             }
         }
 
-        let baseline_y = (scaled.ascent() + scaled.descent()) * 0.5;
+        let baseline_y = (primary_scaled.ascent() + primary_scaled.descent()) * 0.5;
         let mut cursor = 0.0_f32;
-        let mut prev: Option<ab_glyph::GlyphId> = None;
+        let mut prev: Option<(*const FontArc, GlyphId)> = None;
         let mut mask: Vec<f32> = Vec::new();
         let fb_max_x = self.width as i32 - 1;
         let fb_max_y = self.height as i32 - 1;
@@ -1722,9 +1776,16 @@ impl HeadlessFramebuffer {
             return;
         }
         for ch in fitted.chars() {
-            let gid = scaled.glyph_id(ch);
-            if let Some(p) = prev {
-                cursor += scaled.kern(p, gid);
+            let Some((font, gid)) = pick_font_for_char(ch) else {
+                continue;
+            };
+            let scale = px_scale_for_em(font, font_px);
+            let scaled = font.as_scaled(scale);
+            let fptr = font as *const FontArc;
+            if let Some((pf, pg)) = prev {
+                if pf == fptr {
+                    cursor += scaled.kern(pg, gid);
+                }
             }
             let adv = scaled.h_advance(gid);
             let d = (start_dist + cursor + adv * 0.5).clamp(0.0, total_len);
@@ -1807,7 +1868,7 @@ impl HeadlessFramebuffer {
                 }
             }
             cursor += adv;
-            prev = Some(gid);
+            prev = Some((fptr, gid));
         }
     }
 

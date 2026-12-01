@@ -183,8 +183,53 @@ pub struct BohatDrawApp {
     theme_applied: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn install_utf8_fallback_fonts(ctx: &egui::Context) {
+    let candidates: &[(&str, &str)] = &[
+        // Thai fonts (Linux / macOS / Windows)
+        ("utf8_thai_noto", "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf"),
+        ("utf8_thai_loma", "/usr/share/fonts/opentype/tlwg/Loma.otf"),
+        ("utf8_thai_garuda", "/usr/share/fonts/truetype/tlwg/Garuda.ttf"),
+        ("utf8_thai_mac", "/System/Library/Fonts/Thonburi.ttc"),
+        ("utf8_thai_win", "C:\\Windows\\Fonts\\leelawui.ttf"),
+        // Broad Unicode / Symbols / Cyrillic / Greek
+        ("utf8_dejavu", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        ("utf8_noto_sans", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"),
+        ("utf8_freesans", "/usr/share/fonts/truetype/freefont/FreeSans.ttf"),
+        ("utf8_mac_uni", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"),
+        ("utf8_win_sym", "C:\\Windows\\Fonts\\seguisym.ttf"),
+        // CJK & full BMP fallback
+        ("utf8_jp", "/usr/share/fonts/opentype/ipafont-gothic/ipagp.ttf"),
+        ("utf8_unifont", "/usr/share/fonts/opentype/unifont/unifont.otf"),
+        ("utf8_win_cjk", "C:\\Windows\\Fonts\\msyh.ttc"),
+    ];
+    let mut fonts = egui::FontDefinitions::default();
+    let mut added = false;
+    for &(name, path) in candidates {
+        if let Ok(bytes) = std::fs::read(path) {
+            fonts
+                .font_data
+                .insert(name.to_string(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+            if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+                fam.push(name.to_string());
+            }
+            if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+                fam.push(name.to_string());
+            }
+            added = true;
+        }
+    }
+    if added {
+        ctx.set_fonts(fonts);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn install_utf8_fallback_fonts(_ctx: &egui::Context) {}
+
 impl BohatDrawApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        install_utf8_fallback_fonts(&cc.egui_ctx);
         let mut bridge = EngineBridge::new(1280.0, 720.0);
         bridge.scene = SceneGraph::new();
         bridge.document.active_page_mut().name = "Page-1".to_string();

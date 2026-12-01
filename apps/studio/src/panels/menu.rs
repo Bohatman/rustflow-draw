@@ -359,10 +359,12 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                         if !is_phone {
                             ui.separator();
                             let (status_txt, status_col) = if app.is_dirty {
-                                ("● Unsaved", Color32::from_rgb(217, 119, 6))
+                                ("Unsaved", Color32::from_rgb(217, 119, 6))
                             } else {
-                                ("✓ Saved", Color32::from_rgb(22, 163, 74))
+                                ("Saved", Color32::from_rgb(22, 163, 74))
                             };
+                            let (dot_r, _) = ui.allocate_exact_size(Vec2::new(8.0, 14.0), egui::Sense::hover());
+                            ui.painter().circle_filled(dot_r.center(), 3.2, status_col);
                             ui.label(RichText::new(status_txt).size(10.5).strong().color(status_col))
                                 .on_hover_text(if app.is_dirty {
                                     "Unsaved changes — press Ctrl+S to save (local crash recovery is active)"
