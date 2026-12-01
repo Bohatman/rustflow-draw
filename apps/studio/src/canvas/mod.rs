@@ -11,7 +11,7 @@ use minimap::{draw_minimap, draw_minimap_restore_pill};
 use render::{
     draw_arrowhead, draw_canvas_background, draw_edge, draw_node, draw_node_hit_effects,
     draw_remote_cursors, draw_smart_guides, draw_stroked_polyline, find_end_tangent,
-    PendingHitEffect,
+    node_title_screen_pos, PendingHitEffect,
 };
 
 use crate::app::{BohatDrawApp, CanvasBgStyle, ResizeHandle};
@@ -367,50 +367,55 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
     }
 
     if let Some(edit_id) = app.editing_node {
-        if let Some((bounds, supports_body)) = app
+        if let Some((bounds, supports_body, title_pos, font_size, text_col)) = app
             .bridge
             .scene
             .get_node(edit_id)
-            .map(|n| (n.bounds, node_supports_body(&n.shape)))
+            .map(|n| {
+                let srect = rect_to_screen(canvas_rect, app, n.bounds);
+                let (tpos, fsz) = node_title_screen_pos(srect, n, app.bridge.viewport.zoom);
+                (
+                    n.bounds,
+                    node_supports_body(&n.shape),
+                    tpos,
+                    fsz,
+                    to_color32(n.text_style.color),
+                )
+            })
         {
             let srect = rect_to_screen(canvas_rect, app, bounds);
             let show_body = supports_body && app.editing_focus_body;
-            let editor_w = if show_body {
-                srect.width().clamp(200.0, 290.0)
-            } else {
-                srect.width().clamp(170.0, 250.0)
-            };
-            let est_h = if show_body { 150.0 } else if supports_body { 60.0 } else { 36.0 };
-            let px = (srect.center().x - editor_w * 0.5)
-                .clamp(canvas_rect.min.x + 8.0, (canvas_rect.max.x - editor_w - 8.0).max(canvas_rect.min.x + 8.0));
-            let py = (if show_body {
-                srect.min.y - 4.0
-            } else {
-                srect.center().y - est_h * 0.5
-            })
-            .clamp(canvas_rect.min.y + 8.0, (canvas_rect.max.y - est_h - 8.0).max(canvas_rect.min.y + 8.0));
-
             let mut commit = false;
             let mut cancel = false;
             let mut open_advanced = false;
             let needs_focus = app.editing_needs_focus;
             let mut focused_now = false;
 
-            egui::Area::new(egui::Id::new("inline_node_editor"))
-                .order(egui::Order::Foreground)
-                .fixed_pos(Pos2::new(px, py))
-                .show(ui.ctx(), |ui| {
-                    egui::Frame::popup(ui.style())
-                        .inner_margin(egui::Margin::same(6))
-                        .show(ui, |ui| {
-                            ui.set_width(editor_w);
-                            if let Some(node) = app.bridge.scene.get_node_mut(edit_id) {
-                                let (enter_pressed, cmd_enter, esc_pressed) = ui.input(|i| {
-                                    let enter = i.key_pressed(egui::Key::Enter);
-                                    let cmd = i.modifiers.command || i.modifiers.ctrl;
-                                    (enter, enter && cmd, i.key_pressed(egui::Key::Escape))
-                                });
-                                if show_body {
+            if show_body {
+                let editor_w = srect.width().clamp(200.0, 290.0);
+                let est_h = 150.0_f32;
+                let px = (srect.center().x - editor_w * 0.5).clamp(
+                    canvas_rect.min.x + 8.0,
+                    (canvas_rect.max.x - editor_w - 8.0).max(canvas_rect.min.x + 8.0),
+                );
+                let py = (srect.min.y - 4.0).clamp(
+                    canvas_rect.min.y + 8.0,
+                    (canvas_rect.max.y - est_h - 8.0).max(canvas_rect.min.y + 8.0),
+                );
+                egui::Area::new(egui::Id::new("inline_node_editor_advanced"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(Pos2::new(px, py))
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::popup(ui.style())
+                            .inner_margin(egui::Margin::same(6))
+                            .show(ui, |ui| {
+                                ui.set_width(editor_w);
+                                if let Some(node) = app.bridge.scene.get_node_mut(edit_id) {
+                                    let (enter_pressed, cmd_enter, esc_pressed) = ui.input(|i| {
+                                        let enter = i.key_pressed(egui::Key::Enter);
+                                        let cmd = i.modifiers.command || i.modifiers.ctrl;
+                                        (enter, enter && cmd, i.key_pressed(egui::Key::Escape))
+                                    });
                                     ui.label(egui::RichText::new("Title").small().strong());
                                     let title_resp = ui.add_sized(
                                         [editor_w, 24.0],
@@ -451,46 +456,88 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                     if esc_pressed {
                                         cancel = true;
                                     }
-                                } else {
-                                    let resp = ui.add_sized(
-                                        [editor_w, 24.0],
-                                        egui::TextEdit::singleline(&mut node.title)
-                                            .hint_text("Title..."),
-                                    );
-                                    if needs_focus {
-                                        resp.request_focus();
-                                        focused_now = true;
-                                    }
-                                    if supports_body {
-                                        ui.add_space(4.0);
-                                        ui.horizontal(|ui| {
-                                            if ui
-                                                .small_button("Advanced...")
-                                                .on_hover_text("Expand to edit body text")
-                                                .clicked()
-                                            {
-                                                open_advanced = true;
-                                            }
-                                            ui.with_layout(
-                                                egui::Layout::right_to_left(egui::Align::Center),
-                                                |ui| {
-                                                    if ui.small_button("Done").clicked() {
-                                                        commit = true;
-                                                    }
-                                                },
-                                            );
-                                        });
-                                    }
-                                    if enter_pressed {
-                                        commit = true;
-                                    }
-                                    if esc_pressed {
-                                        cancel = true;
-                                    }
                                 }
+                            });
+                    });
+            } else {
+                // Direct in-place frameless title editing right on top of the symbol text
+                let editor_w = (srect.width() + 36.0).clamp(110.0, 320.0);
+                let line_h = (font_size * 1.45).max(18.0);
+                let px = title_pos.x - editor_w * 0.5;
+                let py = title_pos.y - line_h * 0.5;
+                egui::Area::new(egui::Id::new("inline_node_editor_direct"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(Pos2::new(px, py))
+                    .show(ui.ctx(), |ui| {
+                        ui.set_width(editor_w);
+                        if let Some(node) = app.bridge.scene.get_node_mut(edit_id) {
+                            let (enter_pressed, esc_pressed) = ui.input(|i| {
+                                (
+                                    i.key_pressed(egui::Key::Enter),
+                                    i.key_pressed(egui::Key::Escape),
+                                )
+                            });
+                            let resp = ui.add_sized(
+                                [editor_w, line_h],
+                                egui::TextEdit::singleline(&mut node.title)
+                                    .frame(false)
+                                    .margin(egui::Margin::ZERO)
+                                    .horizontal_align(egui::Align::Center)
+                                    .font(egui::FontId::proportional(font_size))
+                                    .text_color(text_col),
+                            );
+                            // Subtle underline directly beneath the edited text (no floating box)
+                            let ul_y = resp.rect.max.y + 1.0;
+                            let ul_half = (resp.rect.width() * 0.38).clamp(24.0, 90.0);
+                            ui.painter().line_segment(
+                                [
+                                    Pos2::new(resp.rect.center().x - ul_half, ul_y),
+                                    Pos2::new(resp.rect.center().x + ul_half, ul_y),
+                                ],
+                                Stroke::new(
+                                    1.2_f32,
+                                    Color32::from_rgba_unmultiplied(59, 130, 246, 175),
+                                ),
+                            );
+                            if needs_focus {
+                                resp.request_focus();
+                                focused_now = true;
                             }
-                        });
-                });
+                            if supports_body {
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    let pill_w = 68.0_f32;
+                                    let pad = ((editor_w - pill_w) * 0.5).max(0.0);
+                                    ui.add_space(pad);
+                                    let btn = egui::Button::new(
+                                        egui::RichText::new("Advanced")
+                                            .size(9.5)
+                                            .color(Color32::from_rgb(51, 65, 85)),
+                                    )
+                                    .fill(Color32::from_rgba_unmultiplied(241, 245, 249, 235))
+                                    .stroke(Stroke::new(
+                                        0.8_f32,
+                                        Color32::from_rgba_unmultiplied(148, 163, 184, 180),
+                                    ))
+                                    .corner_radius(8.0);
+                                    if ui
+                                        .add_sized([pill_w, 17.0], btn)
+                                        .on_hover_text("Click to edit body text")
+                                        .clicked()
+                                    {
+                                        open_advanced = true;
+                                    }
+                                });
+                            }
+                            if enter_pressed {
+                                commit = true;
+                            }
+                            if esc_pressed {
+                                cancel = true;
+                            }
+                        }
+                    });
+            }
             if focused_now {
                 app.editing_needs_focus = false;
             }

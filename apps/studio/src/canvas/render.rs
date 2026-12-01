@@ -1044,6 +1044,8 @@ pub(super) fn draw_node(
     }
     }
 
+    let editing_title_inline = app.editing_node == Some(node.id) && !app.editing_focus_body;
+
     if !matches!(
         node.shape,
         ShapeKind::Section | ShapeKind::FolderTree | ShapeKind::Collapsible | ShapeKind::ImageNode
@@ -1067,13 +1069,15 @@ pub(super) fn draw_node(
             );
             draw_symbol_icon(painter, icon_rect, icon);
             let title_y = icon_rect.max.y + (font_size * 0.68) + 3.0;
-            painter.text(
-                Pos2::new(srect.center().x, title_y),
-                Align2::CENTER_CENTER,
-                label,
-                FontId::proportional(font_size),
-                to_color32(node.text_style.color),
-            );
+            if !editing_title_inline {
+                painter.text(
+                    Pos2::new(srect.center().x, title_y),
+                    Align2::CENTER_CENTER,
+                    label,
+                    FontId::proportional(font_size),
+                    to_color32(node.text_style.color),
+                );
+            }
             if has_body {
                 let body_font = (font_size * 0.80).clamp(8.0, 18.0);
                 let body_max_chars = ((srect.width() - 14.0) / (body_font * 0.54)).floor().max(6.0) as usize;
@@ -1105,13 +1109,15 @@ pub(super) fn draw_node(
             }
         } else if has_body {
             let title_y = srect.min.y + (16.0 * app.bridge.viewport.zoom).clamp(12.0, 26.0);
-            painter.text(
-                Pos2::new(srect.center().x, title_y),
-                Align2::CENTER_CENTER,
-                label,
-                FontId::proportional(font_size),
-                to_color32(node.text_style.color),
-            );
+            if !editing_title_inline {
+                painter.text(
+                    Pos2::new(srect.center().x, title_y),
+                    Align2::CENTER_CENTER,
+                    label,
+                    FontId::proportional(font_size),
+                    to_color32(node.text_style.color),
+                );
+            }
             let body_font = (font_size * 0.82).clamp(8.0, 20.0);
             let body_max_chars = ((srect.width() - 16.0) / (body_font * 0.54)).floor().max(6.0) as usize;
             let mut by = title_y + body_font + 6.0;
@@ -1139,7 +1145,7 @@ pub(super) fn draw_node(
                 );
                 by += line_h;
             }
-        } else {
+        } else if !editing_title_inline {
             let text_pos = if matches!(node.shape, ShapeKind::Actor)
                 || (node.shape.is_isometric_25d() && !matches!(node.shape, ShapeKind::IsoPlatform))
             {
@@ -1462,6 +1468,33 @@ fn polyline_world_bounds(pts: &[Point]) -> Rect {
         max_y = max_y.max(p.y);
     }
     Rect::new(min_x, min_y, (max_x - min_x).max(1.0), (max_y - min_y).max(1.0)).expand(24.0)
+}
+
+pub(super) fn node_title_screen_pos(srect: EguiRect, node: &Node, zoom: f32) -> (Pos2, f32) {
+    let font_size = (node.text_style.font_size * zoom).clamp(8.5, 28.0);
+    let has_body = node_supports_body(&node.shape) && !node.body.trim().is_empty();
+    let pos = if node.icon.is_some() {
+        let icon_sz = (srect.width().min(srect.height() * if has_body { 0.50 } else { 0.68 }))
+            .max(16.0);
+        let icon_bottom = srect.min.y + icon_sz + (4.0 * zoom).clamp(2.0, 8.0);
+        let title_y = icon_bottom + (font_size * 0.68) + 3.0;
+        Pos2::new(srect.center().x, title_y)
+    } else if has_body {
+        let title_y = srect.min.y + (16.0 * zoom).clamp(12.0, 26.0);
+        Pos2::new(srect.center().x, title_y)
+    } else if matches!(node.shape, ShapeKind::Actor)
+        || (node.shape.is_isometric_25d() && !matches!(node.shape, ShapeKind::IsoPlatform))
+    {
+        Pos2::new(srect.center().x, srect.max.y - (8.0 * zoom).clamp(6.0, 14.0))
+    } else if matches!(
+        node.shape,
+        ShapeKind::Section | ShapeKind::FolderTree | ShapeKind::Collapsible
+    ) {
+        Pos2::new(srect.center().x, srect.min.y + (12.0 * zoom).clamp(10.0, 18.0))
+    } else {
+        srect.center()
+    };
+    (pos, font_size)
 }
 
 fn symbol_top_right_corner(srect: EguiRect, node: &Node, zoom: f32) -> Pos2 {
