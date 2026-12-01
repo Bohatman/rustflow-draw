@@ -710,30 +710,215 @@ pub fn draw_stencil_preview(painter: &Painter, rect: Rect, shape: &ShapeKind) {
                 ),
             };
             let cx = r.center().x;
-            let w2 = r.width() * 0.44;
-            let h_top = match shape {
-                ShapeKind::IsoPlatform => r.height() * 0.34,
-                ShapeKind::IsoServer => r.height() * 0.22,
-                _ => r.height() * 0.28,
+            let cy = r.center().y;
+            let s = Stroke::new(0.85_f32, rim_c);
+
+            // Helper to build a horizontal ellipse polygon
+            let ellipse_pts = |ecx: f32, ecy: f32, rx: f32, ry: f32, segs: usize| -> Vec<Pos2> {
+                (0..segs)
+                    .map(|i| {
+                        let a = (i as f32) * std::f32::consts::TAU / (segs as f32);
+                        Pos2::new(ecx + rx * a.cos(), ecy + ry * a.sin())
+                    })
+                    .collect()
             };
-            let extrude = match shape {
-                ShapeKind::IsoPlatform => r.height() * 0.16,
-                ShapeKind::IsoServer => r.height() * 0.50,
-                ShapeKind::IsoRouter | ShapeKind::IsoDisk => r.height() * 0.26,
-                _ => r.height() * 0.38,
-            };
-            let top_y = r.center().y - (h_top + extrude * 0.5) * 0.72;
-            let p_top = Pos2::new(cx, top_y);
-            let p_right = Pos2::new(cx + w2, top_y + h_top);
-            let p_mid = Pos2::new(cx, top_y + h_top * 2.0);
-            let p_left = Pos2::new(cx - w2, top_y + h_top);
-            let b_right = Pos2::new(p_right.x, p_right.y + extrude);
-            let b_mid = Pos2::new(p_mid.x, p_mid.y + extrude);
-            let b_left = Pos2::new(p_left.x, p_left.y + extrude);
-            let s = Stroke::new(0.9_f32, rim_c);
-            painter.add(egui::Shape::convex_polygon(vec![p_left, p_mid, b_mid, b_left], left_c, s));
-            painter.add(egui::Shape::convex_polygon(vec![p_mid, p_right, b_right, b_mid], right_c, s));
-            painter.add(egui::Shape::convex_polygon(vec![p_top, p_right, p_mid, p_left], top_c, s));
+
+            match shape {
+                ShapeKind::IsoDatabase | ShapeKind::IsoDisk | ShapeKind::IsoRouter => {
+                    let rx = r.width() * 0.42;
+                    let ry = r.height() * 0.19;
+                    let body_h = match shape {
+                        ShapeKind::IsoDatabase => r.height() * 0.46,
+                        _ => r.height() * 0.24,
+                    };
+                    let top_cy = cy - body_h * 0.45 + if matches!(shape, ShapeKind::IsoRouter) { 2.0 } else { 0.0 };
+                    let bot_cy = top_cy + body_h;
+                    // Bottom cap + cylindrical side body
+                    let bot_ell = ellipse_pts(cx, bot_cy, rx, ry, 16);
+                    painter.add(egui::Shape::convex_polygon(bot_ell, right_c, s));
+                    let side_rect = Rect::from_min_max(
+                        Pos2::new(cx - rx, top_cy),
+                        Pos2::new(cx + rx, bot_cy),
+                    );
+                    painter.rect_filled(side_rect, 0.0, left_c);
+                    // Right-half darker shading for 3D cylindrical volume
+                    painter.rect_filled(
+                        Rect::from_min_max(Pos2::new(cx, top_cy), Pos2::new(cx + rx, bot_cy)),
+                        0.0,
+                        right_c,
+                    );
+                    painter.line_segment([Pos2::new(cx - rx, top_cy), Pos2::new(cx - rx, bot_cy)], s);
+                    painter.line_segment([Pos2::new(cx + rx, top_cy), Pos2::new(cx + rx, bot_cy)], s);
+                    if matches!(shape, ShapeKind::IsoDatabase) {
+                        for frac in [0.35_f32, 0.68] {
+                            let y = top_cy + body_h * frac;
+                            painter.line_segment(
+                                [Pos2::new(cx - rx + 1.0, y), Pos2::new(cx + rx - 1.0, y)],
+                                Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 165)),
+                            );
+                        }
+                    }
+                    // Top cap ellipse
+                    let top_ell = ellipse_pts(cx, top_cy, rx, ry, 16);
+                    painter.add(egui::Shape::convex_polygon(top_ell, top_c, s));
+                    if matches!(shape, ShapeKind::IsoDisk) {
+                        painter.circle_stroke(Pos2::new(cx, top_cy), (rx * 0.34).max(2.0), Stroke::new(1.0_f32, Color32::WHITE));
+                        painter.circle_filled(Pos2::new(cx, top_cy), 1.3, Color32::WHITE);
+                    } else if matches!(shape, ShapeKind::IsoRouter) {
+                        let ar = rx * 0.48;
+                        let ast = Stroke::new(1.1_f32, Color32::WHITE);
+                        painter.line_segment([Pos2::new(cx - ar, top_cy), Pos2::new(cx + ar, top_cy)], ast);
+                        painter.line_segment([Pos2::new(cx, top_cy - ry * 0.55), Pos2::new(cx, top_cy + ry * 0.55)], ast);
+                        // Twin standing antennas
+                        for ox in [-rx * 0.55, rx * 0.55] {
+                            let a0 = Pos2::new(cx + ox, top_cy - ry * 0.35);
+                            let a1 = Pos2::new(cx + ox, top_cy - ry * 0.35 - r.height() * 0.28);
+                            painter.line_segment([a0, a1], Stroke::new(1.2_f32, rim_c));
+                            painter.circle_filled(a1, 1.4, Color32::from_rgb(56, 189, 248));
+                        }
+                    }
+                }
+                ShapeKind::IsoCloud => {
+                    // 3D shaded puffy cloud
+                    let base_y = cy + r.height() * 0.16;
+                    let base_rx = r.width() * 0.44;
+                    let base_ry = r.height() * 0.18;
+                    painter.add(egui::Shape::convex_polygon(
+                        ellipse_pts(cx, base_y + 2.5, base_rx, base_ry, 14),
+                        right_c,
+                        Stroke::NONE,
+                    ));
+                    painter.add(egui::Shape::convex_polygon(
+                        ellipse_pts(cx, base_y, base_rx, base_ry, 14),
+                        left_c,
+                        s,
+                    ));
+                    for (ox, oy, rad) in [
+                        (-r.width() * 0.20, -r.height() * 0.02, r.width() * 0.21),
+                        (r.width() * 0.20, 0.0, r.width() * 0.19),
+                        (0.0, -r.height() * 0.12, r.width() * 0.25),
+                    ] {
+                        let p = Pos2::new(cx + ox, cy + oy);
+                        painter.circle_filled(p, rad, top_c);
+                        painter.circle_stroke(p, rad, Stroke::new(0.8_f32, rim_c));
+                    }
+                }
+                ShapeKind::IsoLaptop => {
+                    // Keyboard base slab + standing glowing display screen
+                    let ky = cy + r.height() * 0.18;
+                    let kw = r.width() * 0.44;
+                    let kh = r.height() * 0.18;
+                    let base_pts = vec![
+                        Pos2::new(cx - kw * 0.72, ky - kh),
+                        Pos2::new(cx + kw * 0.72, ky - kh),
+                        Pos2::new(cx + kw, ky + kh),
+                        Pos2::new(cx - kw, ky + kh),
+                    ];
+                    painter.add(egui::Shape::convex_polygon(base_pts, left_c, s));
+                    // Standing angled screen
+                    let scr = vec![
+                        Pos2::new(cx - kw * 0.72, ky - kh),
+                        Pos2::new(cx + kw * 0.72, ky - kh),
+                        Pos2::new(cx + kw * 0.72, ky - kh - r.height() * 0.46),
+                        Pos2::new(cx - kw * 0.72, ky - kh - r.height() * 0.46),
+                    ];
+                    painter.add(egui::Shape::convex_polygon(scr, Color32::from_rgb(30, 41, 59), s));
+                    let inner_scr = Rect::from_min_max(
+                        Pos2::new(cx - kw * 0.58, ky - kh - r.height() * 0.40),
+                        Pos2::new(cx + kw * 0.58, ky - kh - 2.0),
+                    );
+                    painter.rect_filled(inner_scr, 1.0, Color32::from_rgb(56, 189, 248));
+                }
+                ShapeKind::IsoLoadBalancer => {
+                    // 3D emerald hexagonal hub + white traffic lines
+                    let rx = r.width() * 0.44;
+                    let ry = r.height() * 0.25;
+                    let ex = r.height() * 0.24;
+                    let top_cy = cy - ex * 0.45;
+                    let hex = |hy: f32| -> Vec<Pos2> {
+                        (0..6)
+                            .map(|i| {
+                                let a = (i as f32) * std::f32::consts::TAU / 6.0;
+                                Pos2::new(cx + rx * a.cos(), hy + ry * a.sin())
+                            })
+                            .collect()
+                    };
+                    let top_h = hex(top_cy);
+                    let bot_h = hex(top_cy + ex);
+                    for i in 0..3 {
+                        let j = i + 1;
+                        let col = if i < 2 { left_c } else { right_c };
+                        painter.add(egui::Shape::convex_polygon(
+                            vec![top_h[i], top_h[j], bot_h[j], bot_h[i]],
+                            col,
+                            s,
+                        ));
+                    }
+                    painter.add(egui::Shape::convex_polygon(top_h, top_c, s));
+                    let ast = Stroke::new(1.1_f32, Color32::WHITE);
+                    painter.line_segment([Pos2::new(cx - rx * 0.45, top_cy), Pos2::new(cx + rx * 0.45, top_cy)], ast);
+                    painter.line_segment([Pos2::new(cx, top_cy - ry * 0.48), Pos2::new(cx, top_cy + ry * 0.48)], ast);
+                }
+                _ => {
+                    // IsoCube, IsoServer, IsoPlatform, IsoFirewall
+                    let w2 = match shape {
+                        ShapeKind::IsoServer => r.width() * 0.36,
+                        ShapeKind::IsoFirewall => r.width() * 0.44,
+                        ShapeKind::IsoPlatform => r.width() * 0.48,
+                        _ => r.width() * 0.42,
+                    };
+                    let h_top = match shape {
+                        ShapeKind::IsoPlatform => r.height() * 0.32,
+                        ShapeKind::IsoServer => r.height() * 0.18,
+                        ShapeKind::IsoFirewall => r.height() * 0.16,
+                        _ => r.height() * 0.25,
+                    };
+                    let extrude = match shape {
+                        ShapeKind::IsoPlatform => r.height() * 0.15,
+                        ShapeKind::IsoServer => r.height() * 0.56,
+                        ShapeKind::IsoFirewall => r.height() * 0.46,
+                        _ => r.height() * 0.40,
+                    };
+                    let top_y = cy - (h_top + extrude * 0.5) * 0.72;
+                    let p_top = Pos2::new(cx, top_y);
+                    let p_right = Pos2::new(cx + w2, top_y + h_top);
+                    let p_mid = Pos2::new(cx, top_y + h_top * 2.0);
+                    let p_left = Pos2::new(cx - w2, top_y + h_top);
+                    let b_right = Pos2::new(p_right.x, p_right.y + extrude);
+                    let b_mid = Pos2::new(p_mid.x, p_mid.y + extrude);
+                    let b_left = Pos2::new(p_left.x, p_left.y + extrude);
+                    painter.add(egui::Shape::convex_polygon(vec![p_left, p_mid, b_mid, b_left], left_c, s));
+                    painter.add(egui::Shape::convex_polygon(vec![p_mid, p_right, b_right, b_mid], right_c, s));
+                    painter.add(egui::Shape::convex_polygon(vec![p_top, p_right, p_mid, p_left], top_c, s));
+
+                    if matches!(shape, ShapeKind::IsoServer) {
+                        for k in 1..=3 {
+                            let f = k as f32 / 4.0;
+                            let y0 = p_left.y + extrude * f;
+                            let y1 = p_mid.y + extrude * f;
+                            painter.line_segment(
+                                [Pos2::new(p_left.x + 2.0, y0 + 0.5), Pos2::new(p_mid.x - 2.0, y1 - 0.5)],
+                                Stroke::new(0.9_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 160)),
+                            );
+                            let led_col = if k == 1 { Color32::from_rgb(34, 197, 94) } else { Color32::from_rgb(56, 189, 248) };
+                            painter.circle_filled(Pos2::new(p_mid.x - 2.5, y1 - 1.2), 1.3, led_col);
+                        }
+                    } else if matches!(shape, ShapeKind::IsoFirewall) {
+                        let mortar = Stroke::new(0.85_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 185));
+                        for k in 1..=3 {
+                            let f = k as f32 / 4.0;
+                            painter.line_segment(
+                                [Pos2::new(p_left.x, p_left.y + extrude * f), Pos2::new(p_mid.x, p_mid.y + extrude * f)],
+                                mortar,
+                            );
+                            painter.line_segment(
+                                [Pos2::new(p_mid.x, p_mid.y + extrude * f), Pos2::new(p_right.x, p_right.y + extrude * f)],
+                                mortar,
+                            );
+                        }
+                    }
+                }
+            }
         }
         ShapeKind::ImageNode => {
             painter.rect_filled(r, 2.0, fill);
