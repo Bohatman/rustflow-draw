@@ -335,6 +335,13 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                                     &mut app.autosave_to_drive,
                                     "Auto-Save to Google Drive",
                                 );
+                                if app.inventory.is_admin {
+                                    ui.separator();
+                                    if ui.button("Admin Dashboard").clicked() {
+                                        app.inventory.open_admin_dashboard();
+                                        ui.close_menu();
+                                    }
+                                }
                                 ui.separator();
                                 if ui.button("Sign Out").clicked() {
                                     app.inventory.logout(ctx.clone());

@@ -385,22 +385,31 @@ fn native_custom_symbols_path() -> Option<std::path::PathBuf> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn save_custom_symbols_local(json: &str) {
-    let Some(path) = native_custom_symbols_path() else {
-        return;
-    };
-    let Some(parent) = path.parent() else {
-        return;
-    };
-    if ensure_private_dir(parent).is_err() {
-        return;
-    }
+pub fn now_unix_ms() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save_custom_symbols_local(json: &str) -> Result<(), String> {
+    let path = native_custom_symbols_path()
+        .ok_or_else(|| "Could not determine local storage directory (HOME/APPDATA unset)".to_string())?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Invalid custom symbols storage path".to_string())?;
+    ensure_private_dir(parent)
+        .map_err(|e| format!("Failed to create symbols directory: {e}"))?;
     let tmp_path = parent.join(format!(".custom-symbols-{}.tmp", generate_unique_room_id()));
-    if write_private_new_file(&tmp_path, json.as_bytes()).is_ok() {
-        if std::fs::rename(&tmp_path, &path).is_err() {
-            let _ = std::fs::remove_file(&tmp_path);
-        }
+    write_private_new_file(&tmp_path, json.as_bytes())
+        .map_err(|e| format!("Failed to write custom symbols: {e}"))?;
+    if let Err(e) = std::fs::rename(&tmp_path, &path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("Failed to commit custom symbols file: {e}"));
     }
+    Ok(())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -735,12 +744,40 @@ pub fn clear_local_autosave() {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn save_custom_symbols_local(json: &str) {
-    if let Some(win) = web_sys::window() {
-        if let Ok(Some(storage)) = win.local_storage() {
-            let _ = storage.set_item("bohat_draw_custom_symbols_v1", json);
-        }
+pub fn now_unix_ms() -> u64 {
+    let ms = js_sys::Date::now();
+    if ms.is_finite() && ms >= 0.0 {
+        ms as u64
+    } else {
+        0
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn save_custom_symbols_local(json: &str) -> Result<(), String> {
+    let win = web_sys::window().ok_or_else(|| "Browser window unavailable".to_string())?;
+    let storage = win
+        .local_storage()
+        .map_err(|e| format!("localStorage unavailable: {e:?}"))?
+        .ok_or_else(|| "localStorage is disabled in this browser".to_string())?;
+    storage
+        .set_item("bohat_draw_custom_symbols_v1", json)
+        .map_err(|e| {
+            let msg = e
+                .as_string()
+                .or_else(|| {
+                    js_sys::Reflect::get(&e, &wasm_bindgen::JsValue::from_str("name"))
+                        .ok()
+                        .and_then(|v| v.as_string())
+                })
+                .unwrap_or_else(|| format!("{e:?}"));
+            if msg.contains("QuotaExceeded") || msg.contains("QUOTA_EXCEEDED") {
+                "Browser storage quota exceeded — delete unused symbols or sign in to Google Drive"
+                    .to_string()
+            } else {
+                format!("Browser localStorage write failed: {msg}")
+            }
+        })
 }
 
 #[cfg(target_arch = "wasm32")]

@@ -3,7 +3,7 @@ use crate::{
 };
 use ab_glyph::{Font, FontArc, GlyphId, PxScale, ScaleFont};
 use rustflow_core::{
-    BorderStyle, Camera3D, ColorRgba, EdgeAnimation, EdgeArrowStyle, Node, Point, SceneGraph,
+    BorderStyle, Camera3D, ColorRgba, EdgeAnimation, EdgeArrowStyle, Node, Point, Rect, SceneGraph,
     ShapeKind, Vec3, Viewport,
 };
 use std::sync::OnceLock;
@@ -689,14 +689,67 @@ impl HeadlessFramebuffer {
         let bs = node.style.border_style;
 
         if !node.custom_layers.is_empty() {
+            let has_25d = node.style.depth_25d > 0.5;
             for layer in &node.custom_layers {
+                let z_lift = if has_25d {
+                    layer.z_offset * 0.35 * vp.zoom
+                } else {
+                    0.0
+                };
                 let lx = tl.x + layer.x * w;
-                let ly = tl.y + layer.y * h;
+                let ly = tl.y + layer.y * h - z_lift;
                 let lw = (layer.w * w).max(4.0);
                 let lh = (layer.h * h).max(4.0);
                 let lf = rgba_u8(layer.fill.r, layer.fill.g, layer.fill.b, layer.fill.a * opacity);
-                let ls = rgba_u8(layer.stroke.r, layer.stroke.g, layer.stroke.b, 1.0);
-                let lcr = if matches!(layer.shape, ShapeKind::RoundedRect) { 6.0 * vp.zoom } else { 1.5 };
+                let ls = rgba_u8(
+                    layer.stroke.r,
+                    layer.stroke.g,
+                    layer.stroke.b,
+                    (layer.stroke.a * opacity).clamp(0.0, 1.0),
+                );
+                let sw_f = if layer.stroke_width > 0.1 {
+                    layer.stroke_width
+                } else {
+                    1.6
+                };
+                let lbw = (sw_f * vp.zoom).round().clamp(1.0, 12.0) as i32;
+                let lcr = if matches!(layer.shape, ShapeKind::RoundedRect) {
+                    (6.0 * vp.zoom).min(lw.min(lh) * 0.35)
+                } else {
+                    1.5
+                };
+                let ext_depth = if has_25d {
+                    if layer.depth > 0.5 {
+                        layer.depth * 0.45
+                    } else {
+                        node.style.depth_25d
+                    }
+                } else {
+                    0.0
+                };
+                if ext_depth > 0.5 {
+                    let d = (ext_depth * vp.zoom).clamp(2.0, 28.0);
+                    let side_col = [
+                        (lf[0] as f32 * 0.72).clamp(0.0, 255.0).round() as u8,
+                        (lf[1] as f32 * 0.72).clamp(0.0, 255.0).round() as u8,
+                        (lf[2] as f32 * 0.72).clamp(0.0, 255.0).round() as u8,
+                        lf[3],
+                    ];
+                    let side_bw = ((sw_f * 0.7 * vp.zoom).round() as i32).clamp(1, 10);
+                    self.render_shape_geometry(
+                        &layer.shape,
+                        lx + d * 0.75,
+                        ly + d * 0.55,
+                        lw,
+                        lh,
+                        side_col,
+                        ls,
+                        side_bw,
+                        lcr,
+                        BorderStyle::Solid,
+                        0.0,
+                    );
+                }
                 self.render_shape_geometry(
                     &layer.shape,
                     lx,
@@ -705,7 +758,7 @@ impl HeadlessFramebuffer {
                     lh,
                     lf,
                     ls,
-                    bw,
+                    lbw,
                     lcr,
                     BorderStyle::Solid,
                     0.0,
@@ -3118,14 +3171,17 @@ fn node_3d_height(node: &Node) -> f32 {
     }
 }
 
-fn node_3d_footprint(node: &Node) -> Vec<Point> {
-    let b = node.bounds;
+fn shape_3d_footprint(shape: &ShapeKind, b: Rect) -> Vec<Point> {
     let cx = b.x + b.width * 0.5;
     let cy = b.y + b.height * 0.5;
     let rx = (b.width * 0.5).max(1.0);
     let ry = (b.height * 0.5).max(1.0);
-    match node.shape {
-        ShapeKind::Cylinder | ShapeKind::IsoDatabase | ShapeKind::Ellipse => {
+    match shape {
+        ShapeKind::Cylinder
+        | ShapeKind::IsoDatabase
+        | ShapeKind::Ellipse
+        | ShapeKind::Cloud
+        | ShapeKind::IsoCloud => {
             let segs = 16usize;
             (0..segs)
                 .map(|i| {
@@ -3134,7 +3190,7 @@ fn node_3d_footprint(node: &Node) -> Vec<Point> {
                 })
                 .collect()
         }
-        ShapeKind::Diamond => vec![
+        ShapeKind::Diamond | ShapeKind::GatewayXor | ShapeKind::GatewayParallel => vec![
             Point::new(cx, b.y),
             Point::new(b.right(), cy),
             Point::new(cx, b.bottom()),
@@ -3156,6 +3212,34 @@ fn node_3d_footprint(node: &Node) -> Vec<Point> {
             Point::new(b.right(), b.bottom()),
             Point::new(b.x, b.bottom()),
         ],
+        ShapeKind::Parallelogram => {
+            let sk = b.width * 0.16;
+            vec![
+                Point::new(b.x + sk, b.y),
+                Point::new(b.right(), b.y),
+                Point::new(b.right() - sk, b.bottom()),
+                Point::new(b.x, b.bottom()),
+            ]
+        }
+        ShapeKind::Shield => vec![
+            Point::new(cx, b.y),
+            Point::new(b.right(), b.y + b.height * 0.18),
+            Point::new(b.right() - b.width * 0.12, b.bottom() - b.height * 0.24),
+            Point::new(cx, b.bottom()),
+            Point::new(b.x + b.width * 0.12, b.bottom() - b.height * 0.24),
+            Point::new(b.x, b.y + b.height * 0.18),
+        ],
+        ShapeKind::Document => {
+            let wave = (b.height * 0.14).clamp(4.0, 18.0);
+            vec![
+                Point::new(b.x, b.y),
+                Point::new(b.right(), b.y),
+                Point::new(b.right(), b.bottom() - wave),
+                Point::new(b.x + b.width * 0.72, b.bottom() - wave * 1.4),
+                Point::new(b.x + b.width * 0.3, b.bottom()),
+                Point::new(b.x, b.bottom() - wave * 0.5),
+            ]
+        }
         _ => vec![
             Point::new(b.x, b.y),
             Point::new(b.right(), b.y),
@@ -3163,6 +3247,10 @@ fn node_3d_footprint(node: &Node) -> Vec<Point> {
             Point::new(b.x, b.bottom()),
         ],
     }
+}
+
+fn node_3d_footprint(node: &Node) -> Vec<Point> {
+    shape_3d_footprint(&node.shape, node.bounds)
 }
 
 fn sample_polyline_3d_at(pts: &[Vec3], t: f32) -> Option<Vec3> {
@@ -3330,44 +3418,29 @@ impl HeadlessFramebuffer {
         }
     }
 
-    fn render_node_3d(
+    #[allow(clippy::too_many_arguments)]
+    fn render_extruded_prism_3d(
         &mut self,
-        node: &Node,
+        fp: &[Point],
+        z0: f32,
+        z1: f32,
+        base_fill: ColorRgba,
+        stroke_color: ColorRgba,
+        opacity: f32,
+        stroke_width: f32,
+        draw_border: bool,
         vp: &Viewport,
         cam: Camera3D,
         center: Point,
-        canvas_bg: [u8; 4],
-    ) {
-        let fp = node_3d_footprint(node);
+    ) -> Option<[u8; 4]> {
         if fp.len() < 3 {
-            return;
+            return None;
         }
-        let z0 = node.style.elevation_z.max(0.0);
-        let h = node_3d_height(node);
-        let z1 = z0 + h;
-        let opacity = node.style.opacity.clamp(0.0, 1.0);
-        let base_fill = ColorRgba::new(
-            node.style.fill.r,
-            node.style.fill.g,
-            node.style.fill.b,
-            node.style.fill.a * opacity,
-        );
-        let stroke_u8 = rgba_u8(
-            node.style.stroke.r,
-            node.style.stroke.g,
-            node.style.stroke.b,
-            (node.style.stroke.a * opacity).clamp(0.0, 1.0),
-        );
-
         let mut bot_proj = Vec::with_capacity(fp.len());
         let mut top_proj = Vec::with_capacity(fp.len());
-        for p in &fp {
-            let Some(bp) = cam.project(Vec3::new(p.x, p.y, z0), vp, center) else {
-                return;
-            };
-            let Some(tp) = cam.project(Vec3::new(p.x, p.y, z1), vp, center) else {
-                return;
-            };
+        for p in fp {
+            let bp = cam.project(Vec3::new(p.x, p.y, z0), vp, center)?;
+            let tp = cam.project(Vec3::new(p.x, p.y, z1), vp, center)?;
             bot_proj.push(bp);
             top_proj.push(tp);
         }
@@ -3376,7 +3449,6 @@ impl HeadlessFramebuffer {
         let cx = fp.iter().map(|p| p.x).sum::<f32>() / fp.len() as f32;
         let cy = fp.iter().map(|p| p.y).sum::<f32>() / fp.len() as f32;
 
-        // Collect side quads and sort back-to-front by average depth.
         struct SideQuad {
             pts: [Point; 4],
             depth: f32,
@@ -3408,15 +3480,21 @@ impl HeadlessFramebuffer {
         }
         sides.sort_by(|a, b| a.depth.total_cmp(&b.depth));
 
+        let stroke_u8 = rgba_u8(
+            stroke_color.r,
+            stroke_color.g,
+            stroke_color.b,
+            (stroke_color.a * opacity).clamp(0.0, 1.0),
+        );
         let side_edge_col = rgba_u8(
-            node.style.stroke.r * 0.82,
-            node.style.stroke.g * 0.82,
-            node.style.stroke.b * 0.82,
-            (node.style.stroke.a * opacity * 0.65).clamp(0.0, 1.0),
+            stroke_color.r * 0.82,
+            stroke_color.g * 0.82,
+            stroke_color.b * 0.82,
+            (stroke_color.a * opacity * 0.65).clamp(0.0, 1.0),
         );
         for side in &sides {
             self.fill_polygon(&side.pts, side.color);
-            if !matches!(node.style.border_style, BorderStyle::None) {
+            if draw_border {
                 self.draw_thick_line_aa(side.pts[0], side.pts[1], side_edge_col, 1);
                 self.draw_thick_line_aa(side.pts[1], side.pts[2], side_edge_col, 1);
             }
@@ -3428,17 +3506,116 @@ impl HeadlessFramebuffer {
         let top_u8 = rgba_u8(top_shaded.r, top_shaded.g, top_shaded.b, top_shaded.a);
         self.fill_polygon(&top_pts, top_u8);
 
-        if !matches!(node.style.border_style, BorderStyle::None) {
-            let sw = ((node.style.stroke_width * vp.zoom).round() as i32).clamp(1, 3);
-            let mut closed = top_pts.clone();
-            closed.push(top_pts[0]);
+        if draw_border {
+            let sw = ((stroke_width * vp.zoom).round() as i32).clamp(1, 5);
+            let mut closed = top_pts;
+            closed.push(closed[0]);
             self.draw_polyline_aa(&closed, stroke_u8, sw);
         }
+        Some(top_u8)
+    }
+
+    fn render_node_3d(
+        &mut self,
+        node: &Node,
+        vp: &Viewport,
+        cam: Camera3D,
+        center: Point,
+        canvas_bg: [u8; 4],
+    ) {
+        let fp = node_3d_footprint(node);
+        if fp.len() < 3 {
+            return;
+        }
+        let z0 = node.style.elevation_z.max(0.0);
+        let h = node_3d_height(node);
+        let z1 = z0 + h;
+        let opacity = node.style.opacity.clamp(0.0, 1.0);
+        let base_fill = ColorRgba::new(
+            node.style.fill.r,
+            node.style.fill.g,
+            node.style.fill.b,
+            node.style.fill.a * opacity,
+        );
+        let draw_border = !matches!(node.style.border_style, BorderStyle::None);
+        let hide_outer_shell = !node.custom_layers.is_empty() && node.image_data.is_none();
+
+        let mut top_u8 = rgba_u8(base_fill.r, base_fill.g, base_fill.b, base_fill.a);
+        if !hide_outer_shell {
+            let Some(u8_col) = self.render_extruded_prism_3d(
+                &fp,
+                z0,
+                z1,
+                base_fill,
+                node.style.stroke,
+                opacity,
+                node.style.stroke_width,
+                draw_border,
+                vp,
+                cam,
+                center,
+            ) else {
+                return;
+            };
+            top_u8 = u8_col;
+        }
+
+        // Extrude custom multi-layer symbols as stacked 3D prisms (matching render3d.rs).
+        let mut label_z = z1;
+        if !node.custom_layers.is_empty() {
+            let b = node.bounds;
+            for layer in &node.custom_layers {
+                let lr = Rect::new(
+                    b.x + layer.x * b.width,
+                    b.y + layer.y * b.height,
+                    (layer.w * b.width).max(4.0),
+                    (layer.h * b.height).max(4.0),
+                );
+                let lz0 = z0 + layer.z_offset;
+                let lh = if layer.depth > 0.5 {
+                    layer.depth
+                } else {
+                    (h * 0.5).max(10.0)
+                };
+                let lz1 = lz0 + lh;
+                label_z = label_z.max(lz1);
+                let l_fp = shape_3d_footprint(&layer.shape, lr);
+                let l_fill = ColorRgba::new(
+                    layer.fill.r,
+                    layer.fill.g,
+                    layer.fill.b,
+                    layer.fill.a * opacity,
+                );
+                let l_sw = if layer.stroke_width > 0.1 {
+                    layer.stroke_width
+                } else {
+                    1.4
+                };
+                if let Some(layer_top_col) = self.render_extruded_prism_3d(
+                    &l_fp,
+                    lz0,
+                    lz1,
+                    l_fill,
+                    layer.stroke,
+                    opacity,
+                    l_sw,
+                    true,
+                    vp,
+                    cam,
+                    center,
+                ) {
+                    top_u8 = layer_top_col;
+                }
+            }
+        }
+
+        let cx = fp.iter().map(|p| p.x).sum::<f32>() / fp.len() as f32;
+        let cy = fp.iter().map(|p| p.y).sum::<f32>() / fp.len() as f32;
 
         // Node title centered on projected top face.
         if !node.title.trim().is_empty() {
             if let Some((label_pos, _, scale)) =
-                cam.project(Vec3::new(cx, cy, z1 + 0.5), vp, center)
+                cam.project(Vec3::new(cx, cy, label_z + 0.5), vp, center)
             {
                 let font_px = (node.text_style.font_size * scale * 0.88).clamp(8.0, 26.0);
                 let top_bg = alpha_blend_over(top_u8, canvas_bg);
@@ -3795,6 +3972,87 @@ mod tests {
         assert!(
             fb_3d.pixel_diff_ratio(&fb_2d_ref) > 0.02,
             "3D render should differ visually from flat 2D render"
+        );
+    }
+
+    #[test]
+    fn custom_layers_raster_differs_from_plain_node_in_2d_25d_and_3d() {
+        use rustflow_core::SymbolLayer;
+
+        let vp = Viewport::new(320.0, 240.0);
+        let bg = [248, 250, 252, 255];
+
+        let mut plain_scene = SceneGraph::new();
+        let plain = Node::new_react_flow_card(1, "Node", Rect::new(60.0, 50.0, 140.0, 100.0));
+        plain_scene.insert_node(plain);
+
+        let mut layered_scene = SceneGraph::new();
+        let mut layered = Node::new_react_flow_card(1, "Node", Rect::new(60.0, 50.0, 140.0, 100.0));
+        layered.custom_layers = vec![
+            SymbolLayer {
+                shape: ShapeKind::Hexagon,
+                x: 0.05,
+                y: 0.10,
+                w: 0.90,
+                h: 0.80,
+                fill: ColorRgba::new(0.20, 0.50, 0.95, 1.0),
+                stroke: ColorRgba::new(0.05, 0.15, 0.45, 1.0),
+                z_offset: 0.0,
+                depth: 14.0,
+                stroke_width: 2.5,
+            },
+            SymbolLayer {
+                shape: ShapeKind::Shield,
+                x: 0.25,
+                y: 0.20,
+                w: 0.50,
+                h: 0.60,
+                fill: ColorRgba::new(0.95, 0.35, 0.25, 1.0),
+                stroke: ColorRgba::new(0.40, 0.05, 0.05, 1.0),
+                z_offset: 18.0,
+                depth: 16.0,
+                stroke_width: 3.0,
+            },
+        ];
+        layered_scene.insert_node(layered.clone());
+
+        // 2D parity check
+        let mut fb_plain_2d = HeadlessFramebuffer::new(320, 240, bg);
+        fb_plain_2d.render_scene_with_bg(&plain_scene, &vp, 0.0, ExportBgStyle::None);
+        let mut fb_layer_2d = HeadlessFramebuffer::new(320, 240, bg);
+        fb_layer_2d.render_scene_with_bg(&layered_scene, &vp, 0.0, ExportBgStyle::None);
+        assert!(
+            fb_layer_2d.pixel_diff_ratio(&fb_plain_2d) > 0.01,
+            "layered 2D raster should differ from no-layer node"
+        );
+
+        // 2.5D extrusion + z_offset lift check
+        let mut layered_25d_scene = SceneGraph::new();
+        let mut layered_25d = layered.clone();
+        layered_25d.style.depth_25d = 12.0;
+        layered_25d_scene.insert_node(layered_25d);
+        let mut fb_layer_25d = HeadlessFramebuffer::new(320, 240, bg);
+        fb_layer_25d.render_scene_with_bg(&layered_25d_scene, &vp, 0.0, ExportBgStyle::None);
+        assert!(
+            fb_layer_25d.pixel_diff_ratio(&fb_layer_2d) > 0.005,
+            "2.5D depth + z_offset lift should change layered raster output"
+        );
+
+        // 3D extrusion check
+        let mut cam = Camera3D::default();
+        cam.reset_perspective();
+        cam.blend = 1.0;
+        let cfg_3d = RasterExportConfig {
+            bg_style: ExportBgStyle::None,
+            camera_3d: Some(cam),
+        };
+        let mut fb_plain_3d = HeadlessFramebuffer::new(320, 240, bg);
+        fb_plain_3d.render_scene_with_config(&plain_scene, &vp, 0.0, &cfg_3d);
+        let mut fb_layer_3d = HeadlessFramebuffer::new(320, 240, bg);
+        fb_layer_3d.render_scene_with_config(&layered_scene, &vp, 0.0, &cfg_3d);
+        assert!(
+            fb_layer_3d.pixel_diff_ratio(&fb_plain_3d) > 0.01,
+            "layered 3D raster should differ from no-layer node"
         );
     }
 }

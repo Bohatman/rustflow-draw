@@ -143,13 +143,33 @@ pub(super) fn effective_node_height_3d(node: &Node) -> f32 {
     }
 }
 
+pub(super) fn effective_layer_depth_3d(layer: &rustflow_core::SymbolLayer, base_h: f32) -> f32 {
+    if layer.depth > 0.5 {
+        layer.depth
+    } else {
+        (base_h * 0.5).max(10.0)
+    }
+}
+
+/// True top height of a node in 3D space, accounting for extruded custom layers
+/// that may rise above the node's base height via `z_offset + depth`.
+pub(super) fn effective_node_top_height_3d(node: &Node) -> f32 {
+    let base_h = effective_node_height_3d(node);
+    let mut top = base_h;
+    for layer in &node.custom_layers {
+        let lh = effective_layer_depth_3d(layer, base_h);
+        top = top.max(layer.z_offset + lh);
+    }
+    top
+}
+
 pub(super) fn node_z_handle_screen_pos(
     canvas_rect: EguiRect,
     app: &BohatDrawApp,
     node: &Node,
 ) -> Option<Pos2> {
     let c = node_3d_body_rect(node).center();
-    let h = effective_node_height_3d(node) * app.camera_3d.blend;
+    let h = effective_node_top_height_3d(node) * app.camera_3d.blend;
     let z = node.style.elevation_z * app.camera_3d.blend + h + 22.0;
     project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z)).map(|(p, _, _)| p)
 }
@@ -185,7 +205,7 @@ pub(super) fn node_title_screen_pos_3d(
 ) -> Option<(Pos2, f32)> {
     let blend = app.camera_3d.blend.clamp(0.0, 1.0);
     let z0 = node.style.elevation_z.max(0.0) * blend;
-    let z_top = z0 + effective_node_height_3d(node) * blend;
+    let z_top = z0 + effective_node_top_height_3d(node) * blend;
     if node.icon.is_some() {
         let b = node.bounds;
         let (lbl_c, _, scale) = project_3d(canvas_rect, app, Vec3::new(b.center().x, b.bottom() - 4.0, z0))?;
@@ -206,7 +226,10 @@ pub(super) fn node_top_screen_bounds_3d(
     node: &Node,
 ) -> Option<(EguiRect, Pos2, f32)> {
     let blend = app.camera_3d.blend.clamp(0.0, 1.0);
-    let z_top = (node.style.elevation_z.max(0.0) + effective_node_height_3d(node)) * blend;
+    let base_z = node.style.elevation_z.max(0.0);
+    let base_h = effective_node_height_3d(node);
+    let top_h = effective_node_top_height_3d(node);
+    let z_top = (base_z + top_h) * blend;
     let footprint = node_footprint_points(node);
     let mut min_x = f32::INFINITY;
     let mut min_y = f32::INFINITY;
@@ -221,6 +244,29 @@ pub(super) fn node_top_screen_bounds_3d(
         max_y = max_y.max(sp.y);
         if top_right.is_none_or(|tr| (sp.x - sp.y) > (tr.x - tr.y)) {
             top_right = Some(sp);
+        }
+    }
+    if !node.custom_layers.is_empty() {
+        let b = node.bounds;
+        for layer in &node.custom_layers {
+            let lr = rustflow_core::Rect::new(
+                b.x + layer.x * b.width,
+                b.y + layer.y * b.height,
+                (layer.w * b.width).max(4.0),
+                (layer.h * b.height).max(4.0),
+            );
+            let lz1 = (base_z + layer.z_offset + effective_layer_depth_3d(layer, base_h)) * blend;
+            for &p in &shape_footprint_points(&layer.shape, lr) {
+                if let Some((sp, _, _)) = project_3d(canvas_rect, app, Vec3::new(p.x, p.y, lz1)) {
+                    min_x = min_x.min(sp.x);
+                    min_y = min_y.min(sp.y);
+                    max_x = max_x.max(sp.x);
+                    max_y = max_y.max(sp.y);
+                    if top_right.is_none_or(|tr| (sp.x - sp.y) > (tr.x - tr.y)) {
+                        top_right = Some(sp);
+                    }
+                }
+            }
         }
     }
     if !min_x.is_finite() {
@@ -515,7 +561,7 @@ pub(super) fn hit_test_node_3d(
             continue;
         }
         let c = node.bounds.center();
-        let z_mid = (node.style.elevation_z + effective_node_height_3d(node) * 0.5) * blend;
+        let z_mid = (node.style.elevation_z + effective_node_top_height_3d(node) * 0.5) * blend;
         if let Some((_, depth, _)) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z_mid)) {
             let is_sec = node.is_section || matches!(node.shape, ShapeKind::Section);
             candidates.push((idx, is_sec, depth, node.z_index, node.id));
@@ -531,10 +577,73 @@ pub(super) fn hit_test_node_3d(
 
     for (idx, _, _, _, nid) in candidates {
         let node = &app.bridge.scene.nodes()[idx];
-        let footprint = node_footprint_points(node);
+        let base_h = effective_node_height_3d(node);
         let z0 = node.style.elevation_z * blend;
-        let z1 = z0 + effective_node_height_3d(node) * blend;
+        let z1 = z0 + base_h * blend;
 
+        // 1. Test extruded custom layers (may rise above base height via z_offset + depth)
+        if !node.custom_layers.is_empty() {
+            let b = node.bounds;
+            for layer in &node.custom_layers {
+                let lr = rustflow_core::Rect::new(
+                    b.x + layer.x * b.width,
+                    b.y + layer.y * b.height,
+                    (layer.w * b.width).max(4.0),
+                    (layer.h * b.height).max(4.0),
+                );
+                let lz0 = z0 + layer.z_offset * blend;
+                let lz1 = lz0 + effective_layer_depth_3d(layer, base_h) * blend;
+                let l_foot = shape_footprint_points(&layer.shape, lr);
+                let mut l_bot = Vec::with_capacity(l_foot.len());
+                let mut l_top = Vec::with_capacity(l_foot.len());
+                let mut ok = true;
+                for &p in &l_foot {
+                    if let (Some((bp, _, _)), Some((tp, _, _))) = (
+                        project_3d(canvas_rect, app, Vec3::new(p.x, p.y, lz0)),
+                        project_3d(canvas_rect, app, Vec3::new(p.x, p.y, lz1)),
+                    ) {
+                        l_bot.push(bp);
+                        l_top.push(tp);
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if !ok || l_top.len() < 3 {
+                    continue;
+                }
+                if point_in_polygon(screen_pos, &l_top) {
+                    return Some(nid);
+                }
+                let ln = l_foot.len();
+                for i in 0..ln {
+                    let j = (i + 1) % ln;
+                    let quad = [l_bot[i], l_bot[j], l_top[j], l_top[i]];
+                    if point_in_polygon(screen_pos, &quad) {
+                        return Some(nid);
+                    }
+                }
+            }
+        }
+
+        // 2. Test projected image top face (covers full node.bounds at z1 + 0.5)
+        if node.image_data.is_some() || app.image_textures.contains_key(&node.id) {
+            let b = node.bounds;
+            if let (Some((p_tl, _, _)), Some((p_tr, _, _)), Some((p_br, _, _)), Some((p_bl, _, _))) = (
+                project_3d(canvas_rect, app, Vec3::new(b.x, b.y, z1 + 0.5)),
+                project_3d(canvas_rect, app, Vec3::new(b.right(), b.y, z1 + 0.5)),
+                project_3d(canvas_rect, app, Vec3::new(b.right(), b.bottom(), z1 + 0.5)),
+                project_3d(canvas_rect, app, Vec3::new(b.x, b.bottom(), z1 + 0.5)),
+            ) {
+                let img_quad = [p_tl, p_tr, p_br, p_bl];
+                if point_in_polygon(screen_pos, &img_quad) {
+                    return Some(nid);
+                }
+            }
+        }
+
+        // 3. Test base prism top face and side quads
+        let footprint = node_footprint_points(node);
         let mut bot_s = Vec::with_capacity(footprint.len());
         let mut top_s = Vec::with_capacity(footprint.len());
         let mut all_ok = true;
@@ -1591,16 +1700,6 @@ fn draw_node_3d(
         _ => {}
     }
 
-    // Selection glow ring on top face
-    if is_selected {
-        let mut closed = top_s.clone();
-        closed.push(top_s[0]);
-        painter.add(Shape::line(
-            closed,
-            Stroke::new(4.0_f32, Color32::from_rgba_unmultiplied(59, 130, 246, 75)),
-        ));
-    }
-
     // 2b. Uploaded image texture projected cleanly onto the 3D top face (ImageNode or Custom Image Symbol)
     if let Some(tex) = app.image_textures.get(&node.id) {
         let b = node.bounds;
@@ -1624,6 +1723,7 @@ fn draw_node_3d(
     }
 
     // 2c. Custom multi-layer symbols extruded as stacked 3D prisms on top of the node
+    let base_h_unblended = effective_node_height_3d(node);
     if !node.custom_layers.is_empty() {
         let b = node.bounds;
         for layer in &node.custom_layers {
@@ -1634,7 +1734,7 @@ fn draw_node_3d(
                 (layer.h * b.height).max(4.0),
             );
             let lz0 = z0 + layer.z_offset * blend;
-            let lh = (if layer.depth > 0.5 { layer.depth } else { (h * 0.5).max(10.0) }) * blend;
+            let lh = effective_layer_depth_3d(layer, base_h_unblended) * blend;
             let lz1 = lz0 + lh;
             let l_foot = shape_footprint_points(&layer.shape, lr);
             let mut l_bot = Vec::with_capacity(l_foot.len());
@@ -1677,6 +1777,29 @@ fn draw_node_3d(
             let top_shaded = Camera3D::shade_face(layer.fill, Vec3::new(0.0, 0.0, 1.0));
             let top_col = color_with_opacity(top_shaded, node.style.opacity);
             painter.add(Shape::convex_polygon(l_top, top_col, Stroke::new(l_stroke_w, l_stroke_c)));
+        }
+    }
+
+    // Selection glow ring at the true top z (accounting for extruded custom layers)
+    let z_top_true = z0 + effective_node_top_height_3d(node) * blend;
+    if is_selected {
+        let mut glow_ring = if (z_top_true - z1).abs() > 0.25 {
+            let mut pts = Vec::with_capacity(footprint.len() + 1);
+            for &p in &footprint {
+                if let Some((sp, _, _)) = project_3d(canvas_rect, app, Vec3::new(p.x, p.y, z_top_true)) {
+                    pts.push(sp);
+                }
+            }
+            pts
+        } else {
+            top_s.clone()
+        };
+        if glow_ring.len() >= 3 {
+            glow_ring.push(glow_ring[0]);
+            painter.add(Shape::line(
+                glow_ring,
+                Stroke::new(4.0_f32, Color32::from_rgba_unmultiplied(59, 130, 246, 75)),
+            ));
         }
     }
 
@@ -1782,7 +1905,10 @@ fn draw_node_3d(
                     .is_some_and(|(id, _, _)| id == node.id);
                 let is_hovering_handle = pointer_pos.is_some_and(|p| p.distance(handle_pos) <= 13.0);
 
-                painter.line_segment([top_c, handle_pos], Stroke::new(2.0_f32, cyan));
+                let stem_base = project_3d(canvas_rect, app, Vec3::new(body_c.x, body_c.y, z_top_true))
+                    .map(|(p, _, _)| p)
+                    .unwrap_or(top_c);
+                painter.line_segment([stem_base, handle_pos], Stroke::new(2.0_f32, cyan));
                 let r = if is_dragging_this || is_hovering_handle {
                     10.5_f32
                 } else {

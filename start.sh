@@ -29,4 +29,5 @@ if [[ ! -x "${BIN}" ]]; then
   cargo build --release --offline --locked -p rustflow-studio --manifest-path "${ROOT_DIR}/Cargo.toml"
 fi
 
+ulimit -n 65536 2>/dev/null || true
 exec "${BIN}" --server

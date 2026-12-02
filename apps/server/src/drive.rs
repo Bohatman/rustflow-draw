@@ -58,8 +58,25 @@ fn invalid_id_response() -> Response {
         .into_response()
 }
 
-fn drive_err_response(status: reqwest::StatusCode, context: &str, body: &str) -> Response {
+fn record_drive_error(state: &AppState, level: &'static str, msg: impl Into<String>) {
+    state
+        .drive_errors_total
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    state.log_event(level, msg);
+}
+
+fn drive_err_response(
+    state: &AppState,
+    status: reqwest::StatusCode,
+    context: &str,
+    body: &str,
+) -> Response {
     eprintln!("[drive] {context} ({status}): {body}");
+    record_drive_error(
+        state,
+        if status.is_server_error() { "error" } else { "warn" },
+        format!("Drive error: {context} (HTTP {})", status.as_u16()),
+    );
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
         return (
             StatusCode::FORBIDDEN,
@@ -76,8 +93,13 @@ fn drive_err_response(status: reqwest::StatusCode, context: &str, body: &str) ->
         .into_response()
 }
 
-fn drive_net_err_response(context: &str, err: impl std::fmt::Display) -> Response {
+fn drive_net_err_response(
+    state: &AppState,
+    context: &str,
+    err: impl std::fmt::Display,
+) -> Response {
     eprintln!("[drive] {context}: {err}");
+    record_drive_error(state, "error", format!("Drive network error: {context}"));
     (
         StatusCode::BAD_GATEWAY,
         Json(serde_json::json!({ "error": context })),
@@ -252,11 +274,12 @@ pub async fn drive_list(
     let root_id = match ensure_root_folder(&state, &tok, &sess).await {
         Ok(id) => id,
         Err(err) => {
+            record_drive_error(&state, "error", format!("Drive root folder error: {err}"));
             return (
                 StatusCode::BAD_GATEWAY,
                 Json(serde_json::json!({ "error": err })),
             )
-                .into_response()
+                .into_response();
         }
     };
     let current_id = query
@@ -284,9 +307,9 @@ pub async fn drive_list(
         Ok(r) => {
             let st = r.status();
             let txt = read_error_body_bounded(r).await;
-            return drive_err_response(st, "Drive list failed", &txt);
+            return drive_err_response(&state, st, "Drive list failed", &txt);
         }
-        Err(e) => return drive_net_err_response("Failed to list Google Drive items", e),
+        Err(e) => return drive_net_err_response(&state, "Failed to list Google Drive items", e),
     };
     let parsed = match parse_json_bounded::<DriveFilesList>(
         resp,
@@ -297,11 +320,12 @@ pub async fn drive_list(
     {
         Ok(l) => l,
         Err(msg) => {
+            record_drive_error(&state, "error", msg.clone());
             return (
                 StatusCode::BAD_GATEWAY,
                 Json(serde_json::json!({ "error": msg })),
             )
-                .into_response()
+                .into_response();
         }
     };
 
@@ -372,9 +396,9 @@ pub async fn drive_browse_folders(
         Ok(r) => {
             let st = r.status();
             let txt = read_error_body_bounded(r).await;
-            return drive_err_response(st, "Browse folders failed", &txt);
+            return drive_err_response(&state, st, "Browse folders failed", &txt);
         }
-        Err(e) => return drive_net_err_response("Failed to browse Google Drive folders", e),
+        Err(e) => return drive_net_err_response(&state, "Failed to browse Google Drive folders", e),
     };
     let parsed = match parse_json_bounded::<DriveFilesList>(
         resp,
@@ -385,11 +409,12 @@ pub async fn drive_browse_folders(
     {
         Ok(l) => l,
         Err(msg) => {
+            record_drive_error(&state, "error", msg.clone());
             return (
                 StatusCode::BAD_GATEWAY,
                 Json(serde_json::json!({ "error": msg })),
             )
-                .into_response()
+                .into_response();
         }
     };
     let folders: Vec<DriveItem> = parsed
@@ -455,11 +480,14 @@ pub async fn drive_set_root(
             "root_folder_name": ROOT_FOLDER_NAME,
         }))
         .into_response(),
-        Err(err) => (
-            StatusCode::BAD_GATEWAY,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
+        Err(err) => {
+            record_drive_error(&state, "error", format!("Drive reset root error: {err}"));
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response()
+        }
     }
 }
 
@@ -489,11 +517,12 @@ pub async fn drive_create_folder(
         None => match ensure_root_folder(&state, &tok, &sess).await {
             Ok(id) => id,
             Err(err) => {
+                record_drive_error(&state, "error", format!("Drive create folder root error: {err}"));
                 return (
                     StatusCode::BAD_GATEWAY,
                     Json(serde_json::json!({ "error": err })),
                 )
-                    .into_response()
+                    .into_response();
             }
         },
     };
@@ -514,9 +543,9 @@ pub async fn drive_create_folder(
         Ok(r) => {
             let st = r.status();
             let txt = read_error_body_bounded(r).await;
-            return drive_err_response(st, "Create folder failed", &txt);
+            return drive_err_response(&state, st, "Create folder failed", &txt);
         }
-        Err(e) => return drive_net_err_response("Failed to create folder in Google Drive", e),
+        Err(e) => return drive_net_err_response(&state, "Failed to create folder in Google Drive", e),
     };
     match parse_json_bounded::<DriveFileObj>(
         resp,
@@ -534,11 +563,14 @@ pub async fn drive_create_folder(
             size_bytes: None,
         })
         .into_response(),
-        Err(msg) => (
-            StatusCode::BAD_GATEWAY,
-            Json(serde_json::json!({ "error": msg })),
-        )
-            .into_response(),
+        Err(msg) => {
+            record_drive_error(&state, "error", msg.clone());
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": msg })),
+            )
+                .into_response()
+        }
     }
 }
 
@@ -580,11 +612,12 @@ pub async fn drive_save_diagram(
         None => match ensure_root_folder(&state, &tok, &sess).await {
             Ok(id) => id,
             Err(err) => {
+                record_drive_error(&state, "error", format!("Drive save root error: {err}"));
                 return (
                     StatusCode::BAD_GATEWAY,
                     Json(serde_json::json!({ "error": err })),
                 )
-                    .into_response()
+                    .into_response();
             }
         },
     };
@@ -638,9 +671,9 @@ pub async fn drive_save_diagram(
         Ok(r) => {
             let st = r.status();
             let txt = read_error_body_bounded(r).await;
-            return drive_err_response(st, "Save diagram failed", &txt);
+            return drive_err_response(&state, st, "Save diagram failed", &txt);
         }
-        Err(e) => return drive_net_err_response("Failed to save diagram to Google Drive", e),
+        Err(e) => return drive_net_err_response(&state, "Failed to save diagram to Google Drive", e),
     };
 
     match parse_json_bounded::<DriveFileObj>(
@@ -650,20 +683,28 @@ pub async fn drive_save_diagram(
     )
     .await
     {
-        Ok(f) => Json(DriveSaveDiagramResp {
-            id: f.id,
-            name: f.name,
-            parent_folder_id: f
-                .parents
-                .and_then(|p| p.into_iter().next())
-                .unwrap_or(parent_id),
-        })
-        .into_response(),
-        Err(msg) => (
-            StatusCode::BAD_GATEWAY,
-            Json(serde_json::json!({ "error": msg })),
-        )
-            .into_response(),
+        Ok(f) => {
+            state
+                .drive_saves_total
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Json(DriveSaveDiagramResp {
+                id: f.id,
+                name: f.name,
+                parent_folder_id: f
+                    .parents
+                    .and_then(|p| p.into_iter().next())
+                    .unwrap_or(parent_id),
+            })
+            .into_response()
+        }
+        Err(msg) => {
+            record_drive_error(&state, "error", msg.clone());
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": msg })),
+            )
+                .into_response()
+        }
     }
 }
 
@@ -701,20 +742,21 @@ pub async fn drive_load_diagram(
             {
                 Ok(m) => m,
                 Err(msg) => {
+                    record_drive_error(&state, "error", msg.clone());
                     return (
                         StatusCode::BAD_GATEWAY,
                         Json(serde_json::json!({ "error": msg })),
                     )
-                        .into_response()
+                        .into_response();
                 }
             }
         }
         Ok(r) => {
             let st = r.status();
             let txt = read_error_body_bounded(r).await;
-            return drive_err_response(st, "Load diagram metadata failed", &txt);
+            return drive_err_response(&state, st, "Load diagram metadata failed", &txt);
         }
-        Err(e) => return drive_net_err_response("Failed to load diagram metadata", e),
+        Err(e) => return drive_net_err_response(&state, "Failed to load diagram metadata", e),
     };
 
     if meta
@@ -753,16 +795,26 @@ pub async fn drive_load_diagram(
                         .into_response();
                 }
                 Err(ReadBoundedError::Network(e)) => {
-                    return drive_net_err_response("Failed to download diagram from Google Drive", e);
+                    return drive_net_err_response(
+                        &state,
+                        "Failed to download diagram from Google Drive",
+                        e,
+                    );
                 }
             }
         }
         Ok(r) => {
             let st = r.status();
             let txt = read_error_body_bounded(r).await;
-            return drive_err_response(st, "Download diagram failed", &txt);
+            return drive_err_response(&state, st, "Download diagram failed", &txt);
         }
-        Err(e) => return drive_net_err_response("Failed to download diagram from Google Drive", e),
+        Err(e) => {
+            return drive_net_err_response(
+                &state,
+                "Failed to download diagram from Google Drive",
+                e,
+            )
+        }
     };
 
     Json(DriveLoadDiagramResp {
@@ -825,9 +877,9 @@ pub async fn drive_update_item(
         Ok(r) => {
             let st = r.status();
             let txt = read_error_body_bounded(r).await;
-            return drive_err_response(st, "Update item failed", &txt);
+            return drive_err_response(&state, st, "Update item failed", &txt);
         }
-        Err(e) => return drive_net_err_response("Failed to update Google Drive item", e),
+        Err(e) => return drive_net_err_response(&state, "Failed to update Google Drive item", e),
     };
     match parse_json_bounded::<DriveFileObj>(
         resp,
@@ -845,11 +897,14 @@ pub async fn drive_update_item(
             size_bytes: None,
         })
         .into_response(),
-        Err(msg) => (
-            StatusCode::BAD_GATEWAY,
-            Json(serde_json::json!({ "error": msg })),
-        )
-            .into_response(),
+        Err(msg) => {
+            record_drive_error(&state, "error", msg.clone());
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": msg })),
+            )
+                .into_response()
+        }
     }
 }
 
@@ -884,8 +939,8 @@ pub async fn drive_delete_item(
         Ok(r) => {
             let st = r.status();
             let txt = read_error_body_bounded(r).await;
-            drive_err_response(st, "Delete item failed", &txt)
+            drive_err_response(&state, st, "Delete item failed", &txt)
         }
-        Err(e) => drive_net_err_response("Failed to delete Google Drive item", e),
+        Err(e) => drive_net_err_response(&state, "Failed to delete Google Drive item", e),
     }
 }

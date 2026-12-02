@@ -131,7 +131,7 @@ impl CollabClient {
                                         "{winner_name} won ownership ({challenger_taps} vs {defender_taps})"
                                     ));
                                 }
-                                ServerMsg::Snapshot { .. } => {}
+                                ServerMsg::Snapshot { .. } | ServerMsg::Notice { .. } => {}
                             }
                             incoming.push(msg);
                         }

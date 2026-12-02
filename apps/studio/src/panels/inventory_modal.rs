@@ -410,6 +410,27 @@ pub fn render_inventory_modals(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                     );
                                     ui.label(RichText::new(&u.name).size(11.0).strong().color(text_primary));
                                     ui.label(RichText::new(&u.email).size(9.5).color(text_muted));
+                                    if app.inventory.is_admin {
+                                        ui.add_space(6.0);
+                                        if ui
+                                            .add_sized(
+                                                [sidebar_w - 22.0, 24.0],
+                                                egui::Button::new(
+                                                    RichText::new("Admin Dashboard")
+                                                        .size(11.0)
+                                                        .strong()
+                                                        .color(Color32::WHITE),
+                                                )
+                                                .fill(accent_blue)
+                                                .corner_radius(6)
+                                                .stroke(Stroke::NONE),
+                                            )
+                                            .on_hover_text("Open Admin Dashboard")
+                                            .clicked()
+                                        {
+                                            app.inventory.open_admin_dashboard();
+                                        }
+                                    }
                                 }
                             });
                         });

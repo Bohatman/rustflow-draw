@@ -109,6 +109,9 @@ pub enum ServerMsg {
         challenger_taps: u32,
         defender_taps: u32,
     },
+    Notice {
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,6 +234,13 @@ mod tests {
         let sraw = serde_json::to_string(&srv).unwrap();
         let sparsed: ServerMsg = serde_json::from_str(&sraw).unwrap();
         assert_eq!(srv, sparsed);
+
+        let notice = ServerMsg::Notice {
+            message: "Snapshot too large".into(),
+        };
+        let nraw = serde_json::to_string(&notice).unwrap();
+        let nparsed: ServerMsg = serde_json::from_str(&nraw).unwrap();
+        assert_eq!(notice, nparsed);
     }
 
     #[test]

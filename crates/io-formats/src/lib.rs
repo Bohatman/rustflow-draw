@@ -913,6 +913,164 @@ pub fn import_drawio_xml(xml: &str) -> Result<SceneGraph, FormatError> {
     Ok(scene)
 }
 
+/// Sniff verified raster image MIME type strictly from magic bytes.
+/// Only PNG, JPEG, and WebP are permitted (never `image/svg+xml`).
+fn sniff_safe_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 8 && bytes[0..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] {
+        Some("image/png")
+    } else if bytes.len() >= 3 && bytes[0..3] == [0xFF, 0xD8, 0xFF] {
+        Some("image/jpeg")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_svg_layer_shape(
+    svg: &mut String,
+    shape: &ShapeKind,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    fill_hex: &str,
+    fill_opacity: f32,
+    stroke_hex: &str,
+    stroke_opacity: f32,
+    stroke_width: f32,
+    class_name: &str,
+) {
+    let x2 = x + w;
+    let y2 = y + h;
+    let cx = x + w * 0.5;
+    let cy = y + h * 0.5;
+    let attrs = format!(
+        "class=\"{class_name}\" fill=\"{fill_hex}\" fill-opacity=\"{fill_opacity:.2}\" stroke=\"{stroke_hex}\" stroke-opacity=\"{stroke_opacity:.2}\" stroke-width=\"{stroke_width:.2}\""
+    );
+    match shape {
+        ShapeKind::Ellipse | ShapeKind::TimerEvent => {
+            svg.push_str(&format!(
+                "    <ellipse cx=\"{:.2}\" cy=\"{:.2}\" rx=\"{:.2}\" ry=\"{:.2}\" {attrs}/>\n",
+                cx,
+                cy,
+                w * 0.5,
+                h * 0.5
+            ));
+        }
+        ShapeKind::Diamond | ShapeKind::GatewayXor | ShapeKind::GatewayParallel => {
+            svg.push_str(&format!(
+                "    <polygon points=\"{:.2},{:.2} {:.2},{:.2} {:.2},{:.2} {:.2},{:.2}\" {attrs}/>\n",
+                cx, y, x2, cy, cx, y2, x, cy
+            ));
+        }
+        ShapeKind::Hexagon => {
+            let inset = w * 0.18;
+            svg.push_str(&format!(
+                "    <polygon points=\"{:.2},{:.2} {:.2},{:.2} {:.2},{:.2} {:.2},{:.2} {:.2},{:.2} {:.2},{:.2}\" {attrs}/>\n",
+                x + inset, y, x2 - inset, y, x2, cy, x2 - inset, y2, x + inset, y2, x, cy
+            ));
+        }
+        ShapeKind::Triangle => {
+            svg.push_str(&format!(
+                "    <polygon points=\"{:.2},{:.2} {:.2},{:.2} {:.2},{:.2}\" {attrs}/>\n",
+                cx, y, x2, y2, x, y2
+            ));
+        }
+        ShapeKind::Parallelogram => {
+            let sk = w * 0.16;
+            svg.push_str(&format!(
+                "    <polygon points=\"{:.2},{:.2} {:.2},{:.2} {:.2},{:.2} {:.2},{:.2}\" {attrs}/>\n",
+                x + sk, y, x2, y, x2 - sk, y2, x, y2
+            ));
+        }
+        ShapeKind::Shield => {
+            svg.push_str(&format!(
+                "    <polygon points=\"{:.2},{:.2} {:.2},{:.2} {:.2},{:.2} {:.2},{:.2} {:.2},{:.2} {:.2},{:.2}\" {attrs}/>\n",
+                cx, y,
+                x2, y + h * 0.18,
+                x2 - w * 0.12, y2 - h * 0.24,
+                cx, y2,
+                x + w * 0.12, y2 - h * 0.24,
+                x, y + h * 0.18
+            ));
+        }
+        ShapeKind::Document => {
+            let wave = (h * 0.14).clamp(4.0, 18.0);
+            svg.push_str(&format!(
+                "    <path d=\"M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Q {:.2} {:.2} {:.2} {:.2} Q {:.2} {:.2} {:.2} {:.2} Z\" {attrs}/>\n",
+                x, y,
+                x2, y,
+                x2, y2 - wave,
+                x + w * 0.72, y2 - wave * 1.6,
+                cx, y2 - wave * 0.5,
+                x + w * 0.25, y2 + wave * 0.4,
+                x, y2 - wave * 0.5
+            ));
+        }
+        ShapeKind::Cylinder | ShapeKind::IsoDatabase => {
+            let ry = (h * 0.14).clamp(4.0, 16.0);
+            let rx = w * 0.5;
+            svg.push_str(&format!(
+                "    <path d=\"M {:.2} {:.2} A {:.2} {:.2} 0 0 1 {:.2} {:.2} L {:.2} {:.2} A {:.2} {:.2} 0 0 1 {:.2} {:.2} Z\" {attrs}/>\n",
+                x, y + ry,
+                rx, ry,
+                x2, y + ry,
+                x2, y2 - ry,
+                rx, ry,
+                x, y2 - ry
+            ));
+        }
+        ShapeKind::Cloud | ShapeKind::IsoCloud => {
+            svg.push_str(&format!(
+                "    <path d=\"M {:.2} {:.2} C {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} C {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} C {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} Z\" {attrs}/>\n",
+                x + w * 0.25, y2 - h * 0.16,
+                x, y2 - h * 0.16, x, y + h * 0.36, x + w * 0.26, y + h * 0.36,
+                x + w * 0.32, y, x + w * 0.68, y, x + w * 0.74, y + h * 0.34,
+                x2, y + h * 0.34, x2, y2 - h * 0.16, x + w * 0.75, y2 - h * 0.16
+            ));
+        }
+        ShapeKind::RoundedRect => {
+            let rx = 6.0_f32.min(w.min(h) * 0.35);
+            svg.push_str(&format!(
+                "    <rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{:.2}\" {attrs}/>\n",
+                x, y, w, h, rx
+            ));
+        }
+        _ => {
+            svg.push_str(&format!(
+                "    <rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"1.50\" {attrs}/>\n",
+                x, y, w, h
+            ));
+        }
+    }
+}
+
 /// Export a `SceneGraph` to animated SVG with embedded CSS `@keyframes` and `<animateMotion>`.
 pub fn export_animated_svg(scene: &SceneGraph) -> String {
     let bounds = scene
@@ -951,18 +1109,100 @@ pub fn export_animated_svg(scene: &SceneGraph) -> String {
             node.bounds.height,
             node.style.corner_radius
         ));
-        svg.push_str(&format!(
-            "    <rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{:.1}\" fill=\"{}\" fill-opacity=\"{:.2}\" stroke=\"{}\" stroke-width=\"{:.1}\"/>\n",
-            node.bounds.x,
-            node.bounds.y,
-            node.bounds.width,
-            node.bounds.height,
-            node.style.corner_radius,
-            node.style.fill.to_css_hex(),
-            fill_opacity,
-            node.style.stroke.to_css_hex(),
-            node.style.stroke_width
-        ));
+        if node.custom_layers.is_empty() || node.image_data.is_some() {
+            svg.push_str(&format!(
+                "    <rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{:.1}\" fill=\"{}\" fill-opacity=\"{:.2}\" stroke=\"{}\" stroke-width=\"{:.1}\"/>\n",
+                node.bounds.x,
+                node.bounds.y,
+                node.bounds.width,
+                node.bounds.height,
+                node.style.corner_radius,
+                node.style.fill.to_css_hex(),
+                fill_opacity,
+                node.style.stroke.to_css_hex(),
+                node.style.stroke_width
+            ));
+        }
+        if let Some(bytes) = node.image_data.as_deref() {
+            if bytes.len() <= MAX_IMAGE_DATA_BYTES {
+                if let Some(mime) = sniff_safe_image_mime(bytes) {
+                    let b64 = encode_base64(bytes);
+                    let pad = 3.0_f32.min(node.bounds.width * 0.1).min(node.bounds.height * 0.1);
+                    svg.push_str(&format!(
+                        "    <image x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" href=\"data:{};base64,{}\" preserveAspectRatio=\"xMidYMid meet\" clip-path=\"url(#node-clip-{})\"/>\n",
+                        node.bounds.x + pad,
+                        node.bounds.y + pad,
+                        (node.bounds.width - pad * 2.0).max(1.0),
+                        (node.bounds.height - pad * 2.0).max(1.0),
+                        mime,
+                        b64,
+                        node.id
+                    ));
+                }
+            }
+        }
+        if !node.custom_layers.is_empty() {
+            let has_25d = node.style.depth_25d > 0.5;
+            let opacity = node.style.opacity.clamp(0.0, 1.0);
+            for layer in &node.custom_layers {
+                let z_lift = if has_25d { layer.z_offset * 0.35 } else { 0.0 };
+                let lx = node.bounds.x + layer.x * node.bounds.width;
+                let ly = node.bounds.y + layer.y * node.bounds.height - z_lift;
+                let lw = (layer.w * node.bounds.width).max(4.0);
+                let lh = (layer.h * node.bounds.height).max(4.0);
+                let sw = if layer.stroke_width > 0.1 { layer.stroke_width } else { 1.6 };
+                let l_fill_opacity = (layer.fill.a * opacity).clamp(0.0, 1.0);
+                let l_stroke_opacity = (layer.stroke.a * opacity).clamp(0.0, 1.0);
+                let stroke_hex = layer.stroke.to_css_hex();
+                let ext_depth = if has_25d {
+                    if layer.depth > 0.5 {
+                        layer.depth * 0.45
+                    } else {
+                        node.style.depth_25d
+                    }
+                } else {
+                    0.0
+                };
+                if ext_depth > 0.5 {
+                    let d = ext_depth.clamp(2.0, 28.0);
+                    let shadow_fill = ColorRgba::new(
+                        (layer.fill.r * 0.72).clamp(0.0, 1.0),
+                        (layer.fill.g * 0.72).clamp(0.0, 1.0),
+                        (layer.fill.b * 0.72).clamp(0.0, 1.0),
+                        layer.fill.a,
+                    )
+                    .to_css_hex();
+                    emit_svg_layer_shape(
+                        svg,
+                        &layer.shape,
+                        lx + d * 0.75,
+                        ly + d * 0.55,
+                        lw,
+                        lh,
+                        &shadow_fill,
+                        l_fill_opacity,
+                        &stroke_hex,
+                        l_stroke_opacity,
+                        (sw * 0.7).max(0.8),
+                        "rfd-layer-shadow",
+                    );
+                }
+                emit_svg_layer_shape(
+                    svg,
+                    &layer.shape,
+                    lx,
+                    ly,
+                    lw,
+                    lh,
+                    &layer.fill.to_css_hex(),
+                    l_fill_opacity,
+                    &stroke_hex,
+                    l_stroke_opacity,
+                    sw,
+                    "rfd-layer",
+                );
+            }
+        }
         let text_fill = node.text_style.color.to_css_hex();
         let font_size = node.text_style.font_size.clamp(9.0, 48.0);
         let center: Point = node.bounds.center();
@@ -2514,5 +2754,108 @@ mod tests {
         let imported = import_mermaid_flowchart(utf8_mmd).expect("utf8 mermaid import");
         assert_eq!(imported.nodes().len(), 3);
         assert_eq!(imported.edges().len(), 1);
+    }
+
+    #[test]
+    fn svg_export_emits_custom_layers_and_25d_shadows() {
+        use rustflow_core::SymbolLayer;
+
+        let mut scene = SceneGraph::new();
+        let mut node = Node::new_react_flow_card(1, "Layered", Rect::new(10.0, 20.0, 120.0, 80.0));
+        node.style.depth_25d = 10.0;
+        node.custom_layers = vec![
+            SymbolLayer {
+                shape: ShapeKind::Hexagon,
+                x: 0.0,
+                y: 0.1,
+                w: 0.8,
+                h: 0.8,
+                fill: ColorRgba::new(0.2, 0.4, 0.8, 1.0),
+                stroke: ColorRgba::new(0.1, 0.2, 0.4, 1.0),
+                z_offset: 6.0,
+                depth: 12.0,
+                stroke_width: 2.5,
+            },
+            SymbolLayer {
+                shape: ShapeKind::Ellipse,
+                x: 0.25,
+                y: 0.25,
+                w: 0.5,
+                h: 0.5,
+                fill: ColorRgba::new(0.9, 0.3, 0.2, 1.0),
+                stroke: ColorRgba::new(0.4, 0.1, 0.1, 1.0),
+                z_offset: 12.0,
+                depth: 8.0,
+                stroke_width: 3.0,
+            },
+        ];
+        scene.insert_node(node);
+
+        let svg = export_animated_svg(&scene);
+        assert_eq!(svg.matches("class=\"rfd-layer\"").count(), 2);
+        assert_eq!(svg.matches("class=\"rfd-layer-shadow\"").count(), 2);
+        assert!(svg.contains("<polygon "));
+        assert!(svg.contains("<ellipse "));
+        assert!(svg.contains("stroke-width=\"2.50\""));
+        assert!(svg.contains("stroke-width=\"3.00\""));
+    }
+
+    #[test]
+    fn svg_export_embeds_only_verified_raster_image_mimes() {
+        let mut scene = SceneGraph::new();
+
+        let mut png_node = Node::new_react_flow_card(1, "PNG", Rect::new(0.0, 0.0, 80.0, 80.0));
+        png_node.image_data = Some(vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01]);
+        scene.insert_node(png_node);
+
+        let mut jpg_node = Node::new_react_flow_card(2, "JPG", Rect::new(100.0, 0.0, 80.0, 80.0));
+        jpg_node.image_data = Some(vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]);
+        scene.insert_node(jpg_node);
+
+        let mut webp_node = Node::new_react_flow_card(3, "WEBP", Rect::new(200.0, 0.0, 80.0, 80.0));
+        webp_node.image_data = Some(b"RIFF\x12\x00\x00\x00WEBPextra".to_vec());
+        scene.insert_node(webp_node);
+
+        let mut svg_payload_node = Node::new_react_flow_card(4, "SVG", Rect::new(300.0, 0.0, 80.0, 80.0));
+        svg_payload_node.image_data = Some(b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>".to_vec());
+        scene.insert_node(svg_payload_node);
+
+        let svg = export_animated_svg(&scene);
+        assert!(svg.contains("href=\"data:image/png;base64,"));
+        assert!(svg.contains("href=\"data:image/jpeg;base64,"));
+        assert!(svg.contains("href=\"data:image/webp;base64,"));
+        assert_eq!(svg.matches("<image ").count(), 3);
+        assert!(!svg.contains("svg+xml"));
+        assert!(!svg.contains("<script>"));
+    }
+
+    #[test]
+    fn serde_json_roundtrip_preserves_symbol_layer_z_offset_depth_and_stroke_width() {
+        use rustflow_core::SymbolLayer;
+
+        let mut scene = SceneGraph::new();
+        let mut node = Node::new_react_flow_card(1, "Stack", Rect::new(0.0, 0.0, 120.0, 100.0));
+        node.custom_layers = vec![SymbolLayer {
+            shape: ShapeKind::Shield,
+            x: 0.1,
+            y: 0.2,
+            w: 0.7,
+            h: 0.6,
+            fill: ColorRgba::new(0.15, 0.55, 0.85, 1.0),
+            stroke: ColorRgba::new(0.05, 0.15, 0.35, 1.0),
+            z_offset: 14.5,
+            depth: 22.25,
+            stroke_width: 3.75,
+        }];
+        scene.insert_node(node);
+
+        let json = export_scene_serde_json(&scene).expect("export serde json");
+        let restored = import_scene_serde_json(&json).expect("import serde json");
+        let rnode = restored.get_node(1).expect("restored node 1");
+        assert_eq!(rnode.custom_layers.len(), 1);
+        let layer = &rnode.custom_layers[0];
+        assert!((layer.z_offset - 14.5).abs() < 1e-4);
+        assert!((layer.depth - 22.25).abs() < 1e-4);
+        assert!((layer.stroke_width - 3.75).abs() < 1e-4);
     }
 }

@@ -78,6 +78,10 @@ pub struct CustomStencil {
     pub depth_25d: f32,
     #[serde(default)]
     pub height_3d: f32,
+    #[serde(default)]
+    pub updated_at: u64,
+    #[serde(default)]
+    pub deleted: bool,
 }
 
 fn default_custom_stencil_id() -> String {
@@ -210,6 +214,8 @@ pub struct BohatDrawApp {
     pub dragging_stencil: Option<DragStencilPayload>,
     pub dragging_layer_id: Option<NodeId>,
     pub custom_stencils: Vec<CustomStencil>,
+    pub custom_symbols_drive_dirty: bool,
+    pub custom_symbols_last_changed_at: f64,
     pub custom_stencil_textures: HashMap<String, egui::TextureHandle>,
     pub image_textures: HashMap<NodeId, egui::TextureHandle>,
     pub image_texture_hashes: HashMap<NodeId, u64>,
@@ -237,6 +243,13 @@ pub struct BohatDrawApp {
 }
 
 const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+pub const SYMBOL_IMAGE_MAX_SIDE: u32 = 512;
+pub const NODE_IMAGE_MAX_SIDE: u32 = 1600;
+pub const SYMBOL_IMAGE_TARGET_BYTES: usize = 300 * 1024;
+pub const MAX_CUSTOM_SYMBOLS_JSON_BYTES: usize = 3_500_000;
+pub const TOMBSTONE_TTL_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+const MAX_COLLAB_SNAPSHOT_BYTES: usize = 1_800_000;
+const CUSTOM_SYMBOLS_DRIVE_DEBOUNCE_SECS: f64 = 2.0;
 
 fn hash_image_bytes(bytes: &[u8]) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -259,6 +272,99 @@ fn decode_image_bounded(bytes: &[u8]) -> Result<image::DynamicImage, String> {
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
     reader.decode().map_err(|e| e.to_string())
+}
+
+fn has_meaningful_alpha(rgba: &image::RgbaImage) -> bool {
+    rgba.pixels().any(|p| p.0[3] < 250)
+}
+
+fn encode_optimized_image(img: &image::DynamicImage, has_alpha: bool) -> Result<Vec<u8>, String> {
+    use image::ImageEncoder;
+    let mut out = Vec::new();
+    if has_alpha {
+        let rgba = img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        image::codecs::png::PngEncoder::new(&mut out)
+            .write_image(rgba.as_raw(), w, h, image::ExtendedColorType::Rgba8)
+            .map_err(|e| format!("PNG encode failed: {e}"))?;
+    } else {
+        let rgb = img.to_rgb8();
+        let (w, h) = rgb.dimensions();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82)
+            .encode(rgb.as_raw(), w, h, image::ExtendedColorType::Rgb8)
+            .map_err(|e| format!("JPEG encode failed: {e}"))?;
+    }
+    Ok(out)
+}
+
+/// Decodes, downscales to `max_side` on the longest edge, and re-encodes as PNG (if it has
+/// meaningful alpha) or JPEG quality 82 (otherwise). If `max_output_bytes` is set and the
+/// encoded output still exceeds it, steps down dimensions until it fits (down to 64px).
+pub(crate) fn optimize_image_bytes(
+    bytes: &[u8],
+    max_side: u32,
+    max_output_bytes: Option<usize>,
+) -> Result<(Vec<u8>, image::RgbaImage), String> {
+    let decoded = decode_image_bounded(bytes)?;
+    let has_alpha = has_meaningful_alpha(&decoded.to_rgba8());
+    let mut cur = if decoded.width().max(decoded.height()) > max_side {
+        decoded.resize(max_side, max_side, image::imageops::FilterType::Lanczos3)
+    } else {
+        decoded
+    };
+    let mut encoded = encode_optimized_image(&cur, has_alpha)?;
+    if let Some(target) = max_output_bytes {
+        while encoded.len() > target && cur.width().max(cur.height()) > 64 {
+            let longest = cur.width().max(cur.height());
+            let next_side = ((longest as f32 * 0.75).round() as u32).clamp(64, longest - 1);
+            cur = cur.resize(next_side, next_side, image::imageops::FilterType::Triangle);
+            encoded = encode_optimized_image(&cur, has_alpha)?;
+        }
+    }
+    let rgba = cur.to_rgba8();
+    Ok((encoded, rgba))
+}
+
+/// Removes deleted tombstones whose `updated_at` is older than 30 days.
+pub(crate) fn purge_old_tombstones(stencils: &mut Vec<CustomStencil>, now_ms: u64) {
+    stencils.retain(|s| !s.deleted || now_ms.saturating_sub(s.updated_at) <= TOMBSTONE_TTL_MS);
+}
+
+/// Per-id last-writer-wins merge by `updated_at` (with tombstones).
+/// Returns `(local_changed, needs_push_to_drive)`.
+pub(crate) fn merge_custom_stencils(
+    local: &mut Vec<CustomStencil>,
+    remote: Vec<CustomStencil>,
+) -> (bool, bool) {
+    let mut local_changed = false;
+    let mut needs_push = false;
+    let mut remote_ids = std::collections::HashSet::with_capacity(remote.len());
+
+    for item in remote {
+        remote_ids.insert(item.id.clone());
+        if let Some(existing) = local.iter_mut().find(|c| c.id == item.id) {
+            if item.updated_at > existing.updated_at {
+                *existing = item;
+                local_changed = true;
+            } else if existing.updated_at > item.updated_at {
+                needs_push = true;
+            } else if item.deleted && !existing.deleted {
+                *existing = item;
+                local_changed = true;
+            } else if existing.deleted && !item.deleted {
+                needs_push = true;
+            }
+        } else {
+            local.push(item);
+            local_changed = true;
+        }
+    }
+
+    if local.iter().any(|c| !remote_ids.contains(&c.id)) {
+        needs_push = true;
+    }
+
+    (local_changed, needs_push)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -427,6 +533,8 @@ impl BohatDrawApp {
             custom_stencils: platform::load_custom_symbols_local()
                 .and_then(|raw| serde_json::from_str::<Vec<CustomStencil>>(&raw).ok())
                 .unwrap_or_default(),
+            custom_symbols_drive_dirty: false,
+            custom_symbols_last_changed_at: 0.0,
             custom_stencil_textures: HashMap::new(),
             image_textures: HashMap::new(),
             image_texture_hashes: HashMap::new(),
@@ -904,11 +1012,120 @@ impl BohatDrawApp {
         self.broadcast_scene_snapshot();
     }
 
-    pub fn persist_custom_symbols(&mut self, ctx: &egui::Context) {
-        if let Ok(json) = serde_json::to_string(&self.custom_stencils) {
-            platform::save_custom_symbols_local(&json);
-            if self.inventory.user.is_some() {
+    pub fn active_custom_stencil_count(&self) -> usize {
+        self.custom_stencils.iter().filter(|c| !c.deleted).count()
+    }
+
+    pub fn upsert_custom_stencil(
+        &mut self,
+        mut stencil: CustomStencil,
+        ctx: &egui::Context,
+    ) -> Result<(), String> {
+        let now_ms = platform::now_unix_ms();
+        stencil.updated_at = now_ms;
+        stencil.deleted = false;
+        let stencil_id = stencil.id.clone();
+
+        let mut candidate = self.custom_stencils.clone();
+        if let Some(pos) = candidate.iter().position(|c| c.id == stencil_id) {
+            candidate[pos] = stencil;
+        } else {
+            candidate.push(stencil);
+        }
+        purge_old_tombstones(&mut candidate, now_ms);
+
+        let json = serde_json::to_string(&candidate)
+            .map_err(|e| format!("Failed to serialize custom symbols: {e}"))?;
+        if json.len() > MAX_CUSTOM_SYMBOLS_JSON_BYTES {
+            return Err(format!(
+                "Custom symbols library exceeds 3.5 MB budget ({:.1} MB). Delete unused symbols or use smaller images.",
+                json.len() as f64 / 1_000_000.0
+            ));
+        }
+
+        self.custom_stencils = candidate;
+        self.custom_stencil_textures.remove(&stencil_id);
+        if let Err(err) = platform::save_custom_symbols_local(&json) {
+            self.set_status(format!("Local symbol save failed: {err}"));
+        }
+        if self.inventory.user.is_some() {
+            self.custom_symbols_drive_dirty = true;
+            self.custom_symbols_last_changed_at = self.last_time;
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
+        Ok(())
+    }
+
+    pub fn delete_custom_stencil(&mut self, idx: usize, ctx: &egui::Context) {
+        let Some(c) = self.custom_stencils.get_mut(idx) else {
+            return;
+        };
+        let label = c.label.clone();
+        let id = c.id.clone();
+        c.deleted = true;
+        c.updated_at = platform::now_unix_ms();
+        c.image_b64 = None;
+        c.layers.clear();
+        self.custom_stencil_textures.remove(&id);
+        let save_res = self.persist_custom_symbols(ctx);
+        if save_res.is_ok() {
+            self.set_status(format!("Deleted custom symbol '{label}'"));
+        }
+    }
+
+    pub fn persist_custom_symbols(&mut self, ctx: &egui::Context) -> Result<(), String> {
+        let now_ms = platform::now_unix_ms();
+        purge_old_tombstones(&mut self.custom_stencils, now_ms);
+        let json = serde_json::to_string(&self.custom_stencils)
+            .map_err(|e| format!("Failed to serialize custom symbols: {e}"))?;
+        if json.len() > MAX_CUSTOM_SYMBOLS_JSON_BYTES {
+            let msg = format!(
+                "Custom symbols library exceeds 3.5 MB budget ({:.1} MB). Delete unused symbols or use smaller images.",
+                json.len() as f64 / 1_000_000.0
+            );
+            self.set_status(msg.clone());
+            return Err(msg);
+        }
+        if let Err(err) = platform::save_custom_symbols_local(&json) {
+            let msg = format!("Local symbol save failed: {err}");
+            self.set_status(msg.clone());
+            return Err(msg);
+        }
+        if self.inventory.user.is_some() {
+            self.custom_symbols_drive_dirty = true;
+            self.custom_symbols_last_changed_at = self.last_time;
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
+        Ok(())
+    }
+
+    fn tick_custom_symbols_sync(&mut self, ctx: &egui::Context) {
+        if !self.custom_symbols_drive_dirty || self.inventory.user.is_none() {
+            return;
+        }
+        let elapsed = self.last_time - self.custom_symbols_last_changed_at;
+        if elapsed < CUSTOM_SYMBOLS_DRIVE_DEBOUNCE_SECS {
+            let rem_ms = ((CUSTOM_SYMBOLS_DRIVE_DEBOUNCE_SECS - elapsed.max(0.0)) * 1000.0)
+                .clamp(100.0, 2000.0) as u64;
+            ctx.request_repaint_after(std::time::Duration::from_millis(rem_ms));
+            return;
+        }
+        self.custom_symbols_drive_dirty = false;
+        let now_ms = platform::now_unix_ms();
+        purge_old_tombstones(&mut self.custom_stencils, now_ms);
+        match serde_json::to_string(&self.custom_stencils) {
+            Ok(json) => {
+                if json.len() > MAX_CUSTOM_SYMBOLS_JSON_BYTES {
+                    self.set_status(format!(
+                        "Cannot sync custom symbols to Drive: library exceeds 3.5 MB ({:.1} MB)",
+                        json.len() as f64 / 1_000_000.0
+                    ));
+                    return;
+                }
                 self.inventory.save_custom_symbols_to_drive(json, ctx.clone());
+            }
+            Err(e) => {
+                self.set_status(format!("Failed to serialize custom symbols: {e}"));
             }
         }
     }
@@ -953,7 +1170,32 @@ impl BohatDrawApp {
         self.sym_layers = c.layers.clone();
         self.sym_selected_layer = if self.sym_layers.is_empty() { None } else { Some(0) };
         if let Some(bytes) = c.image_bytes() {
-            self.apply_symbol_image_bytes(c.label, bytes, ctx);
+            if bytes.len() <= SYMBOL_IMAGE_TARGET_BYTES {
+                if let Ok(img) = decode_image_bounded(&bytes) {
+                    let rgba = img.to_rgba8();
+                    let (iw, ih) = rgba.dimensions();
+                    if iw.max(ih) <= SYMBOL_IMAGE_MAX_SIDE {
+                        let color_img = egui::ColorImage::from_rgba_unmultiplied(
+                            [iw as usize, ih as usize],
+                            rgba.as_raw(),
+                        );
+                        let tex = ctx.load_texture(
+                            format!("sym_studio_img_{}", hash_image_bytes(&bytes)),
+                            color_img,
+                            egui::TextureOptions::LINEAR,
+                        );
+                        self.sym_image_bytes = Some(bytes);
+                        self.sym_image_tex = Some(tex);
+                    } else {
+                        self.apply_symbol_image_bytes(c.label, bytes, ctx);
+                    }
+                } else {
+                    self.sym_image_bytes = None;
+                    self.sym_image_tex = None;
+                }
+            } else {
+                self.apply_symbol_image_bytes(c.label, bytes, ctx);
+            }
         } else {
             self.sym_image_bytes = None;
             self.sym_image_tex = None;
@@ -1087,24 +1329,22 @@ impl BohatDrawApp {
         bytes: Vec<u8>,
         ctx: &egui::Context,
     ) {
-        if bytes.len() > 2 * 1024 * 1024 {
-            self.set_status("Symbol image must be <= 2 MB for Drive persistence");
-            return;
-        }
-        let decoded = match decode_image_bounded(&bytes) {
-            Ok(img) => img.to_rgba8(),
-            Err(err) => {
-                self.set_status(format!("Invalid symbol image: {err}"));
-                return;
-            }
-        };
+        let (optimized_bytes, decoded) =
+            match optimize_image_bytes(&bytes, SYMBOL_IMAGE_MAX_SIDE, Some(SYMBOL_IMAGE_TARGET_BYTES))
+            {
+                Ok(res) => res,
+                Err(err) => {
+                    self.set_status(format!("Invalid symbol image: {err}"));
+                    return;
+                }
+            };
         let (iw, ih) = decoded.dimensions();
         let color_img = egui::ColorImage::from_rgba_unmultiplied(
             [iw as usize, ih as usize],
             decoded.as_raw(),
         );
         let tex = ctx.load_texture(
-            format!("sym_studio_img_{}", hash_image_bytes(&bytes)),
+            format!("sym_studio_img_{}", hash_image_bytes(&optimized_bytes)),
             color_img,
             egui::TextureOptions::LINEAR,
         );
@@ -1112,7 +1352,7 @@ impl BohatDrawApp {
             let stem = name.rsplit_once('.').map(|(a, _)| a).unwrap_or(&name);
             self.sym_name = stem.chars().take(32).collect();
         }
-        self.sym_image_bytes = Some(bytes);
+        self.sym_image_bytes = Some(optimized_bytes);
         self.sym_image_tex = Some(tex);
     }
 
@@ -1449,14 +1689,15 @@ impl BohatDrawApp {
         bytes: Vec<u8>,
         ctx: &egui::Context,
     ) {
-        let decoded = match decode_image_bounded(&bytes) {
-            Ok(img) => img.to_rgba8(),
-            Err(err) => {
-                self.set_status(format!("Invalid image: {err}"));
-                return;
-            }
-        };
-        let img_hash = hash_image_bytes(&bytes);
+        let (optimized_bytes, decoded) =
+            match optimize_image_bytes(&bytes, NODE_IMAGE_MAX_SIDE, None) {
+                Ok(res) => res,
+                Err(err) => {
+                    self.set_status(format!("Invalid image: {err}"));
+                    return;
+                }
+            };
+        let img_hash = hash_image_bytes(&optimized_bytes);
         let (iw, ih) = decoded.dimensions();
         let color_img = egui::ColorImage::from_rgba_unmultiplied(
             [iw as usize, ih as usize],
@@ -1466,7 +1707,7 @@ impl BohatDrawApp {
         let nid = if let Some(existing_id) = target_node {
             if let Some(node) = self.bridge.scene.get_node_mut(existing_id) {
                 node.shape = ShapeKind::ImageNode;
-                node.image_data = Some(bytes);
+                node.image_data = Some(optimized_bytes);
                 if node.title == "Image Node" || node.title == "Image" {
                     node.title = name.clone();
                 }
@@ -1487,7 +1728,7 @@ impl BohatDrawApp {
                 Rect::new(center.x - w * 0.5, center.y - h * 0.5, w, h),
                 ShapeKind::ImageNode,
             );
-            node.image_data = Some(bytes);
+            node.image_data = Some(optimized_bytes);
             self.bridge.scene.insert_node(node);
             self.bridge.scene.normalize_layer_order();
             self.bridge.selection.select_node(id, false);
@@ -1516,10 +1757,20 @@ impl BohatDrawApp {
             self.apply_symbol_image_bytes(name, bytes, ctx);
         }
 
+        // Prune textures for deleted or removed custom stencils
+        self.custom_stencil_textures.retain(|cid, _| {
+            self.custom_stencils
+                .iter()
+                .any(|c| !c.deleted && c.id == *cid && c.image_b64.is_some())
+        });
+
         // Hydrate custom stencil image textures for left palette thumbnails
         let mut to_load_custom: Vec<(String, Vec<u8>)> = Vec::new();
         for c in &self.custom_stencils {
-            if c.image_b64.is_some() && !self.custom_stencil_textures.contains_key(&c.id) {
+            if !c.deleted
+                && c.image_b64.is_some()
+                && !self.custom_stencil_textures.contains_key(&c.id)
+            {
                 if let Some(bytes) = c.image_bytes() {
                     to_load_custom.push((c.id.clone(), bytes));
                 }
@@ -1686,8 +1937,45 @@ impl BohatDrawApp {
         if !self.collab.connected {
             return;
         }
-        if let Ok(scene_json) = export_scene_serde_json(&self.bridge.scene) {
+        let Ok(scene_json) = export_scene_serde_json(&self.bridge.scene) else {
+            return;
+        };
+        if scene_json.len() <= MAX_COLLAB_SNAPSHOT_BYTES {
             self.collab.send(&ClientMsg::Snapshot { scene_json });
+            return;
+        }
+
+        // Snapshot exceeds ~1.8 MB: strip image_data from nodes with large images
+        // (keeping shape/title so peers see a placeholder).
+        let mut trimmed = self.bridge.scene.clone();
+        let mut img_nodes: Vec<(NodeId, usize)> = trimmed
+            .nodes()
+            .iter()
+            .filter_map(|n| n.image_data.as_ref().map(|d| (n.id, d.len())))
+            .collect();
+        // Strip largest images first
+        img_nodes.sort_by(|a, b| b.1.cmp(&a.1));
+
+        let mut stripped_any = false;
+        let mut trimmed_json = scene_json;
+        for (nid, _) in img_nodes {
+            if let Some(node) = trimmed.get_node_mut(nid) {
+                node.image_data = None;
+                stripped_any = true;
+            }
+            if let Ok(candidate) = export_scene_serde_json(&trimmed) {
+                trimmed_json = candidate;
+                if trimmed_json.len() <= MAX_COLLAB_SNAPSHOT_BYTES {
+                    break;
+                }
+            }
+        }
+        if stripped_any {
+            self.set_status("Large images aren't shared live; save to Drive to share");
+        }
+        if trimmed_json.len() <= MAX_COLLAB_SNAPSHOT_BYTES {
+            self.collab
+                .send(&ClientMsg::Snapshot { scene_json: trimmed_json });
         }
     }
 
@@ -1863,11 +2151,33 @@ impl BohatDrawApp {
                         "Duel winner: {winner_name} ({challenger_taps} vs {defender_taps})"
                     );
                 }
+                ServerMsg::Notice { message } => {
+                    self.set_status(message);
+                }
                 _ => {}
             }
         }
         if let Some(json) = latest_snapshot {
-            if let Ok(scene) = import_scene_serde_json(&json) {
+            if let Ok(mut scene) = import_scene_serde_json(&json) {
+                // Preserve local image_data for nodes with the same id whose remote image_data is None
+                let mut local_images: HashMap<NodeId, Vec<u8>> = HashMap::new();
+                for n in self.bridge.scene.nodes() {
+                    if let Some(ref data) = n.image_data {
+                        local_images.insert(n.id, data.clone());
+                    }
+                }
+                if !local_images.is_empty() {
+                    let remote_ids: Vec<NodeId> = scene.nodes().iter().map(|n| n.id).collect();
+                    for nid in remote_ids {
+                        if let Some(local_img) = local_images.remove(&nid) {
+                            if let Some(remote_node) = scene.get_node_mut(nid) {
+                                if remote_node.image_data.is_none() {
+                                    remote_node.image_data = Some(local_img);
+                                }
+                            }
+                        }
+                    }
+                }
                 if !self.bridge.scene.nodes().is_empty() || !self.bridge.scene.edges().is_empty() {
                     self.undo_stack.push(self.bridge.scene.clone());
                     if self.undo_stack.len() > 80 {
@@ -1924,10 +2234,18 @@ impl BohatDrawApp {
                     }
                     let signed_in = me.user.is_some();
                     self.inventory.user = me.user;
-                    if signed_in && !self.inventory.custom_symbols_synced {
-                        self.inventory.custom_symbols_synced = true;
-                        self.inventory.load_custom_symbols_from_drive(ctx.clone());
+                    if signed_in {
+                        self.inventory.fetch_admin_me(ctx.clone());
+                        if !self.inventory.custom_symbols_synced {
+                            self.inventory.custom_symbols_synced = true;
+                            self.inventory.load_custom_symbols_from_drive(ctx.clone());
+                        }
+                    } else {
+                        self.inventory.is_admin = false;
                     }
+                }
+                InventoryEvent::AdminStatusLoaded(is_admin) => {
+                    self.inventory.is_admin = is_admin;
                 }
                 InventoryEvent::NativeTokenReceived(tok) => {
                     self.inventory.bearer_token = Some(tok);
@@ -1936,6 +2254,7 @@ impl BohatDrawApp {
                     self.set_status("Signed in with Google!");
                 }
                 InventoryEvent::LoggedOut => {
+                    self.inventory.is_admin = false;
                     self.set_status("Signed out (Guest Mode)");
                 }
                 InventoryEvent::ListLoaded(list) => {
@@ -1966,28 +2285,54 @@ impl BohatDrawApp {
                 }
                 InventoryEvent::CustomSymbolsLoaded(fid, raw_json) => {
                     self.inventory.custom_symbols_file_id = Some(fid);
-                    if let Ok(remote) = serde_json::from_str::<Vec<CustomStencil>>(&raw_json) {
-                        let mut changed = false;
-                        for item in remote {
-                            if let Some(pos) =
-                                self.custom_stencils.iter().position(|c| c.id == item.id)
-                            {
-                                self.custom_stencils[pos] = item;
-                                changed = true;
-                            } else {
-                                self.custom_stencils.push(item);
-                                changed = true;
+                    match serde_json::from_str::<Vec<CustomStencil>>(&raw_json) {
+                        Ok(remote) => {
+                            let (local_changed, needs_push) =
+                                merge_custom_stencils(&mut self.custom_stencils, remote);
+                            purge_old_tombstones(
+                                &mut self.custom_stencils,
+                                platform::now_unix_ms(),
+                            );
+                            if local_changed {
+                                self.custom_stencil_textures.clear();
+                                match serde_json::to_string(&self.custom_stencils) {
+                                    Ok(merged) => {
+                                        if let Err(err) =
+                                            platform::save_custom_symbols_local(&merged)
+                                        {
+                                            self.set_status(format!(
+                                                "Synced from Drive, but local save failed: {err}"
+                                            ));
+                                        } else {
+                                            self.set_status(format!(
+                                                "Synced {} custom symbols from Google Drive",
+                                                self.active_custom_stencil_count()
+                                            ));
+                                        }
+                                    }
+                                    Err(err) => {
+                                        self.set_status(format!(
+                                            "Failed to serialize merged symbols: {err}"
+                                        ));
+                                    }
+                                }
+                            }
+                            if needs_push {
+                                self.custom_symbols_drive_dirty = true;
+                                self.custom_symbols_last_changed_at = self.last_time;
+                                ctx.request_repaint_after(std::time::Duration::from_millis(500));
                             }
                         }
-                        if changed {
-                            if let Ok(merged) = serde_json::to_string(&self.custom_stencils) {
-                                platform::save_custom_symbols_local(&merged);
-                            }
-                            self.set_status(format!(
-                                "Synced {} custom symbols from Google Drive",
-                                self.custom_stencils.len()
-                            ));
+                        Err(err) => {
+                            self.set_status(format!("Invalid custom symbols in Drive: {err}"));
                         }
+                    }
+                }
+                InventoryEvent::CustomSymbolsNotFound => {
+                    if !self.custom_stencils.is_empty() {
+                        self.custom_symbols_drive_dirty = true;
+                        self.custom_symbols_last_changed_at = self.last_time;
+                        ctx.request_repaint_after(std::time::Duration::from_millis(500));
                     }
                 }
                 InventoryEvent::CustomSymbolsSaved(fid) => {
@@ -2177,6 +2522,7 @@ impl eframe::App for BohatDrawApp {
         self.poll_inventory(ctx);
         self.handle_shortcuts(ctx);
         self.tick_autosave(ctx);
+        self.tick_custom_symbols_sync(ctx);
 
         let screen_w = ctx.screen_rect().width();
         let narrow = screen_w <= 960.0;
@@ -2260,5 +2606,180 @@ impl eframe::App for BohatDrawApp {
             self.frame_pacing_anchor = Some(std::time::Instant::now());
             ctx.request_repaint();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_stencil(id: &str, label: &str, updated_at: u64, deleted: bool) -> CustomStencil {
+        CustomStencil {
+            id: id.to_string(),
+            label: label.to_string(),
+            width: 120.0,
+            height: 80.0,
+            shape: ShapeKind::RoundedRect,
+            layers: Vec::new(),
+            image_b64: None,
+            depth_25d: 0.0,
+            height_3d: 24.0,
+            updated_at,
+            deleted,
+        }
+    }
+
+    #[test]
+    fn test_lww_merge_with_tombstones() {
+        let mut local = vec![
+            make_stencil("a", "Local Old", 100, false),
+            make_stencil("b", "Local Newer", 300, false),
+            make_stencil("c", "Local Deleted Newer", 500, true),
+            make_stencil("d", "Local Only", 200, false),
+            make_stencil("e", "Local Active Older", 150, false),
+        ];
+        let remote = vec![
+            make_stencil("a", "Remote Newer", 250, false),
+            make_stencil("b", "Remote Older", 200, false),
+            make_stencil("c", "Remote Active Older", 400, false),
+            make_stencil("e", "Remote Deleted Newer", 600, true),
+            make_stencil("f", "Remote Only", 350, false),
+        ];
+
+        let (local_changed, needs_push) = merge_custom_stencils(&mut local, remote);
+        assert!(local_changed);
+        assert!(needs_push);
+
+        let by_id = |id: &str| local.iter().find(|s| s.id == id).expect("stencil present");
+        // Remote newer won
+        assert_eq!(by_id("a").label, "Remote Newer");
+        assert!(!by_id("a").deleted);
+        // Local newer kept
+        assert_eq!(by_id("b").label, "Local Newer");
+        assert!(!by_id("b").deleted);
+        // Local tombstone newer kept
+        assert!(by_id("c").deleted);
+        assert_eq!(by_id("c").updated_at, 500);
+        // Local-only kept
+        assert_eq!(by_id("d").label, "Local Only");
+        // Remote tombstone newer won
+        assert!(by_id("e").deleted);
+        assert_eq!(by_id("e").updated_at, 600);
+        // Remote-only added
+        assert_eq!(by_id("f").label, "Remote Only");
+    }
+
+    #[test]
+    fn test_lww_merge_no_push_when_remote_is_superset_and_newer() {
+        let mut local = vec![make_stencil("a", "Old", 100, false)];
+        let remote = vec![
+            make_stencil("a", "New", 200, false),
+            make_stencil("b", "Extra", 300, false),
+        ];
+        let (local_changed, needs_push) = merge_custom_stencils(&mut local, remote);
+        assert!(local_changed);
+        assert!(!needs_push);
+        assert_eq!(local.len(), 2);
+    }
+
+    #[test]
+    fn test_tombstone_purge() {
+        let now_ms: u64 = 1_750_000_000_000;
+        let mut stencils = vec![
+            // Active symbol older than 30 days: must NOT be purged
+            make_stencil("active_old", "Active Old", now_ms - TOMBSTONE_TTL_MS - 10_000, false),
+            // Tombstone older than 30 days: MUST be purged
+            make_stencil("dead_old", "Dead Old", now_ms - TOMBSTONE_TTL_MS - 1, true),
+            // Tombstone exactly at 30 days boundary: kept
+            make_stencil("dead_boundary", "Dead Boundary", now_ms - TOMBSTONE_TTL_MS, true),
+            // Recent tombstone: kept
+            make_stencil("dead_recent", "Dead Recent", now_ms - 60_000, true),
+        ];
+
+        purge_old_tombstones(&mut stencils, now_ms);
+        let ids: Vec<&str> = stencils.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec!["active_old", "dead_boundary", "dead_recent"]);
+    }
+
+    fn make_synthetic_png(w: u32, h: u32, with_alpha: bool) -> Vec<u8> {
+        use image::ImageEncoder;
+        let mut out = Vec::new();
+        if with_alpha {
+            let mut buf = vec![0u8; (w * h * 4) as usize];
+            for y in 0..h {
+                for x in 0..w {
+                    let idx = ((y * w + x) * 4) as usize;
+                    // High-frequency deterministic pseudo-noise to stress encoder size
+                    let v = x.wrapping_mul(2654435761) ^ y.wrapping_mul(2246822519);
+                    buf[idx] = (v & 0xFF) as u8;
+                    buf[idx + 1] = ((v >> 8) & 0xFF) as u8;
+                    buf[idx + 2] = ((v >> 16) & 0xFF) as u8;
+                    buf[idx + 3] = if (x + y) % 3 == 0 { 128 } else { 255 };
+                }
+            }
+            image::codecs::png::PngEncoder::new(&mut out)
+                .write_image(&buf, w, h, image::ExtendedColorType::Rgba8)
+                .expect("encode rgba png");
+        } else {
+            let mut buf = vec![0u8; (w * h * 3) as usize];
+            for y in 0..h {
+                for x in 0..w {
+                    let idx = ((y * w + x) * 3) as usize;
+                    let v = x.wrapping_mul(2654435761) ^ y.wrapping_mul(2246822519);
+                    buf[idx] = (v & 0xFF) as u8;
+                    buf[idx + 1] = ((v >> 8) & 0xFF) as u8;
+                    buf[idx + 2] = ((v >> 16) & 0xFF) as u8;
+                }
+            }
+            image::codecs::png::PngEncoder::new(&mut out)
+                .write_image(&buf, w, h, image::ExtendedColorType::Rgb8)
+                .expect("encode rgb png");
+        }
+        out
+    }
+
+    #[test]
+    fn test_image_downscale_2000x2000_opaque_jpeg_under_target() {
+        let src = make_synthetic_png(2000, 2000, false);
+        let (encoded, rgba) =
+            optimize_image_bytes(&src, SYMBOL_IMAGE_MAX_SIDE, Some(SYMBOL_IMAGE_TARGET_BYTES))
+                .expect("optimize opaque 2000x2000");
+        assert!(
+            encoded.len() <= SYMBOL_IMAGE_TARGET_BYTES,
+            "encoded {} bytes > target {}",
+            encoded.len(),
+            SYMBOL_IMAGE_TARGET_BYTES
+        );
+        assert!(rgba.width() <= SYMBOL_IMAGE_MAX_SIDE);
+        assert!(rgba.height() <= SYMBOL_IMAGE_MAX_SIDE);
+        // Should be JPEG (SOI marker 0xFF 0xD8)
+        assert!(encoded.starts_with(&[0xFF, 0xD8]));
+    }
+
+    #[test]
+    fn test_image_downscale_2000x2000_alpha_png_under_target() {
+        let src = make_synthetic_png(2000, 2000, true);
+        let (encoded, rgba) =
+            optimize_image_bytes(&src, SYMBOL_IMAGE_MAX_SIDE, Some(SYMBOL_IMAGE_TARGET_BYTES))
+                .expect("optimize alpha 2000x2000");
+        assert!(
+            encoded.len() <= SYMBOL_IMAGE_TARGET_BYTES,
+            "encoded {} bytes > target {}",
+            encoded.len(),
+            SYMBOL_IMAGE_TARGET_BYTES
+        );
+        assert!(rgba.width() <= SYMBOL_IMAGE_MAX_SIDE);
+        assert!(rgba.height() <= SYMBOL_IMAGE_MAX_SIDE);
+        // Should be PNG
+        assert!(encoded.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[test]
+    fn test_image_downscale_node_1600() {
+        let src = make_synthetic_png(2000, 1000, false);
+        let (_encoded, rgba) =
+            optimize_image_bytes(&src, NODE_IMAGE_MAX_SIDE, None).expect("optimize node image");
+        assert_eq!(rgba.width(), 1600);
+        assert_eq!(rgba.height(), 800);
     }
 }

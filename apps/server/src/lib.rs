@@ -1,3 +1,4 @@
+pub mod admin;
 pub mod auth;
 pub mod drive;
 
@@ -6,17 +7,18 @@ use axum::{
         ws::{Message, WebSocket, WebSocketUpgrade},
         ConnectInfo, DefaultBodyLimit, Query, State,
     },
-    http::{header, HeaderValue, Method, StatusCode},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     response::IntoResponse,
     routing::{delete, get, patch, post},
     Json, Router,
 };
 use futures_util::{SinkExt, StreamExt};
 use rustflow_collab_protocol::{ClientMsg, DuelInfo, PeerInfo, ServerMsg};
+use serde::Serialize;
 use serde_json::json;
 use std::{
-    collections::HashMap,
-    net::{IpAddr, SocketAddr},
+    collections::{HashMap, VecDeque},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -32,9 +34,9 @@ use tower_http::{
 };
 
 const DUEL_DURATION_MS: u64 = 5_000;
-const MAX_ROOMS: usize = 1_024;
-const MAX_CLIENTS_PER_ROOM: usize = 64;
-const MAX_WS_MSG_BYTES: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_ROOMS: usize = 1_024;
+pub(crate) const MAX_CLIENTS_PER_ROOM: usize = 64;
+const MAX_WS_MSG_BYTES: usize = 3 * 1024 * 1024;
 const MAX_SNAPSHOT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_LOCKS_PER_ROOM: usize = 4_096;
 const MAX_DUELS_PER_ROOM: usize = 4;
@@ -44,6 +46,8 @@ const MAX_WS_MSGS_PER_SEC: u32 = 120;
 const SNAPSHOT_COOLDOWN: Duration = Duration::from_millis(500);
 const WS_PING_INTERVAL: Duration = Duration::from_secs(30);
 const WS_READ_TIMEOUT: Duration = Duration::from_secs(90);
+const LOG_RING_CAP: usize = 500;
+const LOG_MSG_MAX_CHARS: usize = 300;
 
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
@@ -62,22 +66,23 @@ impl Default for ServerConfig {
     }
 }
 
-struct ClientConn {
-    info: PeerInfo,
-    tx: mpsc::Sender<Arc<str>>,
+pub(crate) struct ClientConn {
+    pub(crate) seq: u64,
+    pub(crate) info: PeerInfo,
+    pub(crate) tx: mpsc::Sender<Arc<str>>,
 }
 
-struct ActiveDuel {
+pub(crate) struct ActiveDuel {
     info: DuelInfo,
     started_at: Instant,
 }
 
 #[derive(Default)]
-struct RoomState {
-    clients: HashMap<String, ClientConn>,
-    snapshot: Option<String>,
-    locks: HashMap<u64, String>,
-    duels: HashMap<u64, ActiveDuel>,
+pub(crate) struct RoomState {
+    pub(crate) clients: HashMap<String, ClientConn>,
+    pub(crate) snapshot: Option<String>,
+    pub(crate) locks: HashMap<u64, String>,
+    pub(crate) duels: HashMap<u64, ActiveDuel>,
 }
 
 impl RoomState {
@@ -125,25 +130,88 @@ impl Drop for IpWsGuard {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct LogEvent {
+    pub ts: u64,
+    pub level: &'static str,
+    pub msg: String,
+}
+
 pub struct AppState {
-    started_at: Instant,
+    pub(crate) started_at: Instant,
+    pub(crate) started_at_unix: u64,
     port: u16,
     next_client: AtomicU64,
-    rooms: RwLock<HashMap<String, Arc<RwLock<RoomState>>>>,
-    ws_per_ip: StdMutex<HashMap<IpAddr, usize>>,
+    pub(crate) rooms: RwLock<HashMap<String, Arc<RwLock<RoomState>>>>,
+    pub(crate) ws_per_ip: StdMutex<HashMap<IpAddr, usize>>,
     pub auth: auth::AuthStore,
+    pub admin_emails: Vec<String>,
+    pub http_requests_total: AtomicU64,
+    pub http_errors_5xx: AtomicU64,
+    pub ws_connections_total: AtomicU64,
+    pub ws_rejected_total: AtomicU64,
+    pub drive_saves_total: AtomicU64,
+    pub drive_errors_total: AtomicU64,
+    logs: StdMutex<VecDeque<LogEvent>>,
 }
 
 impl AppState {
     pub fn new(port: u16) -> Arc<Self> {
-        Arc::new(Self {
+        let state = Arc::new(Self {
             started_at: Instant::now(),
+            started_at_unix: auth::unix_now(),
             port,
             next_client: AtomicU64::new(1),
             rooms: RwLock::new(HashMap::new()),
             ws_per_ip: StdMutex::new(HashMap::new()),
             auth: auth::AuthStore::new(),
-        })
+            admin_emails: admin::admin_emails_from_env(),
+            http_requests_total: AtomicU64::new(0),
+            http_errors_5xx: AtomicU64::new(0),
+            ws_connections_total: AtomicU64::new(0),
+            ws_rejected_total: AtomicU64::new(0),
+            drive_saves_total: AtomicU64::new(0),
+            drive_errors_total: AtomicU64::new(0),
+            logs: StdMutex::new(VecDeque::with_capacity(LOG_RING_CAP)),
+        });
+        state.log_event(
+            "info",
+            format!("Server initialized (version {}, port {})", env!("CARGO_PKG_VERSION"), port),
+        );
+        state
+    }
+
+    pub fn is_admin_email(&self, email: &str) -> bool {
+        let trimmed = email.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        self.admin_emails.iter().any(|a| a == &lower)
+    }
+
+    pub fn log_event(&self, level: &'static str, msg: impl Into<String>) {
+        let raw = msg.into();
+        let truncated: String = raw.chars().take(LOG_MSG_MAX_CHARS).collect();
+        let ev = LogEvent {
+            ts: auth::unix_now(),
+            level,
+            msg: truncated,
+        };
+        if let Ok(mut buf) = self.logs.lock() {
+            if buf.len() >= LOG_RING_CAP {
+                buf.pop_front();
+            }
+            buf.push_back(ev);
+        }
+    }
+
+    pub fn recent_logs(&self, max_events: usize) -> Vec<LogEvent> {
+        let Ok(buf) = self.logs.lock() else {
+            return Vec::new();
+        };
+        let skip = buf.len().saturating_sub(max_events);
+        buf.iter().skip(skip).cloned().collect()
     }
 
     fn try_acquire_ip_ws(self: &Arc<Self>, ip: IpAddr) -> Option<IpWsGuard> {
@@ -175,6 +243,8 @@ impl AppState {
         }
         let created = Arc::new(RwLock::new(RoomState::default()));
         guard.insert(room_id.to_string(), Arc::clone(&created));
+        drop(guard);
+        self.log_event("info", format!("Room created: {room_id}"));
         Some(created)
     }
 
@@ -188,8 +258,91 @@ impl AppState {
         };
         if should_remove {
             guard.remove(room_id);
+            drop(guard);
+            self.log_event("info", format!("Room closed (empty): {room_id}"));
         }
     }
+}
+
+fn is_private_or_loopback(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_private_or_loopback(IpAddr::V4(v4));
+            }
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+fn trust_proxy_headers_env() -> bool {
+    std::env::var("TRUST_PROXY_HEADERS")
+        .ok()
+        .is_some_and(|v| {
+            let t = v.trim();
+            t == "1" || t.eq_ignore_ascii_case("true")
+        })
+}
+
+pub(crate) fn client_ip_with_trust(
+    peer: Option<SocketAddr>,
+    headers: &HeaderMap,
+    trust_env: bool,
+) -> IpAddr {
+    let fallback = peer
+        .map(|s| s.ip())
+        .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    let peer_is_trusted = peer.is_some_and(|s| is_private_or_loopback(s.ip()));
+    if !peer_is_trusted && !trust_env {
+        return fallback;
+    }
+
+    if let Some(ip) = headers
+        .get("cf-connecting-ip")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<IpAddr>().ok())
+    {
+        return ip;
+    }
+
+    let mut xff_ips: Vec<IpAddr> = Vec::new();
+    for hdr in headers.get_all("x-forwarded-for") {
+        let Ok(raw) = hdr.to_str() else {
+            continue;
+        };
+        for part in raw.split(',') {
+            if let Ok(ip) = part.trim().parse::<IpAddr>() {
+                xff_ips.push(ip);
+            }
+        }
+    }
+    if let Some(&ip) = xff_ips.iter().rev().find(|&&ip| !is_private_or_loopback(ip)) {
+        return ip;
+    }
+
+    if let Some(ip) = headers
+        .get("x-real-ip")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<IpAddr>().ok())
+    {
+        return ip;
+    }
+
+    fallback
+}
+
+pub fn client_ip(peer: Option<SocketAddr>, headers: &HeaderMap) -> IpAddr {
+    client_ip_with_trust(peer, headers, trust_proxy_headers_env())
 }
 
 pub fn build_router(config: &ServerConfig) -> Router {
@@ -205,6 +358,17 @@ pub fn build_router_with_state(config: &ServerConfig, state: Arc<AppState>) -> R
     let router = Router::new()
         .route("/healthz", get(healthz))
         .route("/api/version", get(healthz))
+        .route("/admin", get(admin::admin_page))
+        .route("/api/admin/me", get(admin::admin_me))
+        .route("/api/admin/stats", get(admin::admin_stats))
+        .route("/api/admin/rooms", get(admin::admin_rooms))
+        .route("/api/admin/rooms/{room_id}/close", post(admin::admin_close_room))
+        .route("/api/admin/sessions", get(admin::admin_sessions))
+        .route(
+            "/api/admin/sessions/{id}/revoke",
+            post(admin::admin_revoke_session),
+        )
+        .route("/api/admin/logs", get(admin::admin_logs))
         .route("/api/auth/google/login", get(auth::google_login))
         .route("/api/auth/google/callback", get(auth::google_callback))
         .route("/api/auth/me", get(auth::auth_me))
@@ -224,6 +388,10 @@ pub fn build_router_with_state(config: &ServerConfig, state: Arc<AppState>) -> R
         .layer(axum::middleware::from_fn_with_state(
             Arc::clone(&state),
             csrf_and_origin_guard,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::clone(&state),
+            http_metrics_middleware,
         ))
         .layer(axum::middleware::from_fn(static_cache_headers))
         .layer(CompressionLayer::new())
@@ -352,13 +520,26 @@ async fn csrf_and_origin_guard(
     next.run(req).await
 }
 
+async fn http_metrics_middleware(
+    State(state): State<Arc<AppState>>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    state.http_requests_total.fetch_add(1, Ordering::Relaxed);
+    let res = next.run(req).await;
+    if res.status().is_server_error() {
+        state.http_errors_5xx.fetch_add(1, Ordering::Relaxed);
+    }
+    res
+}
+
 async fn static_cache_headers(
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     let path = req.uri().path().to_string();
     let mut res = next.run(req).await;
-    if path.starts_with("/api/") || path == "/healthz" || path == "/ws" {
+    if path.starts_with("/api/") || path == "/healthz" || path == "/ws" || path == "/admin" {
         res.headers_mut().insert(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-store"),
@@ -412,7 +593,7 @@ struct WsQuery {
     room: Option<String>,
 }
 
-fn validate_room_id(raw: Option<&str>) -> Option<String> {
+pub(crate) fn validate_room_id(raw: Option<&str>) -> Option<String> {
     match raw {
         None | Some("") => Some("lobby".to_string()),
         Some(s) => {
@@ -433,26 +614,27 @@ async fn ws_handler(
     ws: WebSocketUpgrade,
     Query(query): Query<WsQuery>,
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     extensions: axum::http::Extensions,
 ) -> impl IntoResponse {
     let Some(room_id) = validate_room_id(query.room.as_deref()) else {
         return (StatusCode::BAD_REQUEST, "Invalid room ID").into_response();
     };
-    let ip_guard = if let Some(ConnectInfo(addr)) = extensions.get::<ConnectInfo<SocketAddr>>().copied() {
-        let Some(guard) = state.try_acquire_ip_ws(addr.ip()) else {
-            return (
-                StatusCode::TOO_MANY_REQUESTS,
-                "Too many WebSocket connections from this IP",
-            )
-                .into_response();
-        };
-        Some(guard)
-    } else {
-        None
+    let peer = extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
+    let ip = client_ip(peer, &headers);
+    let Some(ip_guard) = state.try_acquire_ip_ws(ip) else {
+        state.ws_rejected_total.fetch_add(1, Ordering::Relaxed);
+        state.log_event("warn", format!("WS rejected: IP cap reached for {ip}"));
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many WebSocket connections from this IP",
+        )
+            .into_response();
     };
+    state.ws_connections_total.fetch_add(1, Ordering::Relaxed);
     ws.max_message_size(MAX_WS_MSG_BYTES)
-        .max_frame_size(512 * 1024)
-        .on_upgrade(move |socket| handle_socket(socket, room_id, state, ip_guard))
+        .max_frame_size(MAX_WS_MSG_BYTES)
+        .on_upgrade(move |socket| handle_socket(socket, room_id, state, Some(ip_guard)))
         .into_response()
 }
 
@@ -463,6 +645,8 @@ async fn handle_socket(
     _ip_guard: Option<IpWsGuard>,
 ) {
     let Some(room) = state.get_or_create_room(&room_id).await else {
+        state.ws_rejected_total.fetch_add(1, Ordering::Relaxed);
+        state.log_event("warn", format!("WS rejected: max rooms cap reached ({room_id})"));
         return;
     };
     let seq = state.next_client.fetch_add(1, Ordering::Relaxed);
@@ -477,12 +661,18 @@ async fn handle_socket(
         let mut r = room.write().await;
         if r.clients.len() >= MAX_CLIENTS_PER_ROOM {
             drop(r);
+            state.ws_rejected_total.fetch_add(1, Ordering::Relaxed);
+            state.log_event(
+                "warn",
+                format!("WS rejected: room '{room_id}' full ({MAX_CLIENTS_PER_ROOM} clients)"),
+            );
             state.cleanup_room_if_empty(&room_id).await;
             return;
         }
         r.clients.insert(
             client_id.clone(),
             ClientConn {
+                seq,
                 info: PeerInfo {
                     id: client_id.clone(),
                     name: format!("Guest-{seq}"),
@@ -510,6 +700,7 @@ async fn handle_socket(
             tokio::select! {
                 maybe_text = rx.recv() => {
                     let Some(text) = maybe_text else {
+                        let _ = ws_tx.send(Message::Close(None)).await;
                         break;
                     };
                     if ws_tx.send(Message::Text(text.as_ref().into())).await.is_err() {
@@ -545,12 +736,36 @@ async fn handle_socket(
                     break;
                 }
                 if text.len() > MAX_WS_MSG_BYTES {
+                    if text.contains("\"snapshot\"") {
+                        let r = room.read().await;
+                        r.send_to(
+                            &client_id,
+                            &ServerMsg::Notice {
+                                message: "Diagram snapshot is too large to sync (limit is 2 MiB). Save to Google Drive or reduce embedded images.".to_string(),
+                            },
+                        );
+                    }
                     continue;
                 }
                 if text.len() > 4096 && !text.contains("\"snapshot\"") {
                     continue;
                 }
                 if let Ok(parsed) = serde_json::from_str::<ClientMsg>(&text) {
+                    if let ClientMsg::Snapshot { ref scene_json } = parsed {
+                        if scene_json.len() > MAX_SNAPSHOT_BYTES {
+                            let r = room.read().await;
+                            r.send_to(
+                                &client_id,
+                                &ServerMsg::Notice {
+                                    message: format!(
+                                        "Diagram snapshot is too large to sync ({:.2} MiB; limit is 2 MiB). Save to Google Drive or reduce embedded images.",
+                                        scene_json.len() as f64 / (1024.0 * 1024.0)
+                                    ),
+                                },
+                            );
+                            continue;
+                        }
+                    }
                     if !parsed.validate(MAX_SNAPSHOT_BYTES) {
                         continue;
                     }
@@ -1076,21 +1291,16 @@ mod tests {
         assert!(validate_room_id(Some(&"a".repeat(49))).is_none());
 
         // 2. Build a test server with HTTPS OAuth config to test HSTS, strict Origin scheme, and OAuth nonce
-        let mut state_inner = AppState {
-            started_at: Instant::now(),
-            port: 6129,
-            next_client: AtomicU64::new(1),
-            rooms: RwLock::new(HashMap::new()),
-            ws_per_ip: StdMutex::new(HashMap::new()),
-            auth: auth::AuthStore::new(),
-        };
-        state_inner.auth.store_path = std::env::temp_dir().join("bohat_test_sessions.json");
-        state_inner.auth.oauth = Some(auth::GoogleOAuthConfig {
-            client_id: "test-client-id".into(),
-            client_secret: "test-client-secret".into(),
-            public_base_url: "https://draw.example.com".into(),
-        });
-        let state = Arc::new(state_inner);
+        let mut state = AppState::new(6129);
+        {
+            let state_inner = Arc::get_mut(&mut state).unwrap();
+            state_inner.auth.store_path = std::env::temp_dir().join("bohat_test_sessions.json");
+            state_inner.auth.oauth = Some(auth::GoogleOAuthConfig {
+                client_id: "test-client-id".into(),
+                client_secret: "test-client-secret".into(),
+                public_base_url: "https://draw.example.com".into(),
+            });
+        }
         let cfg = ServerConfig {
             host: "127.0.0.1".into(),
             port: 6129,
@@ -1257,6 +1467,346 @@ mod tests {
             .iter()
             .any(|c| c.starts_with("__Host-bohat_oauth_nonce=;") && c.contains("Max-Age=0")));
 
+        server_task.abort();
+    }
+
+    #[test]
+    fn trusted_proxy_client_ip_parsing() {
+        let loopback: SocketAddr = "127.0.0.1:41234".parse().unwrap();
+        let private_peer: SocketAddr = "10.0.0.5:41234".parse().unwrap();
+        let v6_mapped_loopback: SocketAddr = "[::ffff:127.0.0.1]:41234".parse().unwrap();
+        let public_peer: SocketAddr = "198.51.100.10:41234".parse().unwrap();
+
+        // 1. Public peer: NEVER trust proxy headers unless trust_env=true
+        let mut hdrs = HeaderMap::new();
+        hdrs.insert("cf-connecting-ip", HeaderValue::from_static("203.0.113.9"));
+        hdrs.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("203.0.113.1, 203.0.113.2"),
+        );
+        hdrs.insert("x-real-ip", HeaderValue::from_static("203.0.113.3"));
+        assert_eq!(
+            client_ip_with_trust(Some(public_peer), &hdrs, false),
+            "198.51.100.10".parse::<IpAddr>().unwrap()
+        );
+        // With TRUST_PROXY_HEADERS=true, CF-Connecting-IP is used
+        assert_eq!(
+            client_ip_with_trust(Some(public_peer), &hdrs, true),
+            "203.0.113.9".parse::<IpAddr>().unwrap()
+        );
+
+        // 2. Loopback peer: CF-Connecting-IP wins over XFF and X-Real-IP
+        assert_eq!(
+            client_ip_with_trust(Some(loopback), &hdrs, false),
+            "203.0.113.9".parse::<IpAddr>().unwrap()
+        );
+
+        // 3. Private peer without CF-Connecting-IP: last non-private hop of X-Forwarded-For
+        let mut xff_hdrs = HeaderMap::new();
+        xff_hdrs.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("1.1.1.1, 203.0.113.42, 10.0.0.2, 127.0.0.1"),
+        );
+        xff_hdrs.insert("x-real-ip", HeaderValue::from_static("203.0.113.99"));
+        assert_eq!(
+            client_ip_with_trust(Some(private_peer), &xff_hdrs, false),
+            "203.0.113.42".parse::<IpAddr>().unwrap()
+        );
+
+        // 4. IPv6-mapped loopback falls back to X-Real-IP when XFF only has private hops
+        let mut real_ip_hdrs = HeaderMap::new();
+        real_ip_hdrs.insert("x-forwarded-for", HeaderValue::from_static("192.168.1.5, 10.0.0.1"));
+        real_ip_hdrs.insert("x-real-ip", HeaderValue::from_static("203.0.113.77"));
+        assert_eq!(
+            client_ip_with_trust(Some(v6_mapped_loopback), &real_ip_hdrs, false),
+            "203.0.113.77".parse::<IpAddr>().unwrap()
+        );
+
+        // 5. Malformed headers fall back to peer IP
+        let mut bad_hdrs = HeaderMap::new();
+        bad_hdrs.insert("cf-connecting-ip", HeaderValue::from_static("not-an-ip"));
+        bad_hdrs.insert("x-forwarded-for", HeaderValue::from_static("garbage, also-bad"));
+        bad_hdrs.insert("x-real-ip", HeaderValue::from_static("999.999.999.999"));
+        assert_eq!(
+            client_ip_with_trust(Some(loopback), &bad_hdrs, false),
+            "127.0.0.1".parse::<IpAddr>().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn admin_endpoints_auth_and_actions() {
+        let mut state = AppState::new(0);
+        {
+            let inner = Arc::get_mut(&mut state).unwrap();
+            inner.auth.store_path = std::env::temp_dir().join(format!(
+                "bohat_admin_test_sessions_{}.json",
+                auth::random_token_b64(8)
+            ));
+            inner.admin_emails = admin::parse_admin_emails(Some("Admin@Example.com, ops@example.com"));
+        }
+
+        let now = auth::unix_now();
+        let admin_tok = "admin_session_token_secret_123";
+        let user_tok = "regular_user_token_secret_456";
+        {
+            let mut sessions = state.auth.sessions.write().await;
+            sessions.insert(
+                admin_tok.to_string(),
+                auth::StoredSession {
+                    token: admin_tok.to_string(),
+                    user: rustflow_collab_protocol::UserProfile {
+                        id: "sub-admin".into(),
+                        email: "admin@example.com".into(),
+                        name: "Site Admin".into(),
+                        avatar_url: None,
+                    },
+                    access_token: "at-admin".into(),
+                    refresh_token: None,
+                    expires_at: now + 3600,
+                    session_expires_at: now + 86400,
+                    created_at: now.saturating_sub(120),
+                    last_seen: now.saturating_sub(120),
+                    root_folder_id: None,
+                    root_folder_name: None,
+                },
+            );
+            sessions.insert(
+                user_tok.to_string(),
+                auth::StoredSession {
+                    token: user_tok.to_string(),
+                    user: rustflow_collab_protocol::UserProfile {
+                        id: "sub-user".into(),
+                        email: "guestuser@example.com".into(),
+                        name: "Regular User".into(),
+                        avatar_url: None,
+                    },
+                    access_token: "at-user".into(),
+                    refresh_token: None,
+                    expires_at: now + 3600,
+                    session_expires_at: now + 86400,
+                    created_at: now.saturating_sub(60),
+                    last_seen: now.saturating_sub(60),
+                    root_folder_id: None,
+                    root_folder_name: None,
+                },
+            );
+        }
+
+        let cfg = ServerConfig {
+            host: "127.0.0.1".into(),
+            port: 0,
+            static_dir: PathBuf::from("."),
+        };
+        let app = build_router_with_state(&cfg, Arc::clone(&state));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+
+        // 1. /api/admin/me for guest returns 200 with is_admin=false
+        let me_guest = client
+            .get(format!("http://{addr}/api/admin/me"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(me_guest.status(), StatusCode::OK);
+        assert_eq!(me_guest.headers().get("cache-control").unwrap(), "no-store");
+        let me_guest_json: serde_json::Value = me_guest.json().await.unwrap();
+        assert_eq!(me_guest_json["is_admin"], false);
+        assert!(me_guest_json["email"].is_null());
+        assert!(me_guest_json["name"].is_null());
+
+        // 2. /admin for guest redirects 302 -> /api/auth/google/login
+        let admin_guest = client
+            .get(format!("http://{addr}/admin"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(admin_guest.status(), StatusCode::FOUND);
+        assert_eq!(
+            admin_guest.headers().get(header::LOCATION).unwrap(),
+            "/api/auth/google/login"
+        );
+
+        // 3. /api/admin/stats returns 401 for guest
+        let stats_guest = client
+            .get(format!("http://{addr}/api/admin/stats"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(stats_guest.status(), StatusCode::UNAUTHORIZED);
+
+        // 4. Non-admin user gets 403 on /admin and /api/admin/stats, and is_admin=false on /api/admin/me
+        let me_user = client
+            .get(format!("http://{addr}/api/admin/me"))
+            .header(header::AUTHORIZATION, format!("Bearer {user_tok}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(me_user.status(), StatusCode::OK);
+        let me_user_json: serde_json::Value = me_user.json().await.unwrap();
+        assert_eq!(me_user_json["is_admin"], false);
+        assert_eq!(me_user_json["email"], "guestuser@example.com");
+
+        let admin_user = client
+            .get(format!("http://{addr}/admin"))
+            .header(header::AUTHORIZATION, format!("Bearer {user_tok}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(admin_user.status(), StatusCode::FORBIDDEN);
+
+        let stats_user = client
+            .get(format!("http://{addr}/api/admin/stats"))
+            .header(header::AUTHORIZATION, format!("Bearer {user_tok}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(stats_user.status(), StatusCode::FORBIDDEN);
+
+        // 5. Admin gets 200 on /admin, /api/admin/me, /api/admin/stats, /api/admin/rooms, /api/admin/sessions, /api/admin/logs
+        let admin_page_resp = client
+            .get(format!("http://{addr}/admin"))
+            .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(admin_page_resp.status(), StatusCode::OK);
+        assert_eq!(
+            admin_page_resp.headers().get("cache-control").unwrap(),
+            "no-store"
+        );
+        let html_body = admin_page_resp.text().await.unwrap();
+        assert!(html_body.contains("<!doctype html>") || html_body.contains("<html"));
+
+        let me_admin = client
+            .get(format!("http://{addr}/api/admin/me"))
+            .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(me_admin.status(), StatusCode::OK);
+        let me_admin_json: serde_json::Value = me_admin.json().await.unwrap();
+        assert_eq!(me_admin_json["is_admin"], true);
+        assert_eq!(me_admin_json["email"], "admin@example.com");
+
+        let stats_admin = client
+            .get(format!("http://{addr}/api/admin/stats"))
+            .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(stats_admin.status(), StatusCode::OK);
+        let stats_json: serde_json::Value = stats_admin.json().await.unwrap();
+        assert_eq!(stats_json["max_rooms"], MAX_ROOMS);
+        assert_eq!(stats_json["max_clients_per_room"], MAX_CLIENTS_PER_ROOM);
+        assert_eq!(stats_json["sessions_total"], 2);
+        assert!(stats_json["http_requests_total"].as_u64().unwrap() >= 1);
+
+        // 6. Sessions endpoint never exposes raw tokens; self-revoke returns 400; revoking other returns 200
+        let sessions_resp = client
+            .get(format!("http://{addr}/api/admin/sessions"))
+            .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(sessions_resp.status(), StatusCode::OK);
+        let sessions_text = sessions_resp.text().await.unwrap();
+        assert!(!sessions_text.contains(admin_tok));
+        assert!(!sessions_text.contains(user_tok));
+
+        let admin_hash = auth::session_id_hash(admin_tok);
+        let user_hash = auth::session_id_hash(user_tok);
+
+        let self_revoke = client
+            .post(format!("http://{addr}/api/admin/sessions/{admin_hash}/revoke"))
+            .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(self_revoke.status(), StatusCode::BAD_REQUEST);
+
+        let other_revoke = client
+            .post(format!("http://{addr}/api/admin/sessions/{user_hash}/revoke"))
+            .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(other_revoke.status(), StatusCode::OK);
+
+        // Verify user session is gone
+        let me_user_after = client
+            .get(format!("http://{addr}/api/admin/me"))
+            .header(header::AUTHORIZATION, format!("Bearer {user_tok}"))
+            .send()
+            .await
+            .unwrap();
+        let me_user_after_json: serde_json::Value = me_user_after.json().await.unwrap();
+        assert!(me_user_after_json["email"].is_null());
+
+        // 7. Logs endpoint returns recorded events
+        let logs_resp = client
+            .get(format!("http://{addr}/api/admin/logs"))
+            .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(logs_resp.status(), StatusCode::OK);
+        let logs_json: serde_json::Value = logs_resp.json().await.unwrap();
+        assert!(!logs_json["events"].as_array().unwrap().is_empty());
+
+        let _ = std::fs::remove_file(&state.auth.store_path);
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn ws_oversized_snapshot_sends_notice() {
+        let cfg = ServerConfig {
+            host: "127.0.0.1".into(),
+            port: 0,
+            static_dir: PathBuf::from("."),
+        };
+        let app = build_router(&cfg);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let url = format!("ws://{addr}/ws?room=test-large-snap");
+        let (mut ws, _) = connect_async(&url).await.unwrap();
+        let _ = ws.next().await; // Welcome
+
+        let big_scene = format!("{{\"data\":\"{}\"}}", "x".repeat(MAX_SNAPSHOT_BYTES + 1024));
+        let snap_msg = serde_json::to_string(&ClientMsg::Snapshot {
+            scene_json: big_scene,
+        })
+        .unwrap();
+        ws.send(tokio_tungstenite::tungstenite::Message::Text(
+            snap_msg.into(),
+        ))
+        .await
+        .unwrap();
+
+        let mut saw_notice = false;
+        for _ in 0..4 {
+            if let Ok(Some(Ok(tokio_tungstenite::tungstenite::Message::Text(txt)))) =
+                tokio::time::timeout(Duration::from_millis(500), ws.next()).await
+            {
+                if let Ok(ServerMsg::Notice { message }) = serde_json::from_str(&txt) {
+                    assert!(message.contains("2 MiB"));
+                    saw_notice = true;
+                    break;
+                }
+            }
+        }
+        assert!(saw_notice, "expected ServerMsg::Notice for oversized snapshot");
         server_task.abort();
     }
 }

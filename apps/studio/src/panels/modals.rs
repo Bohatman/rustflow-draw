@@ -753,33 +753,35 @@ pub fn render_extra_modals(app: &mut BohatDrawApp, ctx: &egui::Context) {
                             image_b64,
                             depth_25d: app.sym_depth_25d,
                             height_3d: app.sym_height_3d,
+                            updated_at: crate::platform::now_unix_ms(),
+                            deleted: false,
                         };
-                        app.custom_stencil_textures.remove(&stencil_id);
-                        if let Some(pos) = app.custom_stencils.iter().position(|c| c.id == stencil_id) {
-                            app.custom_stencils[pos] = stencil;
-                        } else {
-                            app.custom_stencils.push(stencil);
-                        }
-                        if let Some(nid) = app.sym_editing_node_id {
-                            if let Some(node) = app.bridge.scene.get_node_mut(nid) {
-                                node.title = label.clone();
-                                node.shape = base_shape;
-                                node.custom_layers = app.sym_layers.clone();
-                                node.image_data = app.sym_image_bytes.clone();
-                                node.style.depth_25d = app.sym_depth_25d;
-                                node.style.height_3d = app.sym_height_3d;
+                        match app.upsert_custom_stencil(stencil, ctx) {
+                            Ok(()) => {
+                                if let Some(nid) = app.sym_editing_node_id {
+                                    if let Some(node) = app.bridge.scene.get_node_mut(nid) {
+                                        node.title = label.clone();
+                                        node.shape = base_shape;
+                                        node.custom_layers = app.sym_layers.clone();
+                                        node.image_data = app.sym_image_bytes.clone();
+                                        node.style.depth_25d = app.sym_depth_25d;
+                                        node.style.height_3d = app.sym_height_3d;
+                                    }
+                                    app.image_textures.remove(&nid);
+                                    app.image_texture_hashes.remove(&nid);
+                                    app.broadcast_scene_snapshot();
+                                }
+                                app.set_status(if app.inventory.user.is_some() {
+                                    format!("Saved symbol '{label}' & syncing to Google Drive")
+                                } else {
+                                    format!("Saved symbol '{label}' locally")
+                                });
+                                app.show_symbol_studio = false;
                             }
-                            app.image_textures.remove(&nid);
-                            app.image_texture_hashes.remove(&nid);
-                            app.broadcast_scene_snapshot();
+                            Err(err) => {
+                                app.set_status(err);
+                            }
                         }
-                        app.persist_custom_symbols(ctx);
-                        app.set_status(if app.inventory.user.is_some() {
-                            format!("Saved symbol '{label}' & syncing to Google Drive")
-                        } else {
-                            format!("Saved symbol '{label}' locally")
-                        });
-                        app.show_symbol_studio = false;
                     }
 
                     if let Some(nid) = app.sym_editing_node_id {
@@ -799,7 +801,7 @@ pub fn render_extra_modals(app: &mut BohatDrawApp, ctx: &egui::Context) {
                     }
                 });
             });
-        app.show_symbol_studio = open;
+        app.show_symbol_studio = open && app.show_symbol_studio;
     }
 
     if app.show_guide_tour {

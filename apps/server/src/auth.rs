@@ -121,6 +121,10 @@ pub struct StoredSession {
     pub expires_at: u64,
     #[serde(default)]
     pub session_expires_at: u64,
+    #[serde(default)]
+    pub created_at: u64,
+    #[serde(default)]
+    pub last_seen: u64,
     pub root_folder_id: Option<String>,
     #[serde(default)]
     pub root_folder_name: Option<String>,
@@ -245,6 +249,15 @@ impl AuthStore {
             return None;
         }
         if current.expires_at > now + 60 {
+            if now.saturating_sub(current.last_seen) >= 60 {
+                let mut guard = self.sessions.write().await;
+                if let Some(entry) = guard.get_mut(token) {
+                    if now.saturating_sub(entry.last_seen) >= 60 {
+                        entry.last_seen = now;
+                    }
+                    return Some(entry.clone());
+                }
+            }
             return Some(current);
         }
 
@@ -261,6 +274,15 @@ impl AuthStore {
             return None;
         }
         if current.expires_at > now + 60 {
+            if now.saturating_sub(current.last_seen) >= 60 {
+                let mut guard = self.sessions.write().await;
+                if let Some(entry) = guard.get_mut(token) {
+                    if now.saturating_sub(entry.last_seen) >= 60 {
+                        entry.last_seen = now;
+                    }
+                    return Some(entry.clone());
+                }
+            }
             return Some(current);
         }
 
@@ -270,8 +292,12 @@ impl AuthStore {
         let updated = {
             let mut guard = self.sessions.write().await;
             let entry = guard.get_mut(token)?;
+            let now = unix_now();
             entry.access_token = refreshed.access_token;
-            entry.expires_at = unix_now() + refreshed.expires_in.unwrap_or(3500);
+            entry.expires_at = now + refreshed.expires_in.unwrap_or(3500);
+            if now.saturating_sub(entry.last_seen) >= 60 {
+                entry.last_seen = now;
+            }
             if let Some(rt) = refreshed.refresh_token {
                 entry.refresh_token = Some(rt);
             }
@@ -365,6 +391,16 @@ pub fn escape_html(input: &str) -> String {
 pub fn pkce_code_challenge(verifier: &str) -> String {
     let digest = Sha256::digest(verifier.as_bytes());
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
+}
+
+pub fn session_id_hash(token: &str) -> String {
+    let digest = Sha256::digest(token.as_bytes());
+    let mut hex = String::with_capacity(10);
+    for b in &digest[..5] {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    hex
 }
 
 fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -690,6 +726,7 @@ pub async fn google_callback(
 
     let now = unix_now();
     let session_token = random_token_b64(32);
+    let user_email_log = user_info.email.clone();
     let sess = StoredSession {
         token: session_token.clone(),
         user: UserProfile {
@@ -702,6 +739,8 @@ pub async fn google_callback(
         refresh_token: tok_resp.refresh_token,
         expires_at: now + tok_resp.expires_in.unwrap_or(3500),
         session_expires_at: now + SESSION_TTL_SECS,
+        created_at: now,
+        last_seen: now,
         root_folder_id: None,
         root_folder_name: None,
     };
@@ -730,6 +769,7 @@ pub async fn google_callback(
         sessions.insert(session_token.clone(), sess);
     }
     state.auth.persist().await;
+    state.log_event("info", format!("User signed in: {user_email_log}"));
 
     if let Some(native_port) = pending.native_port {
         let url = format!(

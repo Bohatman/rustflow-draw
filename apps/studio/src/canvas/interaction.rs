@@ -1276,7 +1276,17 @@ pub(super) fn handle_canvas_input(
             );
             app.bridge.selection.clear();
             for n in app.bridge.scene.nodes() {
-                if n.visible && wrect.intersects(&n.bounds) {
+                if !n.visible {
+                    continue;
+                }
+                let hit = if is_3d {
+                    wrect.intersects(&n.bounds)
+                        || render3d::node_top_screen_bounds_3d(canvas_rect, app, n)
+                            .is_some_and(|(srect, _, _)| mrect.intersects(srect))
+                } else {
+                    wrect.intersects(&n.bounds)
+                };
+                if hit {
                     app.bridge.selection.selected_nodes.push(n.id);
                 }
             }

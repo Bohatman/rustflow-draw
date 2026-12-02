@@ -8,9 +8,16 @@ use std::sync::{Arc, Mutex};
 
 pub const CUSTOM_SYMBOLS_DRIVE_NAME: &str = "_bohat_custom_symbols";
 
+#[derive(Debug, Clone, serde::Deserialize)]
+struct AdminMeResp {
+    #[serde(default)]
+    is_admin: bool,
+}
+
 #[derive(Debug, Clone)]
 pub enum InventoryEvent {
     AuthLoaded(AuthMeResponse),
+    AdminStatusLoaded(bool),
     #[allow(dead_code)]
     NativeTokenReceived(String),
     LoggedOut,
@@ -21,6 +28,7 @@ pub enum InventoryEvent {
     PreviewLoaded(String, String),
     DiagramSaved(DriveSaveDiagramResp),
     CustomSymbolsLoaded(String, String),
+    CustomSymbolsNotFound,
     CustomSymbolsSaved(String),
     Mutated(String),
     Error(String),
@@ -28,6 +36,7 @@ pub enum InventoryEvent {
 
 pub struct InventoryState {
     pub user: Option<UserProfile>,
+    pub is_admin: bool,
     pub google_enabled: bool,
     pub auth_checked: bool,
     pub bearer_token: Option<String>,
@@ -74,6 +83,7 @@ impl InventoryState {
 
         Self {
             user: None,
+            is_admin: false,
             google_enabled: false,
             auth_checked: false,
             bearer_token: None,
@@ -141,6 +151,38 @@ impl InventoryState {
             };
             push_event(&events, ev);
         });
+    }
+
+    pub fn fetch_admin_me(&mut self, ctx: egui::Context) {
+        if self.user.is_none() {
+            self.is_admin = false;
+            return;
+        }
+        let url = format!("{}/api/admin/me", self.server_base);
+        let token = self.bearer_token.clone();
+        let events = Arc::clone(&self.events);
+        spawn_http_json("GET", url, None, token, ctx, move |res| {
+            let is_admin = res
+                .ok()
+                .and_then(|body| serde_json::from_str::<AdminMeResp>(&body).ok())
+                .map(|r| r.is_admin)
+                .unwrap_or(false);
+            push_event(&events, InventoryEvent::AdminStatusLoaded(is_admin));
+        });
+    }
+
+    pub fn open_admin_dashboard(&self) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Some(win) = web_sys::window() {
+                let _ = win.open_with_url_and_target("/admin", "_blank");
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let url = format!("{}/admin", self.server_base);
+            let _ = open_browser_url(&url);
+        }
     }
 
     pub fn start_google_login(&mut self, ctx: egui::Context) {
@@ -243,6 +285,7 @@ impl InventoryState {
         let token = self.bearer_token.clone();
         let events = Arc::clone(&self.events);
         self.user = None;
+        self.is_admin = false;
         self.bearer_token = None;
         self.items.clear();
         self.preview_textures.clear();
@@ -250,6 +293,8 @@ impl InventoryState {
         self.folder_stack.clear();
         self.root_folder_id = None;
         self.active_file_id = None;
+        self.custom_symbols_file_id = None;
+        self.custom_symbols_synced = false;
         self.show_modal = false;
         spawn_http_json("POST", url, Some("{}".to_string()), token, ctx, move |_| {
             push_event(&events, InventoryEvent::LoggedOut);
@@ -445,28 +490,51 @@ impl InventoryState {
         let events = Arc::clone(&self.events);
         let ctx_for_load = ctx.clone();
         spawn_http_json("GET", list_url, None, token, ctx, move |res| {
-            let Ok(body) = res else { return };
-            let Ok(list) = serde_json::from_str::<DriveListResponse>(&body) else {
-                return;
+            let body = match res {
+                Ok(b) => b,
+                Err(err) => {
+                    push_event(
+                        &events,
+                        InventoryEvent::Error(format!("Symbol Drive sync failed: {err}")),
+                    );
+                    return;
+                }
+            };
+            let list = match serde_json::from_str::<DriveListResponse>(&body) {
+                Ok(l) => l,
+                Err(err) => {
+                    push_event(
+                        &events,
+                        InventoryEvent::Error(format!("Symbol Drive list parse error: {err}")),
+                    );
+                    return;
+                }
             };
             let found = list.items.iter().find(|it| {
                 !it.is_folder
                     && (it.name == CUSTOM_SYMBOLS_DRIVE_NAME
                         || it.name.starts_with(CUSTOM_SYMBOLS_DRIVE_NAME))
             });
-            let Some(item) = found else { return };
+            let Some(item) = found else {
+                push_event(&events, InventoryEvent::CustomSymbolsNotFound);
+                return;
+            };
             let fid = item.id.clone();
             let load_url = format!("{base}/api/drive/diagrams/{fid}");
             let events2 = Arc::clone(&events);
             spawn_http_json("GET", load_url, None, token_for_load, ctx_for_load, move |res2| {
-                if let Ok(txt) = res2 {
-                    if let Ok(loaded) = serde_json::from_str::<DriveLoadDiagramResp>(&txt) {
-                        push_event(
-                            &events2,
-                            InventoryEvent::CustomSymbolsLoaded(loaded.id, loaded.scene_json),
-                        );
-                    }
-                }
+                let ev = match res2 {
+                    Ok(txt) => match serde_json::from_str::<DriveLoadDiagramResp>(&txt) {
+                        Ok(loaded) => {
+                            InventoryEvent::CustomSymbolsLoaded(loaded.id, loaded.scene_json)
+                        }
+                        Err(e) => InventoryEvent::Error(format!(
+                            "Symbol Drive load parse error: {e}"
+                        )),
+                    },
+                    Err(err) => InventoryEvent::Error(format!("Symbol Drive load failed: {err}")),
+                };
+                push_event(&events2, ev);
             });
         });
     }
@@ -482,8 +550,15 @@ impl InventoryState {
             name: CUSTOM_SYMBOLS_DRIVE_NAME.to_string(),
             scene_json: symbols_json,
         };
-        let Ok(body) = serde_json::to_string(&req) else {
-            return;
+        let body = match serde_json::to_string(&req) {
+            Ok(b) => b,
+            Err(e) => {
+                push_event(
+                    &self.events,
+                    InventoryEvent::Error(format!("Symbol Drive serialize error: {e}")),
+                );
+                return;
+            }
         };
         let url = format!("{}/api/drive/diagrams", self.server_base);
         let token = self.bearer_token.clone();

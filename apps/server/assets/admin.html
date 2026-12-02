@@ -1,0 +1,700 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<title>Bohat Draw — Admin</title>
+<style>
+:root{
+  --navy:#00008B;--indigo:#6366f1;--indigo-d:#4f46e5;
+  --bg:#f5f6fb;--panel:#ffffff;--panel2:#f0f2fa;--text:#151a33;--muted:#5d6482;--border:#dfe3f0;
+  --ok:#16a34a;--warn:#d97706;--err:#dc2626;--info:#2563eb;--debug:#7c8299;
+  --shadow:0 1px 2px rgba(16,24,64,.06),0 4px 16px rgba(16,24,64,.06);
+  --radius:12px;
+}
+@media (prefers-color-scheme:dark){
+  :root{--bg:#0b0d1d;--panel:#14172c;--panel2:#1b1f3a;--text:#e6e8f5;--muted:#9aa0bf;--border:#272c4d;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 4px 16px rgba(0,0,0,.3);--navy:#8b93ff;}
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased}
+a{color:var(--indigo)}
+a:hover{color:var(--indigo-d)}
+:focus-visible{outline:3px solid var(--indigo);outline-offset:2px;border-radius:6px}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0}
+header.top{position:sticky;top:0;z-index:20;background:linear-gradient(90deg,#00008B,#3730a3 60%,#6366f1);color:#fff;box-shadow:0 2px 12px rgba(0,0,60,.25)}
+.top-in{max-width:1280px;margin:0 auto;padding:12px 20px;display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;letter-spacing:.2px;margin:0}
+.logo{width:30px;height:30px;border-radius:8px;background:rgba(255,255,255,.15);display:grid;place-items:center}
+.meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;font-size:13px;opacity:.95}
+.pill{display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.2);padding:3px 10px;border-radius:999px;white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:#9ca3af;display:inline-block}
+.dot.live{background:#4ade80;box-shadow:0 0 0 0 rgba(74,222,128,.7);animation:pulse 2s infinite}
+.dot.bad{background:#f87171}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(74,222,128,.6)}70%{box-shadow:0 0 0 8px rgba(74,222,128,0)}100%{box-shadow:0 0 0 0 rgba(74,222,128,0)}}
+@media (prefers-reduced-motion:reduce){.dot.live{animation:none}.spin{animation:none!important}}
+.spacer{flex:1}
+.actions{display:flex;gap:8px;align-items:center}
+.btn{appearance:none;border:1px solid var(--border);background:var(--panel);color:var(--text);padding:7px 12px;border-radius:8px;font:inherit;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;text-decoration:none;line-height:1.2}
+.btn:hover{border-color:var(--indigo);color:var(--indigo)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn.primary{background:var(--indigo);border-color:var(--indigo);color:#fff}
+.btn.primary:hover{background:var(--indigo-d);color:#fff}
+.btn.danger{color:var(--err);border-color:color-mix(in srgb,var(--err) 40%,var(--border))}
+.btn.danger:hover{background:var(--err);color:#fff;border-color:var(--err)}
+.btn.sm{padding:4px 9px;font-size:12.5px}
+.top .btn{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.3);color:#fff}
+.top .btn:hover{background:#fff;color:#00008B;border-color:#fff}
+main{max-width:1280px;margin:0 auto;padding:20px}
+.gate{max-width:520px;margin:60px auto;text-align:center;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:32px;box-shadow:var(--shadow)}
+.gate h2{margin:0 0 8px}
+.gate p{color:var(--muted)}
+section.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow);margin-bottom:20px;overflow:hidden}
+.card-h{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--border)}
+.card-h h2{font-size:15px;margin:0;font-weight:700}
+.card-h .sub{color:var(--muted);font-size:12.5px}
+.card-b{padding:16px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px;margin-bottom:20px}
+.kpi{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px;box-shadow:var(--shadow);position:relative;overflow:hidden}
+.kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--indigo)}
+.kpi.k-navy::before{background:var(--navy)}
+.kpi.k-ok::before{background:var(--ok)}
+.kpi.k-warn::before{background:var(--warn)}
+.kpi.k-err::before{background:var(--err)}
+.kpi .l{color:var(--muted);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.5px}
+.kpi .v{font-size:24px;font-weight:750;margin-top:4px;font-variant-numeric:tabular-nums;word-break:break-word}
+.kpi .s{color:var(--muted);font-size:12.5px;margin-top:2px;font-variant-numeric:tabular-nums}
+.bar{height:5px;background:var(--panel2);border-radius:3px;margin-top:8px;overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--indigo);width:0;transition:width .4s}
+.charts{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.chart{background:var(--panel2);border-radius:10px;padding:10px 12px}
+.chart .ct{display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);font-weight:600}
+.chart .ct b{color:var(--text);font-variant-numeric:tabular-nums}
+.chart svg{display:block;width:100%;height:70px;margin-top:6px}
+.tbl-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--border);vertical-align:middle}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);font-weight:700;background:var(--panel2);white-space:nowrap}
+tbody tr:hover{background:color-mix(in srgb,var(--indigo) 5%,transparent)}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+td.act{white-space:nowrap;text-align:right}
+td.act .btn+.btn,td.act .btn+a,td.act a+.btn{margin-left:6px}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}
+.badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:700;background:var(--panel2);color:var(--muted)}
+.badge.you{background:color-mix(in srgb,var(--indigo) 18%,transparent);color:var(--indigo)}
+details.users summary{cursor:pointer;color:var(--indigo);font-weight:600;list-style:none}
+details.users summary::-webkit-details-marker{display:none}
+details.users summary::before{content:"▸ ";}
+details.users[open] summary::before{content:"▾ ";}
+details.users ul{margin:6px 0 0;padding-left:18px;color:var(--muted);font-size:12.5px}
+.empty,.errbox{padding:28px 16px;text-align:center;color:var(--muted)}
+.errbox{color:var(--err)}
+input[type=search],select{font:inherit;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--panel);color:var(--text);min-width:0}
+input[type=search]{width:240px;max-width:100%}
+input[type=search]:focus,select:focus{border-color:var(--indigo);outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--indigo) 30%,transparent)}
+.tools{display:flex;gap:8px;align-items:center;margin-left:auto;flex-wrap:wrap}
+.logs{max-height:420px;overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;background:var(--panel2)}
+.log{display:grid;grid-template-columns:170px 62px 1fr;gap:10px;padding:5px 14px;border-bottom:1px solid var(--border)}
+.log .ts{color:var(--muted);white-space:nowrap}
+.log .lv{font-weight:700}
+.log .m{white-space:pre-wrap;word-break:break-word}
+.lv-error{color:var(--err)}.lv-warn{color:var(--warn)}.lv-info{color:var(--info)}.lv-debug,.lv-trace{color:var(--debug)}
+.log.e-error{background:color-mix(in srgb,var(--err) 8%,transparent)}
+.log.e-warn{background:color-mix(in srgb,var(--warn) 7%,transparent)}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px}
+@keyframes sp{to{transform:rotate(360deg)}}
+#toasts{position:fixed;right:16px;bottom:16px;z-index:50;display:flex;flex-direction:column;gap:8px;max-width:calc(100vw - 32px)}
+.toast{background:var(--panel);color:var(--text);border:1px solid var(--border);border-left:4px solid var(--ok);border-radius:10px;padding:10px 14px;box-shadow:var(--shadow);min-width:240px;max-width:380px;animation:tin .2s ease-out}
+.toast.err{border-left-color:var(--err)}
+@keyframes tin{from{transform:translateY(8px);opacity:0}to{transform:none;opacity:1}}
+footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 30px}
+@media (max-width:820px){
+  .charts{grid-template-columns:1fr}
+  .log{grid-template-columns:1fr;gap:2px}
+  main{padding:14px}
+  .top-in{padding:10px 14px}
+  .kpis{grid-template-columns:1fr 1fr}
+}
+@media (max-width:560px){
+  .kpis{grid-template-columns:1fr}
+  .tools{margin-left:0;width:100%}
+  input[type=search]{width:100%}
+  /* stacked table rows */
+  table.stack thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+  table.stack,table.stack tbody,table.stack tr,table.stack td{display:block;width:100%}
+  table.stack tr{border-bottom:1px solid var(--border);padding:8px 0}
+  table.stack td{border:0;padding:4px 14px;text-align:left!important;display:flex;gap:10px;justify-content:space-between}
+  table.stack td::before{content:attr(data-label);color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase}
+  table.stack td.act{justify-content:flex-end}
+  table.stack td.act::before{content:none}
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <h1 class="brand"><span class="logo" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+    </span>Bohat Draw — Admin</h1>
+    <div class="meta" aria-live="polite">
+      <span class="pill" title="Connection status"><span id="liveDot" class="dot" aria-hidden="true"></span><span id="liveTxt">Connecting…</span></span>
+      <span class="pill" id="verPill" hidden>v<span id="ver"></span></span>
+      <span class="pill" id="upPill" hidden>Up <span id="upTop"></span></span>
+    </div>
+    <div class="spacer"></div>
+    <div class="actions">
+      <span id="who" class="meta"></span>
+      <a class="btn" href="/">← Back to app</a>
+      <button class="btn" id="logoutBtn" type="button" hidden>Sign out</button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <div id="gate" class="gate" hidden></div>
+
+  <div id="dash" hidden>
+    <h2 class="sr-only">Overview</h2>
+    <div class="kpis" id="kpis">
+      <div class="kpi k-ok"><div class="l">Live collaborators</div><div class="v" id="k-ws">–</div><div class="s" id="k-ws-s">&nbsp;</div></div>
+      <div class="kpi"><div class="l">Active rooms</div><div class="v" id="k-rooms">–</div><div class="s" id="k-rooms-s">&nbsp;</div><div class="bar"><i id="k-rooms-bar"></i></div></div>
+      <div class="kpi k-navy"><div class="l">Unique IPs</div><div class="v" id="k-ips">–</div><div class="s">connected WebSocket peers</div></div>
+      <div class="kpi"><div class="l">Sessions</div><div class="v" id="k-sess">–</div><div class="s" id="k-sess-s">active / total</div></div>
+      <div class="kpi k-navy"><div class="l">Memory (RSS)</div><div class="v" id="k-mem">–</div><div class="s" id="k-mem-s">&nbsp;</div></div>
+      <div class="kpi k-ok"><div class="l">Uptime</div><div class="v" id="k-up">–</div><div class="s" id="k-up-s">&nbsp;</div></div>
+      <div class="kpi" id="k-http-card"><div class="l">HTTP requests</div><div class="v" id="k-http">–</div><div class="s" id="k-http-s">&nbsp;</div></div>
+      <div class="kpi" id="k-wst-card"><div class="l">WS connections</div><div class="v" id="k-wst">–</div><div class="s" id="k-wst-s">&nbsp;</div></div>
+      <div class="kpi" id="k-drv-card"><div class="l">Drive saves</div><div class="v" id="k-drv">–</div><div class="s" id="k-drv-s">&nbsp;</div></div>
+    </div>
+
+    <section class="card" aria-labelledby="h-trend">
+      <div class="card-h"><h2 id="h-trend">Live trends</h2><span class="sub">sampled every 5s while this tab is visible</span></div>
+      <div class="card-b charts">
+        <div class="chart"><div class="ct"><span>Live collaborators</span><b id="c-ws-v">–</b></div><svg id="c-ws" viewBox="0 0 300 70" preserveAspectRatio="none" role="img" aria-label="Live collaborators over time"></svg></div>
+        <div class="chart"><div class="ct"><span>Memory RSS</span><b id="c-mem-v">–</b></div><svg id="c-mem" viewBox="0 0 300 70" preserveAspectRatio="none" role="img" aria-label="Memory usage over time"></svg></div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="h-rooms">
+      <div class="card-h">
+        <h2 id="h-rooms">Rooms</h2><span class="sub" id="rooms-sub"></span>
+        <div class="tools"><button class="btn sm" type="button" id="roomsRefresh" aria-label="Refresh rooms">↻ Refresh</button></div>
+      </div>
+      <div id="rooms-body" class="tbl-wrap"><div class="empty"><span class="spin" aria-hidden="true"></span> Loading rooms…</div></div>
+    </section>
+
+    <section class="card" aria-labelledby="h-sess">
+      <div class="card-h">
+        <h2 id="h-sess">Sessions</h2><span class="sub" id="sess-sub"></span>
+        <div class="tools">
+          <label class="sr-only" for="sessFilter">Filter sessions</label>
+          <input type="search" id="sessFilter" placeholder="Filter by name or email…" autocomplete="off">
+          <button class="btn sm" type="button" id="sessRefresh" aria-label="Refresh sessions">↻ Refresh</button>
+        </div>
+      </div>
+      <div id="sess-body" class="tbl-wrap"><div class="empty"><span class="spin" aria-hidden="true"></span> Loading sessions…</div></div>
+    </section>
+
+    <section class="card" aria-labelledby="h-logs">
+      <div class="card-h">
+        <h2 id="h-logs">Logs</h2><span class="sub" id="logs-sub">auto-refresh every 10s</span>
+        <div class="tools">
+          <label class="sr-only" for="logLevel">Minimum level</label>
+          <select id="logLevel">
+            <option value="all">All levels</option>
+            <option value="debug">Debug+</option>
+            <option value="info">Info+</option>
+            <option value="warn">Warn+</option>
+            <option value="error">Error only</option>
+          </select>
+          <label class="sr-only" for="logFilter">Search logs</label>
+          <input type="search" id="logFilter" placeholder="Search messages…" autocomplete="off">
+          <button class="btn sm" type="button" id="logsRefresh" aria-label="Refresh logs">↻ Refresh</button>
+        </div>
+      </div>
+      <div id="logs-body" class="logs" role="log" aria-live="off"><div class="empty"><span class="spin" aria-hidden="true"></span> Loading logs…</div></div>
+    </section>
+
+    <footer>Health: <span id="health">checking…</span> · Last update: <span id="lastUpd">–</span></footer>
+  </div>
+</main>
+<div id="toasts" role="status" aria-live="polite"></div>
+
+<script>
+(function(){
+'use strict';
+
+/* ---------- helpers ---------- */
+var $ = function(id){ return document.getElementById(id); };
+function el(tag, attrs, children){
+  var e = document.createElement(tag);
+  if (attrs) for (var k in attrs) {
+    if (!Object.prototype.hasOwnProperty.call(attrs, k)) continue;
+    var v = attrs[k];
+    if (v == null || v === false) continue;
+    if (k === 'text') e.textContent = String(v);
+    else if (k === 'class') e.className = v;
+    else if (k.slice(0,2) === 'on' && typeof v === 'function') e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? '' : String(v));
+  }
+  if (children != null) {
+    if (!Array.isArray(children)) children = [children];
+    children.forEach(function(c){
+      if (c == null || c === false) return;
+      e.appendChild(typeof c === 'object' ? c : document.createTextNode(String(c)));
+    });
+  }
+  return e;
+}
+function clear(node){ while (node.firstChild) node.removeChild(node.firstChild); }
+function setText(id, v){ var n = $(id); if (n) n.textContent = (v == null ? '' : String(v)); }
+function str(v){ return v == null ? '' : String(v); }
+function num(v){ var n = Number(v); return isFinite(n) ? n : 0; }
+function fmtInt(v){ return num(v).toLocaleString(); }
+function fmtBytes(b){
+  b = num(b); if (b <= 0) return '0 B';
+  var u = ['B','KB','MB','GB','TB'], i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return (b >= 100 || i === 0 ? b.toFixed(0) : b.toFixed(1)) + ' ' + u[i];
+}
+function fmtDur(s){
+  s = Math.max(0, Math.floor(num(s)));
+  var d = Math.floor(s/86400), h = Math.floor(s%86400/3600), m = Math.floor(s%3600/60), x = s%60;
+  if (d) return d + 'd ' + h + 'h';
+  if (h) return h + 'h ' + m + 'm';
+  if (m) return m + 'm ' + x + 's';
+  return x + 's';
+}
+/* Accepts unix seconds, unix ms, or ISO/RFC3339 strings. */
+function toDate(v){
+  if (v == null || v === '') return null;
+  if (typeof v === 'number' || /^\d+(\.\d+)?$/.test(String(v))) {
+    var n = Number(v); if (!isFinite(n)) return null;
+    return new Date(n < 1e12 ? n * 1000 : n);
+  }
+  var t = Date.parse(String(v));
+  return isNaN(t) ? null : new Date(t);
+}
+function fmtAbs(v){
+  var d = toDate(v); if (!d) return '–';
+  return d.toLocaleString(undefined, {year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+}
+function fmtRel(v){
+  var d = toDate(v); if (!d) return '–';
+  var diff = (d.getTime() - Date.now()) / 1000, a = Math.abs(diff), out;
+  if (a < 45) return diff < 0 ? 'just now' : 'in a moment';
+  if (a < 3600) out = Math.round(a/60) + ' min';
+  else if (a < 86400) out = Math.round(a/3600) + ' h';
+  else out = Math.round(a/86400) + ' d';
+  return diff < 0 ? out + ' ago' : 'in ' + out;
+}
+function fmtLogTs(v){
+  var d = toDate(v); if (!d) return str(v);
+  var p = function(n){ return (n < 10 ? '0' : '') + n; };
+  return d.getFullYear() + '-' + p(d.getMonth()+1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+
+function toast(msg, isErr){
+  var t = el('div', {class: 'toast' + (isErr ? ' err' : ''), role: isErr ? 'alert' : null, text: msg});
+  $('toasts').appendChild(t);
+  setTimeout(function(){ if (t.parentNode) t.parentNode.removeChild(t); }, isErr ? 6000 : 3500);
+}
+
+/* ---------- API ---------- */
+function ApiError(status, msg){ this.status = status; this.message = msg; }
+function api(path, opts){
+  opts = opts || {};
+  var init = {credentials: 'same-origin', method: opts.method || 'GET', headers: {'Accept': 'application/json'}, cache: 'no-store'};
+  if (init.method !== 'GET') {
+    init.headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(opts.body || {});
+  }
+  return fetch(path, init).then(function(r){
+    return r.text().then(function(txt){
+      var data = null;
+      if (txt) { try { data = JSON.parse(txt); } catch (e) { data = null; } }
+      if (!r.ok) {
+        var m = (data && (data.error || data.message)) || (txt && txt.length < 200 ? txt : '') || ('HTTP ' + r.status);
+        if (r.status === 401 || r.status === 403) handleAuth(r.status);
+        throw new ApiError(r.status, str(m));
+      }
+      return data || {};
+    });
+  }, function(){ throw new ApiError(0, 'Network error'); });
+}
+
+var authFailed = false;
+function handleAuth(status){
+  if (authFailed) return;
+  authFailed = true;
+  stopTimers();
+  showGate(status);
+}
+function showGate(status){
+  $('dash').hidden = true;
+  var g = $('gate'); clear(g); g.hidden = false;
+  setLive(false, status === 401 ? 'Signed out' : 'No access');
+  if (status === 401) {
+    g.appendChild(el('h2', {text: 'Sign in required'}));
+    g.appendChild(el('p', {text: 'You need to sign in with an administrator account to view this dashboard.'}));
+    g.appendChild(el('a', {class: 'btn primary', href: '/api/auth/google/login'}, 'Sign in with Google'));
+  } else if (status === 403) {
+    g.appendChild(el('h2', {text: 'Access denied'}));
+    g.appendChild(el('p', {text: 'Your account is signed in but is not an administrator.'}));
+    g.appendChild(el('div', {class: 'actions', style: 'justify-content:center'}, [
+      el('a', {class: 'btn', href: '/'}, 'Back to app'),
+      el('button', {class: 'btn primary', type: 'button', onclick: logout}, 'Sign out')
+    ]));
+  } else {
+    g.appendChild(el('h2', {text: 'Unable to load dashboard'}));
+    g.appendChild(el('p', {text: 'The server could not be reached. Please try again.'}));
+    g.appendChild(el('button', {class: 'btn primary', type: 'button', onclick: function(){ location.reload(); }}, 'Retry'));
+  }
+}
+
+function setLive(ok, txt){
+  $('liveDot').className = 'dot ' + (ok ? 'live' : 'bad');
+  setText('liveTxt', txt);
+}
+
+function logout(){
+  api('/api/auth/logout', {method: 'POST'}).catch(function(){}).then(function(){ location.href = '/'; });
+}
+
+/* ---------- stats + sparkline ---------- */
+var MAX_PTS = 120;
+var hist = {ws: [], mem: []};
+var me = null;
+
+function spark(svgId, data, color){
+  var svg = $(svgId); clear(svg);
+  var NS = 'http://www.w3.org/2000/svg', W = 300, H = 70, P = 4;
+  if (data.length < 2) {
+    var t = document.createElementNS(NS, 'text');
+    t.setAttribute('x', '150'); t.setAttribute('y', '40'); t.setAttribute('text-anchor', 'middle');
+    t.setAttribute('font-size', '11'); t.setAttribute('fill', 'currentColor'); t.setAttribute('opacity', '.55');
+    t.textContent = 'collecting samples…';
+    svg.appendChild(t); return;
+  }
+  var max = Math.max.apply(null, data), min = Math.min.apply(null, data);
+  if (max === min) { max += 1; min = Math.max(0, min - 1); }
+  var step = (W - 2*P) / (MAX_PTS - 1), off = (MAX_PTS - data.length) * step;
+  var pts = data.map(function(v, i){
+    var x = P + off + i * step, y = H - P - (v - min) / (max - min) * (H - 2*P);
+    return x.toFixed(1) + ',' + y.toFixed(1);
+  });
+  var area = document.createElementNS(NS, 'polygon');
+  var x0 = (P + off).toFixed(1), x1 = (P + off + (data.length - 1) * step).toFixed(1);
+  area.setAttribute('points', x0 + ',' + (H - P) + ' ' + pts.join(' ') + ' ' + x1 + ',' + (H - P));
+  area.setAttribute('fill', color); area.setAttribute('opacity', '.15');
+  var line = document.createElementNS(NS, 'polyline');
+  line.setAttribute('points', pts.join(' '));
+  line.setAttribute('fill', 'none'); line.setAttribute('stroke', color); line.setAttribute('stroke-width', '2');
+  line.setAttribute('vector-effect', 'non-scaling-stroke'); line.setAttribute('stroke-linejoin', 'round');
+  svg.appendChild(area); svg.appendChild(line);
+}
+
+function setCardTone(id, tone){
+  var c = $(id); if (!c) return;
+  c.className = 'kpi' + (tone ? ' k-' + tone : '');
+}
+
+function renderStats(s){
+  var ws = num(s.ws_clients), rooms = num(s.rooms), maxRooms = num(s.max_rooms);
+  var hasMem = s.memory_rss_bytes != null && isFinite(Number(s.memory_rss_bytes));
+  setText('k-ws', fmtInt(ws));
+  setText('k-ws-s', s.max_clients_per_room ? 'max ' + fmtInt(s.max_clients_per_room) + ' per room' : 'connected via WebSocket');
+  setText('k-rooms', fmtInt(rooms) + (maxRooms ? ' / ' + fmtInt(maxRooms) : ''));
+  var pct = maxRooms ? Math.min(100, rooms / maxRooms * 100) : 0;
+  setText('k-rooms-s', maxRooms ? pct.toFixed(0) + '% of capacity' : 'no room cap');
+  $('k-rooms-bar').style.width = pct.toFixed(1) + '%';
+  $('k-rooms-bar').style.background = pct >= 90 ? 'var(--err)' : pct >= 70 ? 'var(--warn)' : 'var(--indigo)';
+  setText('k-ips', fmtInt(s.ws_unique_ips));
+  setText('k-sess', fmtInt(s.sessions_active) + ' / ' + fmtInt(s.sessions_total));
+  setText('k-mem', hasMem ? fmtBytes(s.memory_rss_bytes) : 'N/A');
+  var memArr = hist.mem;
+  setText('k-mem-s', memArr.length ? 'peak this view ' + fmtBytes(Math.max.apply(null, memArr)) : '\u00a0');
+  setText('k-up', fmtDur(s.uptime_secs));
+  setText('k-up-s', s.started_at ? 'since ' + fmtAbs(s.started_at) : '\u00a0');
+  var req = num(s.http_requests_total), e5 = num(s.http_errors_5xx), rate = req ? e5 / req * 100 : 0;
+  setText('k-http', fmtInt(req));
+  setText('k-http-s', fmtInt(e5) + ' × 5xx · ' + rate.toFixed(rate < 1 ? 2 : 1) + '% error rate');
+  setCardTone('k-http-card', rate >= 5 ? 'err' : rate >= 1 ? 'warn' : null);
+  var wst = num(s.ws_connections_total), wsr = num(s.ws_rejected_total);
+  setText('k-wst', fmtInt(wst));
+  setText('k-wst-s', fmtInt(wsr) + ' rejected');
+  setCardTone('k-wst-card', wsr > 0 ? 'warn' : null);
+  var ds = num(s.drive_saves_total), de = num(s.drive_errors_total);
+  setText('k-drv', fmtInt(ds));
+  setText('k-drv-s', fmtInt(de) + ' errors');
+  setCardTone('k-drv-card', de > 0 ? (ds && de / ds > 0.1 ? 'err' : 'warn') : 'ok');
+  setText('ver', str(s.version)); $('verPill').hidden = !s.version;
+  setText('upTop', fmtDur(s.uptime_secs)); $('upPill').hidden = false;
+  setText('c-ws-v', fmtInt(ws));
+  setText('c-mem-v', hasMem ? fmtBytes(s.memory_rss_bytes) : 'N/A');
+  spark('c-ws', hist.ws, 'var(--indigo)');
+  spark('c-mem', hist.mem, 'var(--navy)');
+  setText('lastUpd', new Date().toLocaleTimeString());
+}
+
+function loadStats(){
+  return api('/api/admin/stats').then(function(s){
+    hist.ws.push(num(s.ws_clients));
+    if (hist.ws.length > MAX_PTS) hist.ws.shift();
+    if (s.memory_rss_bytes != null && isFinite(Number(s.memory_rss_bytes))) {
+      hist.mem.push(num(s.memory_rss_bytes));
+      if (hist.mem.length > MAX_PTS) hist.mem.shift();
+    }
+    renderStats(s);
+    setLive(true, 'Live');
+  }, function(e){
+    if (e.status !== 401 && e.status !== 403) setLive(false, 'Stats unavailable');
+  });
+}
+
+function loadHealth(){
+  return fetch('/healthz', {credentials: 'same-origin', cache: 'no-store'}).then(function(r){
+    return r.text().then(function(t){
+      var label = r.ok ? 'OK' : 'HTTP ' + r.status;
+      try { var j = JSON.parse(t); if (j && j.status) label = str(j.status); } catch (e) {}
+      setText('health', label);
+      $('health').style.color = r.ok ? 'var(--ok)' : 'var(--err)';
+    });
+  }).catch(function(){ setText('health', 'unreachable'); $('health').style.color = 'var(--err)'; });
+}
+
+/* ---------- rooms ---------- */
+function errBox(msg){ return el('div', {class: 'errbox', role: 'alert'}, '⚠ ' + msg); }
+function emptyBox(msg){ return el('div', {class: 'empty'}, msg); }
+function td(label, content, cls){ return el('td', {'data-label': label, class: cls || null}, content); }
+
+var openRooms = Object.create(null);
+
+function loadRooms(){
+  var body = $('rooms-body');
+  return api('/api/admin/rooms').then(function(d){
+    var rooms = Array.isArray(d.rooms) ? d.rooms.slice() : [];
+    rooms.sort(function(a, b){ return (b.clients ? b.clients.length : 0) - (a.clients ? a.clients.length : 0); });
+    setText('rooms-sub', rooms.length + (rooms.length === 1 ? ' room' : ' rooms'));
+    clear(body);
+    var activeIds = Object.create(null);
+    rooms.forEach(function(r){ activeIds[str(r.room_id)] = true; });
+    for (var k in openRooms) { if (!activeIds[k]) delete openRooms[k]; }
+    if (!rooms.length) { body.appendChild(emptyBox('No active rooms right now.')); return; }
+    var tb = el('tbody');
+    rooms.forEach(function(r){
+      var id = str(r.room_id);
+      var clients = Array.isArray(r.clients) ? r.clients : [];
+      var names = clients.map(function(c){ return str(c && c.name) || ('#' + str(c && c.id)); });
+      var users;
+      if (!clients.length) users = el('span', {class: 'badge'}, '0');
+      else {
+        var ul = el('ul');
+        clients.forEach(function(c){
+          ul.appendChild(el('li', null, [str(c && c.name) || 'Anonymous', ' ', el('span', {class: 'mono'}, '#' + str(c && c.id))]));
+        });
+        users = el('details', {class: 'users', title: names.join(', '), open: openRooms[id] ? true : null}, [el('summary', null, clients.length + (clients.length === 1 ? ' user' : ' users')), ul]);
+        users.addEventListener('toggle', function(){
+          if (users.open) openRooms[id] = true; else delete openRooms[id];
+        });
+      }
+      var closeBtn = el('button', {class: 'btn sm danger', type: 'button', 'aria-label': 'Close room ' + id}, 'Close');
+      closeBtn.addEventListener('click', function(){ closeRoom(id, closeBtn); });
+      tb.appendChild(el('tr', null, [
+        td('Room', el('code', {title: id}, id.length > 40 ? id.slice(0, 40) + '…' : id)),
+        td('Users', users),
+        td('Snapshot', fmtBytes(r.snapshot_bytes), 'num'),
+        td('Locks', fmtInt(r.locks), 'num'),
+        td('Duels', fmtInt(r.duels), 'num'),
+        td('Actions', [
+          el('a', {class: 'btn sm', href: '/?room=' + encodeURIComponent(id), target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Open room ' + id}, 'Open ↗'),
+          closeBtn
+        ], 'act')
+      ]));
+    });
+    var table = el('table', {class: 'stack'}, [
+      el('caption', {class: 'sr-only'}, 'Active collaboration rooms'),
+      el('thead', null, el('tr', null, [
+        el('th', {scope: 'col'}, 'Room'), el('th', {scope: 'col'}, 'Users'),
+        el('th', {scope: 'col', class: 'num'}, 'Snapshot'), el('th', {scope: 'col', class: 'num'}, 'Locks'),
+        el('th', {scope: 'col', class: 'num'}, 'Duels'), el('th', {scope: 'col', class: 'num'}, el('span', {class: 'sr-only'}, 'Actions'))
+      ])), tb
+    ]);
+    body.appendChild(table);
+  }, function(e){
+    if (e.status === 401 || e.status === 403) return;
+    clear(body); body.appendChild(errBox('Failed to load rooms: ' + e.message));
+  });
+}
+
+function closeRoom(id, btn){
+  if (!confirm('Close room "' + id + '"?\n\nAll connected collaborators will be disconnected.')) return;
+  btn.disabled = true;
+  api('/api/admin/rooms/' + encodeURIComponent(id) + '/close', {method: 'POST'}).then(function(){
+    toast('Room closed: ' + id);
+    loadRooms(); loadStats();
+  }, function(e){
+    btn.disabled = false;
+    toast('Could not close room: ' + e.message, true);
+  });
+}
+
+/* ---------- sessions ---------- */
+var sessions = [];
+var sessErr = null;
+
+function renderSessions(){
+  var body = $('sess-body'); clear(body);
+  if (sessErr) { body.appendChild(errBox('Failed to load sessions: ' + sessErr)); return; }
+  var q = $('sessFilter').value.trim().toLowerCase();
+  var list = sessions.filter(function(s){
+    if (!q) return true;
+    return (str(s.name) + ' ' + str(s.email) + ' ' + str(s.id)).toLowerCase().indexOf(q) !== -1;
+  });
+  setText('sess-sub', q ? list.length + ' of ' + sessions.length : sessions.length + (sessions.length === 1 ? ' session' : ' sessions'));
+  if (!sessions.length) { body.appendChild(emptyBox('No sessions.')); return; }
+  if (!list.length) { body.appendChild(emptyBox('No sessions match “' + q + '”.')); return; }
+  var tb = el('tbody');
+  var myEmail = me && me.email ? str(me.email).toLowerCase() : '';
+  list.forEach(function(s){
+    var id = str(s.id);
+    var isMine = myEmail && str(s.email).toLowerCase() === myEmail;
+    var btn = el('button', {class: 'btn sm danger', type: 'button', 'aria-label': 'Revoke session for ' + (str(s.email) || id)}, 'Revoke');
+    btn.addEventListener('click', function(){ revokeSession(s, btn); });
+    var exp = toDate(s.expires_at);
+    tb.appendChild(el('tr', null, [
+      td('Name', [str(s.name) || '—', isMine ? el('span', {class: 'badge you', style: 'margin-left:6px'}, 'you') : null]),
+      td('Email', str(s.email) || '—'),
+      td('Created', el('span', {title: fmtAbs(s.created_at)}, fmtRel(s.created_at))),
+      td('Last seen', el('span', {title: fmtAbs(s.last_seen)}, fmtRel(s.last_seen))),
+      td('Expires', el('span', {title: fmtAbs(s.expires_at), style: exp && exp.getTime() < Date.now() ? 'color:var(--err)' : null}, fmtRel(s.expires_at))),
+      td('Actions', btn, 'act')
+    ]));
+  });
+  body.appendChild(el('table', {class: 'stack'}, [
+    el('caption', {class: 'sr-only'}, 'Signed-in user sessions'),
+    el('thead', null, el('tr', null, [
+      el('th', {scope: 'col'}, 'Name'), el('th', {scope: 'col'}, 'Email'), el('th', {scope: 'col'}, 'Created'),
+      el('th', {scope: 'col'}, 'Last seen'), el('th', {scope: 'col'}, 'Expires'),
+      el('th', {scope: 'col', class: 'num'}, el('span', {class: 'sr-only'}, 'Actions'))
+    ])), tb
+  ]));
+}
+
+function loadSessions(){
+  return api('/api/admin/sessions').then(function(d){
+    sessions = Array.isArray(d.sessions) ? d.sessions.slice() : [];
+    sessions.sort(function(a, b){
+      var x = toDate(a.last_seen), y = toDate(b.last_seen);
+      return (y ? y.getTime() : 0) - (x ? x.getTime() : 0);
+    });
+    sessErr = null; renderSessions();
+  }, function(e){
+    if (e.status === 401 || e.status === 403) return;
+    sessErr = e.message; renderSessions();
+  });
+}
+
+function revokeSession(s, btn){
+  var who = str(s.email) || str(s.name) || str(s.id);
+  if (!confirm('Revoke session for ' + who + '?\n\nThey will be signed out immediately.')) return;
+  btn.disabled = true;
+  api('/api/admin/sessions/' + encodeURIComponent(str(s.id)) + '/revoke', {method: 'POST'}).then(function(){
+    toast('Session revoked: ' + who);
+    loadSessions(); loadStats();
+  }, function(e){
+    btn.disabled = false;
+    toast(e.status === 400 ? 'Cannot revoke: ' + e.message : 'Revoke failed: ' + e.message, true);
+  });
+}
+
+/* ---------- logs ---------- */
+var LV = {trace: 0, debug: 1, info: 2, warn: 3, warning: 3, error: 4, err: 4};
+var logs = [];
+var logErr = null;
+
+function renderLogs(){
+  var body = $('logs-body');
+  var atBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 30;
+  clear(body);
+  if (logErr) { body.appendChild(errBox('Failed to load logs: ' + logErr)); return; }
+  var min = $('logLevel').value, q = $('logFilter').value.trim().toLowerCase();
+  var minN = min === 'all' ? -1 : LV[min];
+  var shown = logs.filter(function(e){
+    var l = str(e.level).toLowerCase(), n = LV[l] != null ? LV[l] : 2;
+    if (n < minN) return false;
+    return !q || str(e.msg).toLowerCase().indexOf(q) !== -1;
+  });
+  setText('logs-sub', shown.length + ' of ' + logs.length + ' events · auto-refresh every 10s');
+  if (!shown.length) { body.appendChild(emptyBox(logs.length ? 'No events match the current filter.' : 'No log events yet.')); return; }
+  var frag = document.createDocumentFragment();
+  shown.forEach(function(e){
+    var l = str(e.level).toLowerCase(); if (l === 'warning') l = 'warn'; if (l === 'err') l = 'error';
+    var cls = LV[l] != null ? l : 'info';
+    frag.appendChild(el('div', {class: 'log e-' + cls}, [
+      el('span', {class: 'ts'}, fmtLogTs(e.ts)),
+      el('span', {class: 'lv lv-' + cls}, (str(e.level) || 'INFO').toUpperCase()),
+      el('span', {class: 'm'}, str(e.msg))
+    ]));
+  });
+  body.appendChild(frag);
+  if (atBottom) body.scrollTop = body.scrollHeight;
+}
+
+function loadLogs(){
+  return api('/api/admin/logs').then(function(d){
+    logs = Array.isArray(d.events) ? d.events.slice(-500) : [];
+    logErr = null; renderLogs();
+  }, function(e){
+    if (e.status === 401 || e.status === 403) return;
+    logErr = e.message; renderLogs();
+  });
+}
+
+/* ---------- timers ---------- */
+var timers = [];
+function every(ms, fn){ timers.push(setInterval(function(){ if (!document.hidden && !authFailed) fn(); }, ms)); }
+function stopTimers(){ timers.forEach(clearInterval); timers = []; }
+
+function withSpin(btn, p){
+  btn.disabled = true;
+  Promise.resolve(p).then(function(){ btn.disabled = false; }, function(){ btn.disabled = false; });
+}
+
+function boot(){
+  api('/api/admin/me').then(function(m){
+    if (!m || !m.is_admin) { handleAuth(403); return; }
+    me = m;
+    var who = $('who'); clear(who);
+    who.appendChild(el('span', {class: 'pill', title: str(m.name)}, str(m.email) || str(m.name) || 'admin'));
+    $('logoutBtn').hidden = false;
+    $('gate').hidden = true; $('dash').hidden = false;
+    loadStats(); loadRooms(); loadSessions(); loadLogs(); loadHealth();
+    every(5000, function(){ loadStats(); loadRooms(); });
+    every(10000, loadLogs);
+    every(30000, function(){ loadSessions(); loadHealth(); });
+    every(60000, renderSessions); /* refresh relative times */
+  }, function(e){
+    if (e.status !== 401 && e.status !== 403) showGate(0);
+  });
+}
+
+$('logoutBtn').addEventListener('click', logout);
+$('roomsRefresh').addEventListener('click', function(){ withSpin(this, loadRooms()); });
+$('sessRefresh').addEventListener('click', function(){ withSpin(this, loadSessions()); });
+$('logsRefresh').addEventListener('click', function(){ withSpin(this, loadLogs()); });
+$('sessFilter').addEventListener('input', renderSessions);
+$('logLevel').addEventListener('change', renderLogs);
+$('logFilter').addEventListener('input', renderLogs);
+document.addEventListener('visibilitychange', function(){
+  if (!document.hidden && me && !authFailed) { loadStats(); loadRooms(); loadLogs(); }
+});
+
+boot();
+})();
+</script>
+</body>
+</html>

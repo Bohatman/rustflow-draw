@@ -106,7 +106,10 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                         app.palette_cache_key = (query.clone(), cat_mask, sub_key);
                     }
                     let count_badge =
-                        format!("{} items", app.palette_cache.len() + app.custom_stencils.len());
+                        format!(
+                            "{} items",
+                            app.palette_cache.len() + app.active_custom_stencil_count()
+                        );
                     if draw_platinum_titlebar(ui, app.theme_mode, "Symbols & Cloud", Some(&count_badge)) {
                         app.show_palette = false;
                     }
@@ -517,14 +520,26 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                         };
 
                         let mut rows: Vec<PalRow> = Vec::with_capacity(64);
-                        if !app.custom_stencils.is_empty() && app.palette_selected_cats.is_empty() {
-                            rows.push(PalRow::Header("Custom Symbols", app.custom_stencils.len(), None));
+                        let active_custom_indices: Vec<usize> = app
+                            .custom_stencils
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, c)| !c.deleted)
+                            .map(|(i, _)| i)
+                            .collect();
+                        if !active_custom_indices.is_empty() && app.palette_selected_cats.is_empty()
+                        {
+                            rows.push(PalRow::Header(
+                                "Custom Symbols",
+                                active_custom_indices.len(),
+                                None,
+                            ));
                             let mut i = 0;
-                            while i < app.custom_stencils.len() {
+                            while i < active_custom_indices.len() {
                                 let mut arr = [0usize; 4];
                                 let mut cnt = 0u8;
-                                while (cnt as usize) < cols && i < app.custom_stencils.len() {
-                                    arr[cnt as usize] = i;
+                                while (cnt as usize) < cols && i < active_custom_indices.len() {
+                                    arr[cnt as usize] = active_custom_indices[i];
                                     cnt += 1;
                                     i += 1;
                                 }
@@ -965,12 +980,7 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                             if let Some(cidx) = edit_custom_idx {
                                 app.open_symbol_studio_edit(cidx, ctx);
                             } else if let Some(cidx) = delete_custom_idx {
-                                if cidx < app.custom_stencils.len() {
-                                    let removed = app.custom_stencils.remove(cidx);
-                                    app.custom_stencil_textures.remove(&removed.id);
-                                    app.persist_custom_symbols(ctx);
-                                    app.set_status(format!("Deleted custom symbol '{}'", removed.label));
-                                }
+                                app.delete_custom_stencil(cidx, ctx);
                             } else if let Some(cidx) = drag_custom_idx {
                                 let c = &app.custom_stencils[cidx];
                                 app.dragging_stencil = Some(DragStencilPayload {
