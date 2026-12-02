@@ -75,6 +75,12 @@ pub struct SymbolLayer {
     pub h: f32,
     pub fill: ColorRgba,
     pub stroke: ColorRgba,
+    #[serde(default)]
+    pub z_offset: f32,
+    #[serde(default)]
+    pub depth: f32,
+    #[serde(default)]
+    pub stroke_width: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

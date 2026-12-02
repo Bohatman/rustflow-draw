@@ -571,6 +571,32 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         if changed {
             app.broadcast_scene_snapshot();
         }
+        ui.add_space(4.0);
+        ui.separator();
+        ui.label(RichText::new("CUSTOM SYMBOL & IMAGE").size(9.5).strong().color(Color32::from_rgb(95, 104, 122)));
+        let sel_count = app.bridge.selection.selected_nodes.len();
+        let sym_btn_lbl = if sel_count > 1 {
+            format!("Create Symbol from {sel_count} Shapes")
+        } else {
+            "Edit / Save as Custom Symbol".to_string()
+        };
+        if ui
+            .add(
+                egui::Button::new(RichText::new(sym_btn_lbl).size(11.0).color(Color32::WHITE))
+                    .fill(Color32::from_rgb(0, 0, 128)),
+            )
+            .on_hover_text("Edit layers, image, and 2D/2.5D/3D depth in Symbol Studio and persist to Google Drive")
+            .clicked()
+        {
+            app.open_symbol_studio_from_selection(ui.ctx());
+        }
+        if ui
+            .small_button("Upload / Replace Image on Node")
+            .on_hover_text("Attach or replace a PNG/JPG/WebP image on this node")
+            .clicked()
+        {
+            app.trigger_image_upload(Some(nid), ui.ctx());
+        }
     } else if let Some(&eid) = app.bridge.selection.selected_edges.first() {
         let mut changed = false;
         if let Some(edge) = app.bridge.scene.get_edge_mut(eid) {

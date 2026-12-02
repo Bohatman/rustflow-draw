@@ -6,6 +6,8 @@ use rustflow_collab_protocol::{
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+pub const CUSTOM_SYMBOLS_DRIVE_NAME: &str = "_bohat_custom_symbols";
+
 #[derive(Debug, Clone)]
 pub enum InventoryEvent {
     AuthLoaded(AuthMeResponse),
@@ -18,6 +20,8 @@ pub enum InventoryEvent {
     DiagramLoaded(DriveLoadDiagramResp),
     PreviewLoaded(String, String),
     DiagramSaved(DriveSaveDiagramResp),
+    CustomSymbolsLoaded(String, String),
+    CustomSymbolsSaved(String),
     Mutated(String),
     Error(String),
 }
@@ -52,6 +56,8 @@ pub struct InventoryState {
     pub renaming_item: Option<(String, String)>,
     pub loading: bool,
     pub last_error: Option<String>,
+    pub custom_symbols_file_id: Option<String>,
+    pub custom_symbols_synced: bool,
     events: Arc<Mutex<Vec<InventoryEvent>>>,
 }
 
@@ -96,6 +102,8 @@ impl InventoryState {
             renaming_item: None,
             loading: false,
             last_error: None,
+            custom_symbols_file_id: None,
+            custom_symbols_synced: false,
             events: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -420,6 +428,73 @@ impl InventoryState {
                     Err(e) => InventoryEvent::Error(format!("Load parse error: {e}")),
                 },
                 Err(err) => InventoryEvent::Error(err),
+            };
+            push_event(&events, ev);
+        });
+    }
+
+    /// Loads the user's persisted custom symbols library (`_bohat_custom_symbols`) from their Google Drive root folder.
+    pub fn load_custom_symbols_from_drive(&mut self, ctx: egui::Context) {
+        if self.user.is_none() {
+            return;
+        }
+        let base = self.server_base.clone();
+        let list_url = format!("{base}/api/drive/list");
+        let token = self.bearer_token.clone();
+        let token_for_load = token.clone();
+        let events = Arc::clone(&self.events);
+        let ctx_for_load = ctx.clone();
+        spawn_http_json("GET", list_url, None, token, ctx, move |res| {
+            let Ok(body) = res else { return };
+            let Ok(list) = serde_json::from_str::<DriveListResponse>(&body) else {
+                return;
+            };
+            let found = list.items.iter().find(|it| {
+                !it.is_folder
+                    && (it.name == CUSTOM_SYMBOLS_DRIVE_NAME
+                        || it.name.starts_with(CUSTOM_SYMBOLS_DRIVE_NAME))
+            });
+            let Some(item) = found else { return };
+            let fid = item.id.clone();
+            let load_url = format!("{base}/api/drive/diagrams/{fid}");
+            let events2 = Arc::clone(&events);
+            spawn_http_json("GET", load_url, None, token_for_load, ctx_for_load, move |res2| {
+                if let Ok(txt) = res2 {
+                    if let Ok(loaded) = serde_json::from_str::<DriveLoadDiagramResp>(&txt) {
+                        push_event(
+                            &events2,
+                            InventoryEvent::CustomSymbolsLoaded(loaded.id, loaded.scene_json),
+                        );
+                    }
+                }
+            });
+        });
+    }
+
+    /// Persists the user's custom symbols library JSON to their Google Drive root folder.
+    pub fn save_custom_symbols_to_drive(&mut self, symbols_json: String, ctx: egui::Context) {
+        if self.user.is_none() {
+            return;
+        }
+        let req = DriveSaveDiagramReq {
+            file_id: self.custom_symbols_file_id.clone(),
+            parent_folder_id: self.root_folder_id.clone(),
+            name: CUSTOM_SYMBOLS_DRIVE_NAME.to_string(),
+            scene_json: symbols_json,
+        };
+        let Ok(body) = serde_json::to_string(&req) else {
+            return;
+        };
+        let url = format!("{}/api/drive/diagrams", self.server_base);
+        let token = self.bearer_token.clone();
+        let events = Arc::clone(&self.events);
+        spawn_http_json("POST", url, Some(body), token, ctx, move |res| {
+            let ev = match res {
+                Ok(txt) => match serde_json::from_str::<DriveSaveDiagramResp>(&txt) {
+                    Ok(saved) => InventoryEvent::CustomSymbolsSaved(saved.id),
+                    Err(e) => InventoryEvent::Error(format!("Symbol sync parse error: {e}")),
+                },
+                Err(err) => InventoryEvent::Error(format!("Symbol Drive sync failed: {err}")),
             };
             push_event(&events, ev);
         });

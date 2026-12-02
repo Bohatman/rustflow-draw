@@ -249,6 +249,82 @@ fn node_3d_body_rect(node: &Node) -> rustflow_core::Rect {
     }
 }
 
+fn shape_footprint_points(shape: &ShapeKind, b: rustflow_core::Rect) -> Vec<Point> {
+    let x0 = b.x;
+    let y0 = b.y;
+    let x1 = b.right();
+    let y1 = b.bottom();
+    let cx = b.center().x;
+    let cy = b.center().y;
+    match shape {
+        ShapeKind::Diamond | ShapeKind::GatewayXor | ShapeKind::GatewayParallel => vec![
+            Point::new(cx, y0),
+            Point::new(x1, cy),
+            Point::new(cx, y1),
+            Point::new(x0, cy),
+        ],
+        ShapeKind::Triangle => vec![
+            Point::new(cx, y0),
+            Point::new(x1, y1),
+            Point::new(x0, y1),
+        ],
+        ShapeKind::Parallelogram => {
+            let skew = b.width * 0.20;
+            vec![
+                Point::new(x0 + skew, y0),
+                Point::new(x1, y0),
+                Point::new(x1 - skew, y1),
+                Point::new(x0, y1),
+            ]
+        }
+        ShapeKind::Hexagon | ShapeKind::IsoLoadBalancer => {
+            let inset = b.width * 0.22;
+            vec![
+                Point::new(x0 + inset, y0),
+                Point::new(x1 - inset, y0),
+                Point::new(x1, cy),
+                Point::new(x1 - inset, y1),
+                Point::new(x0 + inset, y1),
+                Point::new(x0, cy),
+            ]
+        }
+        ShapeKind::Shield => {
+            let inset = b.width * 0.14;
+            vec![
+                Point::new(x0, y0 + b.height * 0.14),
+                Point::new(cx, y0),
+                Point::new(x1, y0 + b.height * 0.14),
+                Point::new(x1 - inset * 0.5, y0 + b.height * 0.68),
+                Point::new(cx, y1),
+                Point::new(x0 + inset * 0.5, y0 + b.height * 0.68),
+            ]
+        }
+        ShapeKind::Ellipse
+        | ShapeKind::Cylinder
+        | ShapeKind::IsoDatabase
+        | ShapeKind::IsoDisk
+        | ShapeKind::IsoRouter
+        | ShapeKind::Cloud
+        | ShapeKind::IsoCloud => {
+            let segs = 16;
+            let rx = b.width * 0.5;
+            let ry = b.height * 0.5;
+            (0..segs)
+                .map(|i| {
+                    let a = (i as f32 / segs as f32) * std::f32::consts::TAU;
+                    Point::new(cx + a.cos() * rx, cy + a.sin() * ry)
+                })
+                .collect()
+        }
+        _ => vec![
+            Point::new(x0, y0),
+            Point::new(x1, y0),
+            Point::new(x1, y1),
+            Point::new(x0, y1),
+        ],
+    }
+}
+
 fn node_footprint_points(node: &Node) -> Vec<Point> {
     let b = node_3d_body_rect(node);
     let x0 = b.x;
@@ -1190,9 +1266,14 @@ fn draw_node_3d(
     let is_server = matches!(form, Node3DForm::ServerTower);
     let is_firewall = matches!(form, Node3DForm::FirewallWall);
 
+    let hide_outer_shell = !node.custom_layers.is_empty() && node.image_data.is_none();
+
     // 1. Backface-culled shaded side faces
     let n = footprint.len();
     for i in 0..n {
+        if hide_outer_shell {
+            break;
+        }
         let j = (i + 1) % n;
         let b0 = bot_s[i];
         let b1 = bot_s[j];
@@ -1291,7 +1372,9 @@ fn draw_node_3d(
     } else {
         Stroke::new(stroke_w, stroke_col)
     };
-    painter.add(Shape::convex_polygon(top_s.clone(), top_col, top_stroke));
+    if !hide_outer_shell {
+        painter.add(Shape::convex_polygon(top_s.clone(), top_col, top_stroke));
+    }
 
     // Sculpted 3D cloud puffs on top for Cloud / CDN / Globe nodes
     if matches!(form, Node3DForm::Cloud) {
@@ -1516,6 +1599,85 @@ fn draw_node_3d(
             closed,
             Stroke::new(4.0_f32, Color32::from_rgba_unmultiplied(59, 130, 246, 75)),
         ));
+    }
+
+    // 2b. Uploaded image texture projected cleanly onto the 3D top face (ImageNode or Custom Image Symbol)
+    if let Some(tex) = app.image_textures.get(&node.id) {
+        let b = node.bounds;
+        let pad_x = (b.width * 0.04).clamp(2.0, 8.0);
+        let pad_y = (b.height * 0.04).clamp(2.0, 8.0);
+        if let (Some((p_tl, _, _)), Some((p_tr, _, _)), Some((p_br, _, _)), Some((p_bl, _, _))) = (
+            project_3d(canvas_rect, app, Vec3::new(b.x + pad_x, b.y + pad_y, z1 + 0.5)),
+            project_3d(canvas_rect, app, Vec3::new(b.right() - pad_x, b.y + pad_y, z1 + 0.5)),
+            project_3d(canvas_rect, app, Vec3::new(b.right() - pad_x, b.bottom() - pad_y, z1 + 0.5)),
+            project_3d(canvas_rect, app, Vec3::new(b.x + pad_x, b.bottom() - pad_y, z1 + 0.5)),
+        ) {
+            let mut mesh = egui::Mesh::with_texture(tex.id());
+            mesh.vertices.push(egui::epaint::Vertex { pos: p_tl, uv: Pos2::new(0.0, 0.0), color: Color32::WHITE });
+            mesh.vertices.push(egui::epaint::Vertex { pos: p_tr, uv: Pos2::new(1.0, 0.0), color: Color32::WHITE });
+            mesh.vertices.push(egui::epaint::Vertex { pos: p_br, uv: Pos2::new(1.0, 1.0), color: Color32::WHITE });
+            mesh.vertices.push(egui::epaint::Vertex { pos: p_bl, uv: Pos2::new(0.0, 1.0), color: Color32::WHITE });
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(0, 2, 3);
+            painter.add(Shape::mesh(mesh));
+        }
+    }
+
+    // 2c. Custom multi-layer symbols extruded as stacked 3D prisms on top of the node
+    if !node.custom_layers.is_empty() {
+        let b = node.bounds;
+        for layer in &node.custom_layers {
+            let lr = rustflow_core::Rect::new(
+                b.x + layer.x * b.width,
+                b.y + layer.y * b.height,
+                (layer.w * b.width).max(4.0),
+                (layer.h * b.height).max(4.0),
+            );
+            let lz0 = z0 + layer.z_offset * blend;
+            let lh = (if layer.depth > 0.5 { layer.depth } else { (h * 0.5).max(10.0) }) * blend;
+            let lz1 = lz0 + lh;
+            let l_foot = shape_footprint_points(&layer.shape, lr);
+            let mut l_bot = Vec::with_capacity(l_foot.len());
+            let mut l_top = Vec::with_capacity(l_foot.len());
+            let mut ok = true;
+            for &p in &l_foot {
+                if let (Some((bp, _, _)), Some((tp, _, _))) = (
+                    project_3d(canvas_rect, app, Vec3::new(p.x, p.y, lz0)),
+                    project_3d(canvas_rect, app, Vec3::new(p.x, p.y, lz1)),
+                ) {
+                    l_bot.push(bp);
+                    l_top.push(tp);
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok || l_top.len() < 3 {
+                continue;
+            }
+            let l_stroke_w = (if layer.stroke_width > 0.1 { layer.stroke_width } else { 1.4 } * app.bridge.viewport.zoom).clamp(0.8, 3.5);
+            let l_stroke_c = color_with_opacity(layer.stroke, node.style.opacity);
+            let ln = l_foot.len();
+            for i in 0..ln {
+                let j = (i + 1) % ln;
+                if !side_quad_is_front(l_bot[i], l_bot[j], l_top[i]) {
+                    continue;
+                }
+                let a = l_foot[i];
+                let bp = l_foot[j];
+                let normal = Vec3::new(bp.y - a.y, -(bp.x - a.x), 0.0).normalized();
+                let shaded = Camera3D::shade_face(layer.fill, normal);
+                let side_col = color_with_opacity(shaded, node.style.opacity);
+                painter.add(Shape::convex_polygon(
+                    vec![l_bot[i], l_bot[j], l_top[j], l_top[i]],
+                    side_col,
+                    Stroke::new(l_stroke_w * 0.75, l_stroke_c),
+                ));
+            }
+            let top_shaded = Camera3D::shade_face(layer.fill, Vec3::new(0.0, 0.0, 1.0));
+            let top_col = color_with_opacity(top_shaded, node.style.opacity);
+            painter.add(Shape::convex_polygon(l_top, top_col, Stroke::new(l_stroke_w, l_stroke_c)));
+        }
     }
 
     // 3. Top-face glyph (directly on the 3D symbol with NO square badge), title below, and status badge

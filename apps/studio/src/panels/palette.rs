@@ -590,6 +590,8 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                         } else {
                             let mut spawn_custom_idx: Option<usize> = None;
                             let mut drag_custom_idx: Option<usize> = None;
+                            let mut edit_custom_idx: Option<usize> = None;
+                            let mut delete_custom_idx: Option<usize> = None;
                             let mut spawn_item_idx: Option<usize> = None;
                             let mut drag_item_idx: Option<usize> = None;
                             let is_touch_or_mobile =
@@ -707,6 +709,14 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                                                     egui::Pos2::new(rect.min.x + 17.0, rect.center().y),
                                                                     Vec2::new(22.0, 18.0),
                                                                 );
+                                                                if let Some(tex) = app.custom_stencil_textures.get(&c.id) {
+                                                                    ui.painter().image(
+                                                                        tex.id(),
+                                                                        icon_rect,
+                                                                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)),
+                                                                        Color32::WHITE,
+                                                                    );
+                                                                }
                                                                 for layer in &c.layers {
                                                                     let lr = egui::Rect::from_min_size(
                                                                         egui::Pos2::new(
@@ -739,6 +749,14 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                                                     egui::Pos2::new(rect.center().x, rect.min.y + 22.0),
                                                                     Vec2::new(34.0, 26.0),
                                                                 );
+                                                                if let Some(tex) = app.custom_stencil_textures.get(&c.id) {
+                                                                    ui.painter().image(
+                                                                        tex.id(),
+                                                                        icon_rect,
+                                                                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)),
+                                                                        Color32::WHITE,
+                                                                    );
+                                                                }
                                                                 for layer in &c.layers {
                                                                     let lr = egui::Rect::from_min_size(
                                                                         egui::Pos2::new(
@@ -773,8 +791,27 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                                         } else if resp.clicked() {
                                                             spawn_custom_idx = Some(cidx);
                                                         }
+                                                        let lbl_tip = format!("{} (Right-click to Edit / Delete)", c.label);
+                                                        resp.context_menu(|ui| {
+                                                            if ui.button("Edit in Symbol Studio").clicked() {
+                                                                edit_custom_idx = Some(cidx);
+                                                                ui.close_menu();
+                                                            }
+                                                            if ui.button("Delete Symbol").clicked() {
+                                                                delete_custom_idx = Some(cidx);
+                                                                ui.close_menu();
+                                                            }
+                                                        });
                                                         if hovered {
-                                                            resp.on_hover_text(&c.label);
+                                                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                                            egui::show_tooltip_at_pointer(
+                                                                ui.ctx(),
+                                                                ui.layer_id(),
+                                                                egui::Id::new(("custom_sym_tip", cidx)),
+                                                                |ui| {
+                                                                    ui.label(lbl_tip);
+                                                                },
+                                                            );
                                                         }
                                                     }
                                                 });
@@ -925,7 +962,16 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                     }
                                 });
 
-                            if let Some(cidx) = drag_custom_idx {
+                            if let Some(cidx) = edit_custom_idx {
+                                app.open_symbol_studio_edit(cidx, ctx);
+                            } else if let Some(cidx) = delete_custom_idx {
+                                if cidx < app.custom_stencils.len() {
+                                    let removed = app.custom_stencils.remove(cidx);
+                                    app.custom_stencil_textures.remove(&removed.id);
+                                    app.persist_custom_symbols(ctx);
+                                    app.set_status(format!("Deleted custom symbol '{}'", removed.label));
+                                }
+                            } else if let Some(cidx) = drag_custom_idx {
                                 let c = &app.custom_stencils[cidx];
                                 app.dragging_stencil = Some(DragStencilPayload {
                                     label: c.label.clone(),
@@ -934,6 +980,9 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                     shape: c.shape.clone(),
                                     icon: None,
                                     layers: c.layers.clone(),
+                                    image_data: c.image_bytes(),
+                                    depth_25d: c.depth_25d,
+                                    height_3d: c.height_3d,
                                 });
                             } else if let Some(cidx) = spawn_custom_idx {
                                 let c = app.custom_stencils[cidx].clone();
@@ -943,15 +992,7 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                         app.bridge.viewport.screen_height * 0.5,
                                     ),
                                 );
-                                app.spawn_stencil_at_world(
-                                    &c.label,
-                                    c.width,
-                                    c.height,
-                                    c.shape,
-                                    None,
-                                    c.layers,
-                                    center,
-                                );
+                                app.spawn_custom_stencil_at_world(&c, center);
                                 if is_phone {
                                     app.show_palette = false;
                                 }
@@ -965,6 +1006,9 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                     shape: item.shape.clone(),
                                     icon: item.icon,
                                     layers: Vec::new(),
+                                    image_data: None,
+                                    depth_25d: 0.0,
+                                    height_3d: 0.0,
                                 });
                             } else if let Some(idx) = spawn_item_idx {
                                 let item = app.palette_cache[idx].clone();

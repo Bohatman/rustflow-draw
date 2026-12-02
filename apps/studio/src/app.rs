@@ -62,13 +62,37 @@ pub enum CanvasBgStyle {
     None,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CustomStencil {
+    #[serde(default = "default_custom_stencil_id")]
+    pub id: String,
     pub label: String,
     pub width: f32,
     pub height: f32,
     pub shape: ShapeKind,
+    #[serde(default)]
     pub layers: Vec<SymbolLayer>,
+    #[serde(default)]
+    pub image_b64: Option<String>,
+    #[serde(default)]
+    pub depth_25d: f32,
+    #[serde(default)]
+    pub height_3d: f32,
+}
+
+fn default_custom_stencil_id() -> String {
+    platform::generate_unique_room_id()
+}
+
+impl CustomStencil {
+    pub fn image_bytes(&self) -> Option<Vec<u8>> {
+        use base64::Engine;
+        let b64 = self.image_b64.as_deref()?;
+        if b64.len() > 4 * 1024 * 1024 {
+            return None;
+        }
+        base64::engine::general_purpose::STANDARD.decode(b64).ok()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -79,6 +103,9 @@ pub struct DragStencilPayload {
     pub shape: ShapeKind,
     pub icon: Option<SymbolIcon>,
     pub layers: Vec<SymbolLayer>,
+    pub image_data: Option<Vec<u8>>,
+    pub depth_25d: f32,
+    pub height_3d: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -165,17 +192,25 @@ pub struct BohatDrawApp {
     pub show_welcome: bool,
     pub welcome_doc_name: String,
     pub show_symbol_studio: bool,
+    pub sym_editing_id: Option<String>,
+    pub sym_editing_node_id: Option<NodeId>,
+    pub sym_preview_dim: u8,
     pub sym_name: String,
     pub sym_w: f32,
     pub sym_h: f32,
+    pub sym_depth_25d: f32,
+    pub sym_height_3d: f32,
     pub sym_fill: Color32,
     pub sym_stroke: Color32,
     pub sym_shape_idx: usize,
     pub sym_layers: Vec<SymbolLayer>,
     pub sym_selected_layer: Option<usize>,
+    pub sym_image_bytes: Option<Vec<u8>>,
+    pub sym_image_tex: Option<egui::TextureHandle>,
     pub dragging_stencil: Option<DragStencilPayload>,
     pub dragging_layer_id: Option<NodeId>,
     pub custom_stencils: Vec<CustomStencil>,
+    pub custom_stencil_textures: HashMap<String, egui::TextureHandle>,
     pub image_textures: HashMap<NodeId, egui::TextureHandle>,
     pub image_texture_hashes: HashMap<NodeId, u64>,
     pub bg_tile_tex: Option<(CanvasBgStyle, ThemeMode, egui::TextureHandle)>,
@@ -188,6 +223,7 @@ pub struct BohatDrawApp {
     pub palette_cache_key: (String, u16, String),
     pub palette_cache: Vec<rustflow_ui_bridge::StencilItem>,
     pub pending_image_upload: Rc<RefCell<Option<(Option<NodeId>, String, Vec<u8>)>>>,
+    pub pending_symbol_image_upload: Rc<RefCell<Option<(Option<NodeId>, String, Vec<u8>)>>>,
     pub pending_file_open: Rc<RefCell<Option<(String, String)>>>,
     pub collab_room_input: String,
     pub collab_ws_url: String,
@@ -360,9 +396,14 @@ impl BohatDrawApp {
             show_welcome: false,
             welcome_doc_name: "Untitled Diagram".to_string(),
             show_symbol_studio: false,
+            sym_editing_id: None,
+            sym_editing_node_id: None,
+            sym_preview_dim: 0,
             sym_name: "Custom Service".to_string(),
             sym_w: 170.0,
-            sym_h: 80.0,
+            sym_h: 96.0,
+            sym_depth_25d: 0.0,
+            sym_height_3d: 28.0,
             sym_fill: Color32::WHITE,
             sym_stroke: Color32::from_rgb(0, 0, 128),
             sym_shape_idx: 0,
@@ -374,11 +415,19 @@ impl BohatDrawApp {
                 h: 0.7,
                 fill: ColorRgba::WHITE,
                 stroke: ColorRgba::new(0.0, 0.0, 0.5, 1.0),
+                z_offset: 0.0,
+                depth: 20.0,
+                stroke_width: 1.8,
             }],
             sym_selected_layer: Some(0),
+            sym_image_bytes: None,
+            sym_image_tex: None,
             dragging_stencil: None,
             dragging_layer_id: None,
-            custom_stencils: Vec::new(),
+            custom_stencils: platform::load_custom_symbols_local()
+                .and_then(|raw| serde_json::from_str::<Vec<CustomStencil>>(&raw).ok())
+                .unwrap_or_default(),
+            custom_stencil_textures: HashMap::new(),
             image_textures: HashMap::new(),
             image_texture_hashes: HashMap::new(),
             bg_tile_tex: None,
@@ -391,6 +440,7 @@ impl BohatDrawApp {
             palette_cache_key: (String::new(), 0, String::new()),
             palette_cache: Vec::new(),
             pending_image_upload: Rc::new(RefCell::new(None)),
+            pending_symbol_image_upload: Rc::new(RefCell::new(None)),
             pending_file_open: Rc::new(RefCell::new(None)),
             collab_room_input: room_str.clone(),
             collab_ws_url: ws_url.clone(),
@@ -825,6 +875,247 @@ impl BohatDrawApp {
         self.broadcast_scene_snapshot();
     }
 
+    pub fn spawn_custom_stencil_at_world(&mut self, c: &CustomStencil, world_center: Point) {
+        self.push_undo();
+        let id = self.bridge.scene.allocate_id();
+        let w = c.width.clamp(32.0, 640.0);
+        let h = c.height.clamp(32.0, 640.0);
+        let mut x = world_center.x - w * 0.5;
+        let mut y = world_center.y - h * 0.5;
+        if self.snap_to_grid {
+            let g = self.bridge.viewport.grid_size.max(4.0);
+            x = (x / g).round() * g;
+            y = (y / g).round() * g;
+        }
+        let img_bytes = c.image_bytes();
+        let shape = if img_bytes.is_some() && c.layers.is_empty() {
+            ShapeKind::ImageNode
+        } else {
+            c.shape.clone()
+        };
+        let mut node = Node::new_shape(id, &c.label, Rect::new(x, y, w, h), shape);
+        node.custom_layers = c.layers.clone();
+        node.image_data = img_bytes;
+        node.style.depth_25d = c.depth_25d;
+        node.style.height_3d = c.height_3d;
+        self.bridge.scene.insert_node(node);
+        self.bridge.scene.normalize_layer_order();
+        self.bridge.selection.select_node(id, false);
+        self.broadcast_scene_snapshot();
+    }
+
+    pub fn persist_custom_symbols(&mut self, ctx: &egui::Context) {
+        if let Ok(json) = serde_json::to_string(&self.custom_stencils) {
+            platform::save_custom_symbols_local(&json);
+            if self.inventory.user.is_some() {
+                self.inventory.save_custom_symbols_to_drive(json, ctx.clone());
+            }
+        }
+    }
+
+    pub fn open_symbol_studio_new(&mut self) {
+        self.sym_editing_id = None;
+        self.sym_editing_node_id = None;
+        self.sym_name = "Custom Symbol".to_string();
+        self.sym_w = 160.0;
+        self.sym_h = 96.0;
+        self.sym_depth_25d = 0.0;
+        self.sym_height_3d = 28.0;
+        self.sym_layers = vec![SymbolLayer {
+            shape: ShapeKind::RoundedRect,
+            x: 0.1,
+            y: 0.15,
+            w: 0.8,
+            h: 0.7,
+            fill: ColorRgba::WHITE,
+            stroke: ColorRgba::new(0.0, 0.0, 0.5, 1.0),
+            z_offset: 0.0,
+            depth: 20.0,
+            stroke_width: 1.8,
+        }];
+        self.sym_selected_layer = Some(0);
+        self.sym_image_bytes = None;
+        self.sym_image_tex = None;
+        self.show_symbol_studio = true;
+    }
+
+    pub fn open_symbol_studio_edit(&mut self, idx: usize, ctx: &egui::Context) {
+        let Some(c) = self.custom_stencils.get(idx).cloned() else {
+            return;
+        };
+        self.sym_editing_id = Some(c.id.clone());
+        self.sym_editing_node_id = None;
+        self.sym_name = c.label.clone();
+        self.sym_w = c.width;
+        self.sym_h = c.height;
+        self.sym_depth_25d = c.depth_25d;
+        self.sym_height_3d = c.height_3d;
+        self.sym_layers = c.layers.clone();
+        self.sym_selected_layer = if self.sym_layers.is_empty() { None } else { Some(0) };
+        if let Some(bytes) = c.image_bytes() {
+            self.apply_symbol_image_bytes(c.label, bytes, ctx);
+        } else {
+            self.sym_image_bytes = None;
+            self.sym_image_tex = None;
+        }
+        self.show_symbol_studio = true;
+    }
+
+    /// Captures the currently selected node(s) on the canvas into Symbol Studio as editable layers / image.
+    pub fn open_symbol_studio_from_selection(&mut self, ctx: &egui::Context) {
+        let selected: Vec<Node> = self
+            .bridge
+            .selection
+            .selected_nodes
+            .iter()
+            .filter_map(|&id| self.bridge.scene.get_node(id).cloned())
+            .collect();
+        if selected.is_empty() {
+            self.open_symbol_studio_new();
+            return;
+        }
+        self.sym_editing_id = None;
+        self.sym_image_bytes = None;
+        self.sym_image_tex = None;
+        if selected.len() == 1 {
+            let n = &selected[0];
+            self.sym_editing_node_id = Some(n.id);
+            self.sym_name = if n.title.trim().is_empty() {
+                "Custom Symbol".to_string()
+            } else {
+                n.title.clone()
+            };
+            self.sym_w = n.bounds.width.clamp(48.0, 420.0);
+            self.sym_h = n.bounds.height.clamp(48.0, 320.0);
+            self.sym_depth_25d = n.style.depth_25d;
+            self.sym_height_3d = if n.style.height_3d > 0.5 { n.style.height_3d } else { 28.0 };
+            if !n.custom_layers.is_empty() {
+                self.sym_layers = n.custom_layers.clone();
+            } else if n.image_data.is_some() {
+                self.sym_layers = Vec::new();
+            } else {
+                self.sym_layers = vec![SymbolLayer {
+                    shape: n.shape.clone(),
+                    x: 0.08,
+                    y: 0.08,
+                    w: 0.84,
+                    h: 0.84,
+                    fill: n.style.fill,
+                    stroke: n.style.stroke,
+                    z_offset: 0.0,
+                    depth: if n.style.height_3d > 0.5 { n.style.height_3d } else if n.style.depth_25d > 0.5 { n.style.depth_25d } else { 22.0 },
+                    stroke_width: n.style.stroke_width.max(1.2),
+                }];
+            }
+            if let Some(bytes) = n.image_data.clone() {
+                self.apply_symbol_image_bytes(self.sym_name.clone(), bytes, ctx);
+            }
+        } else {
+            self.sym_editing_node_id = None;
+            let mut min_x = f32::INFINITY;
+            let mut min_y = f32::INFINITY;
+            let mut max_x = f32::NEG_INFINITY;
+            let mut max_y = f32::NEG_INFINITY;
+            for n in &selected {
+                min_x = min_x.min(n.bounds.x);
+                min_y = min_y.min(n.bounds.y);
+                max_x = max_x.max(n.bounds.right());
+                max_y = max_y.max(n.bounds.bottom());
+            }
+            let span_w = (max_x - min_x).max(1.0);
+            let span_h = (max_y - min_y).max(1.0);
+            let mut sorted = selected.clone();
+            sorted.sort_by_key(|n| n.z_index);
+            let mut layers = Vec::new();
+            for (idx, n) in sorted.iter().enumerate() {
+                if !n.custom_layers.is_empty() {
+                    for l in &n.custom_layers {
+                        layers.push(SymbolLayer {
+                            shape: l.shape.clone(),
+                            x: ((n.bounds.x + l.x * n.bounds.width - min_x) / span_w).clamp(0.0, 0.98),
+                            y: ((n.bounds.y + l.y * n.bounds.height - min_y) / span_h).clamp(0.0, 0.98),
+                            w: ((l.w * n.bounds.width) / span_w).clamp(0.04, 1.0),
+                            h: ((l.h * n.bounds.height) / span_h).clamp(0.04, 1.0),
+                            fill: l.fill,
+                            stroke: l.stroke,
+                            z_offset: l.z_offset + (idx as f32) * 8.0,
+                            depth: if l.depth > 0.5 { l.depth } else { 18.0 },
+                            stroke_width: l.stroke_width,
+                        });
+                    }
+                } else {
+                    layers.push(SymbolLayer {
+                        shape: n.shape.clone(),
+                        x: ((n.bounds.x - min_x) / span_w).clamp(0.0, 0.98),
+                        y: ((n.bounds.y - min_y) / span_h).clamp(0.0, 0.98),
+                        w: (n.bounds.width / span_w).clamp(0.04, 1.0),
+                        h: (n.bounds.height / span_h).clamp(0.04, 1.0),
+                        fill: n.style.fill,
+                        stroke: n.style.stroke,
+                        z_offset: (idx as f32) * 10.0,
+                        depth: if n.style.height_3d > 0.5 { n.style.height_3d } else if n.style.depth_25d > 0.5 { n.style.depth_25d } else { 20.0 },
+                        stroke_width: n.style.stroke_width.max(1.2),
+                    });
+                }
+            }
+            self.sym_name = format!("Composite ({} shapes)", selected.len());
+            self.sym_w = span_w.clamp(80.0, 360.0);
+            self.sym_h = span_h.clamp(60.0, 280.0);
+            self.sym_depth_25d = 0.0;
+            self.sym_height_3d = 28.0;
+            self.sym_layers = layers;
+        }
+        self.sym_selected_layer = if self.sym_layers.is_empty() { None } else { Some(0) };
+        self.show_symbol_studio = true;
+    }
+
+    pub fn trigger_symbol_image_upload(&mut self, ctx: &egui::Context) {
+        if let Some((name, bytes)) = platform::pick_image_file_sync() {
+            self.apply_symbol_image_bytes(name, bytes, ctx);
+        } else {
+            platform::trigger_wasm_image_picker(
+                None,
+                Rc::clone(&self.pending_symbol_image_upload),
+                ctx.clone(),
+            );
+        }
+    }
+
+    pub fn apply_symbol_image_bytes(
+        &mut self,
+        name: String,
+        bytes: Vec<u8>,
+        ctx: &egui::Context,
+    ) {
+        if bytes.len() > 2 * 1024 * 1024 {
+            self.set_status("Symbol image must be <= 2 MB for Drive persistence");
+            return;
+        }
+        let decoded = match decode_image_bounded(&bytes) {
+            Ok(img) => img.to_rgba8(),
+            Err(err) => {
+                self.set_status(format!("Invalid symbol image: {err}"));
+                return;
+            }
+        };
+        let (iw, ih) = decoded.dimensions();
+        let color_img = egui::ColorImage::from_rgba_unmultiplied(
+            [iw as usize, ih as usize],
+            decoded.as_raw(),
+        );
+        let tex = ctx.load_texture(
+            format!("sym_studio_img_{}", hash_image_bytes(&bytes)),
+            color_img,
+            egui::TextureOptions::LINEAR,
+        );
+        if self.sym_name == "Custom Symbol" || self.sym_name == "Custom Service" || self.sym_name.trim().is_empty() {
+            let stem = name.rsplit_once('.').map(|(a, _)| a).unwrap_or(&name);
+            self.sym_name = stem.chars().take(32).collect();
+        }
+        self.sym_image_bytes = Some(bytes);
+        self.sym_image_tex = Some(tex);
+    }
+
     pub fn spawn_stencil_at_center(
         &mut self,
         label: &str,
@@ -1220,6 +1511,37 @@ impl BohatDrawApp {
             self.apply_image_bytes(target_node, name, bytes, ctx);
         }
 
+        let pending_sym = self.pending_symbol_image_upload.borrow_mut().take();
+        if let Some((_, name, bytes)) = pending_sym {
+            self.apply_symbol_image_bytes(name, bytes, ctx);
+        }
+
+        // Hydrate custom stencil image textures for left palette thumbnails
+        let mut to_load_custom: Vec<(String, Vec<u8>)> = Vec::new();
+        for c in &self.custom_stencils {
+            if c.image_b64.is_some() && !self.custom_stencil_textures.contains_key(&c.id) {
+                if let Some(bytes) = c.image_bytes() {
+                    to_load_custom.push((c.id.clone(), bytes));
+                }
+            }
+        }
+        for (cid, bytes) in to_load_custom {
+            if let Ok(decoded) = decode_image_bounded(&bytes) {
+                let rgba = decoded.to_rgba8();
+                let (iw, ih) = rgba.dimensions();
+                let color_img = egui::ColorImage::from_rgba_unmultiplied(
+                    [iw as usize, ih as usize],
+                    rgba.as_raw(),
+                );
+                let tex = ctx.load_texture(
+                    format!("custom_stencil_{cid}"),
+                    color_img,
+                    egui::TextureOptions::LINEAR,
+                );
+                self.custom_stencil_textures.insert(cid, tex);
+            }
+        }
+
         let dropped: Vec<(String, Vec<u8>)> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -1600,7 +1922,12 @@ impl BohatDrawApp {
                     if let Some(ref u) = me.user {
                         self.collab.display_name = u.name.clone();
                     }
+                    let signed_in = me.user.is_some();
                     self.inventory.user = me.user;
+                    if signed_in && !self.inventory.custom_symbols_synced {
+                        self.inventory.custom_symbols_synced = true;
+                        self.inventory.load_custom_symbols_from_drive(ctx.clone());
+                    }
                 }
                 InventoryEvent::NativeTokenReceived(tok) => {
                     self.inventory.bearer_token = Some(tok);
@@ -1626,7 +1953,46 @@ impl BohatDrawApp {
                             .folder_stack
                             .push((list.root_folder_id, rname));
                     }
-                    self.inventory.items = list.items;
+                    self.inventory.items = list
+                        .items
+                        .into_iter()
+                        .filter(|it| {
+                            it.is_folder
+                                || !it
+                                    .name
+                                    .starts_with(crate::inventory::CUSTOM_SYMBOLS_DRIVE_NAME)
+                        })
+                        .collect();
+                }
+                InventoryEvent::CustomSymbolsLoaded(fid, raw_json) => {
+                    self.inventory.custom_symbols_file_id = Some(fid);
+                    if let Ok(remote) = serde_json::from_str::<Vec<CustomStencil>>(&raw_json) {
+                        let mut changed = false;
+                        for item in remote {
+                            if let Some(pos) =
+                                self.custom_stencils.iter().position(|c| c.id == item.id)
+                            {
+                                self.custom_stencils[pos] = item;
+                                changed = true;
+                            } else {
+                                self.custom_stencils.push(item);
+                                changed = true;
+                            }
+                        }
+                        if changed {
+                            if let Ok(merged) = serde_json::to_string(&self.custom_stencils) {
+                                platform::save_custom_symbols_local(&merged);
+                            }
+                            self.set_status(format!(
+                                "Synced {} custom symbols from Google Drive",
+                                self.custom_stencils.len()
+                            ));
+                        }
+                    }
+                }
+                InventoryEvent::CustomSymbolsSaved(fid) => {
+                    self.inventory.custom_symbols_file_id = Some(fid);
+                    self.set_status("Custom symbols saved to Google Drive");
                 }
                 InventoryEvent::PickerFoldersLoaded(resp) => {
                     self.inventory.loading = false;

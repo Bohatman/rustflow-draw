@@ -317,37 +317,86 @@ pub fn render_extra_modals(app: &mut BohatDrawApp, ctx: &egui::Context) {
 
     if app.show_symbol_studio {
         let mut open = app.show_symbol_studio;
-        egui::Window::new("Symbol Studio - Multi-Layer Composer")
+        let title = if app.sym_editing_id.is_some() {
+            "Symbol Studio — Edit Custom Symbol (2D / 2.5D / 3D)"
+        } else {
+            "Symbol Studio — Image & Multi-Layer Composer (2D / 2.5D / 3D)"
+        };
+        egui::Window::new(title)
             .open(&mut open)
             .resizable(false)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label("Name");
-                    ui.text_edit_singleline(&mut app.sym_name);
+                    ui.add(egui::TextEdit::singleline(&mut app.sym_name).desired_width(140.0));
                     ui.label("W");
-                    ui.add(egui::DragValue::new(&mut app.sym_w).range(40.0..=400.0));
+                    ui.add(egui::DragValue::new(&mut app.sym_w).range(40.0..=420.0));
                     ui.label("H");
-                    ui.add(egui::DragValue::new(&mut app.sym_h).range(40.0..=300.0));
+                    ui.add(egui::DragValue::new(&mut app.sym_h).range(40.0..=320.0));
+                    ui.label("2.5D");
+                    ui.add(egui::DragValue::new(&mut app.sym_depth_25d).range(0.0..=48.0).speed(0.5));
+                    ui.label("3D H");
+                    ui.add(egui::DragValue::new(&mut app.sym_height_3d).range(4.0..=120.0).speed(1.0));
+                });
+
+                // Image upload + Drive persistence status row
+                ui.horizontal(|ui| {
+                    if ui.button("Upload Image (PNG/JPG/WebP)").clicked() {
+                        app.trigger_symbol_image_upload(ctx);
+                    }
+                    if app.sym_image_bytes.is_some() {
+                        let kb = app.sym_image_bytes.as_ref().map(|b| b.len() / 1024).unwrap_or(0);
+                        ui.label(RichText::new(format!("Image attached ({kb} KB)")).color(Color32::from_rgb(22, 163, 74)).size(11.0));
+                        if ui.small_button("Clear Image").clicked() {
+                            app.sym_image_bytes = None;
+                            app.sym_image_tex = None;
+                        }
+                    } else {
+                        ui.label(RichText::new("Optional: upload an image or build from shapes").weak().size(10.5));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let sync_lbl = if app.inventory.user.is_some() {
+                            RichText::new("Google Drive Auto-Sync ON").color(Color32::from_rgb(22, 163, 74)).size(10.5)
+                        } else {
+                            RichText::new("Local Storage (Sign in for Drive Sync)").weak().size(10.5)
+                        };
+                        ui.label(sync_lbl);
+                    });
                 });
                 ui.separator();
 
-                let shapes = [
+                let shapes: [(&str, ShapeKind); 16] = [
                     ("Rounded", ShapeKind::RoundedRect),
                     ("Rect", ShapeKind::Rectangle),
                     ("Diamond", ShapeKind::Diamond),
                     ("Ellipse", ShapeKind::Ellipse),
+                    ("Cylinder", ShapeKind::Cylinder),
                     ("Hexagon", ShapeKind::Hexagon),
                     ("Shield", ShapeKind::Shield),
+                    ("Cloud", ShapeKind::Cloud),
+                    ("Triangle", ShapeKind::Triangle),
+                    ("Parallelogram", ShapeKind::Parallelogram),
+                    ("Document", ShapeKind::Document),
+                    ("2.5D Cube", ShapeKind::IsoCube),
+                    ("2.5D Server", ShapeKind::IsoServer),
+                    ("2.5D DB", ShapeKind::IsoDatabase),
+                    ("2.5D Router", ShapeKind::IsoRouter),
+                    ("2.5D Cloud", ShapeKind::IsoCloud),
                 ];
 
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Interactive Canvas (drag layers)").strong().size(11.0));
-                        let (crect, cresp) = ui.allocate_exact_size(Vec2::new(240.0, 160.0), Sense::click_and_drag());
-                        ui.painter().rect_filled(crect, 2.0, Color32::from_rgb(246, 247, 250));
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Interactive Canvas").strong().size(11.0));
+                            ui.selectable_value(&mut app.sym_preview_dim, 0, "2D");
+                            ui.selectable_value(&mut app.sym_preview_dim, 1, "2.5D");
+                            ui.selectable_value(&mut app.sym_preview_dim, 2, "3D");
+                        });
+                        let (crect, cresp) = ui.allocate_exact_size(Vec2::new(260.0, 180.0), Sense::click_and_drag());
+                        ui.painter().rect_filled(crect, 3.0, Color32::from_rgb(246, 247, 250));
                         ui.painter().rect_stroke(
                             crect,
-                            2.0,
+                            3.0,
                             Stroke::new(1.0_f32, Color32::from_rgb(60, 60, 72)),
                             egui::StrokeKind::Inside,
                         );
@@ -373,44 +422,167 @@ pub fn render_extra_modals(app: &mut BohatDrawApp, ctx: &egui::Context) {
                             if let Some(sel) = app.sym_selected_layer {
                                 if let Some(layer) = app.sym_layers.get_mut(sel) {
                                     let d = cresp.drag_delta();
-                                    layer.x = (layer.x + d.x / crect.width()).clamp(0.0, 1.0 - layer.w);
-                                    layer.y = (layer.y + d.y / crect.height()).clamp(0.0, 1.0 - layer.h);
+                                    layer.x = (layer.x + d.x / crect.width()).clamp(0.0, (1.0 - layer.w).max(0.0));
+                                    layer.y = (layer.y + d.y / crect.height()).clamp(0.0, (1.0 - layer.h).max(0.0));
                                 }
                             }
                         }
 
-                        for (idx, layer) in app.sym_layers.iter().enumerate() {
-                            let lr = egui::Rect::from_min_size(
-                                egui::Pos2::new(
-                                    crect.min.x + layer.x * crect.width(),
-                                    crect.min.y + layer.y * crect.height(),
-                                ),
-                                Vec2::new(
-                                    (layer.w * crect.width()).max(6.0),
-                                    (layer.h * crect.height()).max(6.0),
-                                ),
-                            );
-                            draw_simple_layer_shape(
-                                ui.painter(),
-                                lr,
-                                &layer.shape,
-                                to_color32(layer.fill),
-                                Stroke::new(1.8_f32, to_color32(layer.stroke)),
-                            );
-                            if app.sym_selected_layer == Some(idx) {
-                                ui.painter().rect_stroke(
-                                    lr.expand(2.0),
-                                    1.0,
-                                    Stroke::new(1.2_f32, Color32::from_rgb(220, 38, 38)),
-                                    egui::StrokeKind::Outside,
+                        // Preview uploaded image (with 2.5D / 3D card depth if toggled)
+                        if let Some(tex) = &app.sym_image_tex {
+                            let pad = 16.0;
+                            let mut img_rect = crect.shrink(pad);
+                            if app.sym_preview_dim == 1 {
+                                let d = (app.sym_depth_25d.max(10.0) * 0.45).clamp(4.0, 18.0);
+                                let shadow = img_rect.translate(Vec2::new(d, d * 0.75));
+                                ui.painter().rect_filled(shadow, 4.0, Color32::from_rgb(148, 163, 184));
+                                img_rect = img_rect.translate(Vec2::new(-d * 0.3, -d * 0.25));
+                            } else if app.sym_preview_dim == 2 {
+                                // 3D tilted slab + top-face textured quad
+                                let lift = (app.sym_height_3d * 0.35).clamp(6.0, 26.0);
+                                let p_tl = egui::Pos2::new(crect.min.x + 42.0, crect.min.y + 38.0 - lift * 0.3);
+                                let p_tr = egui::Pos2::new(crect.max.x - 18.0, crect.min.y + 52.0 - lift * 0.3);
+                                let p_br = egui::Pos2::new(crect.max.x - 42.0, crect.max.y - 26.0 - lift * 0.3);
+                                let p_bl = egui::Pos2::new(crect.min.x + 18.0, crect.max.y - 40.0 - lift * 0.3);
+                                let b_bl = egui::Pos2::new(p_bl.x, p_bl.y + lift);
+                                let b_br = egui::Pos2::new(p_br.x, p_br.y + lift);
+                                let b_tr = egui::Pos2::new(p_tr.x, p_tr.y + lift);
+                                ui.painter().add(egui::Shape::convex_polygon(
+                                    vec![p_bl, p_br, b_br, b_bl],
+                                    Color32::from_rgb(148, 163, 184),
+                                    Stroke::new(1.0_f32, Color32::from_rgb(71, 85, 105)),
+                                ));
+                                ui.painter().add(egui::Shape::convex_polygon(
+                                    vec![p_br, p_tr, b_tr, b_br],
+                                    Color32::from_rgb(100, 116, 139),
+                                    Stroke::new(1.0_f32, Color32::from_rgb(71, 85, 105)),
+                                ));
+                                let mut mesh = egui::Mesh::with_texture(tex.id());
+                                mesh.vertices.push(egui::epaint::Vertex { pos: p_tl, uv: egui::Pos2::new(0.0, 0.0), color: Color32::WHITE });
+                                mesh.vertices.push(egui::epaint::Vertex { pos: p_tr, uv: egui::Pos2::new(1.0, 0.0), color: Color32::WHITE });
+                                mesh.vertices.push(egui::epaint::Vertex { pos: p_br, uv: egui::Pos2::new(1.0, 1.0), color: Color32::WHITE });
+                                mesh.vertices.push(egui::epaint::Vertex { pos: p_bl, uv: egui::Pos2::new(0.0, 1.0), color: Color32::WHITE });
+                                mesh.add_triangle(0, 1, 2);
+                                mesh.add_triangle(0, 2, 3);
+                                ui.painter().add(egui::Shape::mesh(mesh));
+                            }
+                            if app.sym_preview_dim != 2 {
+                                ui.painter().image(
+                                    tex.id(),
+                                    img_rect,
+                                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)),
+                                    Color32::WHITE,
                                 );
+                            }
+                        }
+
+                        // Render shape layers in 2D / 2.5D / 3D preview mode
+                        for (idx, layer) in app.sym_layers.iter().enumerate() {
+                            let sw = if layer.stroke_width > 0.1 { layer.stroke_width } else { 1.8 };
+                            let fill_c = to_color32(layer.fill);
+                            let stroke_c = to_color32(layer.stroke);
+                            if app.sym_preview_dim == 2 {
+                                // Isometric 3D stacked slab preview
+                                let iso_pt = |nx: f32, ny: f32, nz: f32| -> egui::Pos2 {
+                                    let cx = crect.center().x;
+                                    let cy = crect.center().y + 18.0;
+                                    let ux = (nx - 0.5) * 145.0;
+                                    let uy = (ny - 0.5) * 145.0;
+                                    let sx = cx + (ux - uy) * 0.72;
+                                    let sy = cy + (ux + uy) * 0.36 - nz * 0.72;
+                                    egui::Pos2::new(sx, sy)
+                                };
+                                let z0 = layer.z_offset;
+                                let lh = if layer.depth > 0.5 { layer.depth } else { (app.sym_height_3d * 0.5).max(12.0) };
+                                let z1 = z0 + lh;
+                                let x0 = layer.x;
+                                let y0 = layer.y;
+                                let x1 = layer.x + layer.w;
+                                let y1 = layer.y + layer.h;
+                                let shade = |c: Color32, f: f32| -> Color32 {
+                                    Color32::from_rgba_unmultiplied(
+                                        (c.r() as f32 * f).clamp(0.0, 255.0) as u8,
+                                        (c.g() as f32 * f).clamp(0.0, 255.0) as u8,
+                                        (c.b() as f32 * f).clamp(0.0, 255.0) as u8,
+                                        c.a(),
+                                    )
+                                };
+                                let top = vec![
+                                    iso_pt(x0, y0, z1),
+                                    iso_pt(x1, y0, z1),
+                                    iso_pt(x1, y1, z1),
+                                    iso_pt(x0, y1, z1),
+                                ];
+                                let left = vec![
+                                    iso_pt(x0, y1, z1),
+                                    iso_pt(x1, y1, z1),
+                                    iso_pt(x1, y1, z0),
+                                    iso_pt(x0, y1, z0),
+                                ];
+                                let right = vec![
+                                    iso_pt(x1, y0, z1),
+                                    iso_pt(x1, y1, z1),
+                                    iso_pt(x1, y1, z0),
+                                    iso_pt(x1, y0, z0),
+                                ];
+                                ui.painter().add(egui::Shape::convex_polygon(left, shade(fill_c, 0.78), Stroke::new(1.0_f32, stroke_c)));
+                                ui.painter().add(egui::Shape::convex_polygon(right, shade(fill_c, 0.62), Stroke::new(1.0_f32, stroke_c)));
+                                let sel_stroke = if app.sym_selected_layer == Some(idx) {
+                                    Stroke::new(1.8_f32, Color32::from_rgb(220, 38, 38))
+                                } else {
+                                    Stroke::new(1.2_f32, stroke_c)
+                                };
+                                ui.painter().add(egui::Shape::convex_polygon(top, fill_c, sel_stroke));
+                            } else {
+                                let z_lift = if app.sym_preview_dim == 1 { layer.z_offset * 0.25 } else { 0.0 };
+                                let lr = egui::Rect::from_min_size(
+                                    egui::Pos2::new(
+                                        crect.min.x + layer.x * crect.width(),
+                                        crect.min.y + layer.y * crect.height() - z_lift,
+                                    ),
+                                    Vec2::new(
+                                        (layer.w * crect.width()).max(6.0),
+                                        (layer.h * crect.height()).max(6.0),
+                                    ),
+                                );
+                                if app.sym_preview_dim == 1 {
+                                    let ext = (if layer.depth > 0.5 { layer.depth } else { app.sym_depth_25d.max(10.0) } * 0.35).clamp(3.0, 16.0);
+                                    let dark = Color32::from_rgba_unmultiplied(
+                                        (fill_c.r() as f32 * 0.72) as u8,
+                                        (fill_c.g() as f32 * 0.72) as u8,
+                                        (fill_c.b() as f32 * 0.72) as u8,
+                                        fill_c.a(),
+                                    );
+                                    draw_simple_layer_shape(
+                                        ui.painter(),
+                                        lr.translate(Vec2::new(ext, ext * 0.7)),
+                                        &layer.shape,
+                                        dark,
+                                        Stroke::new(1.0_f32, stroke_c),
+                                    );
+                                }
+                                draw_simple_layer_shape(
+                                    ui.painter(),
+                                    lr,
+                                    &layer.shape,
+                                    fill_c,
+                                    Stroke::new(sw, stroke_c),
+                                );
+                                if app.sym_selected_layer == Some(idx) {
+                                    ui.painter().rect_stroke(
+                                        lr.expand(2.0),
+                                        1.0,
+                                        Stroke::new(1.2_f32, Color32::from_rgb(220, 38, 38)),
+                                        egui::StrokeKind::Outside,
+                                    );
+                                }
                             }
                         }
 
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
                             egui::ComboBox::from_id_salt("sym_add_shape")
-                                .width(88.0)
+                                .width(110.0)
                                 .selected_text(shapes[app.sym_shape_idx % shapes.len()].0)
                                 .show_ui(ui, |ui| {
                                     for (idx, (lbl, _)) in shapes.iter().enumerate() {
@@ -418,15 +590,19 @@ pub fn render_extra_modals(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                     }
                                 });
                             if ui.button("+ Add Layer").clicked() {
-                                let offset = ((app.sym_layers.len() % 5) as f32) * 0.06;
+                                let offset = ((app.sym_layers.len() % 5) as f32) * 0.05;
+                                let next_z = (app.sym_layers.len() as f32) * 14.0;
                                 app.sym_layers.push(SymbolLayer {
                                     shape: shapes[app.sym_shape_idx % shapes.len()].1.clone(),
-                                    x: (0.2 + offset).min(0.6),
-                                    y: (0.2 + offset).min(0.6),
-                                    w: 0.42,
-                                    h: 0.42,
+                                    x: (0.18 + offset).min(0.58),
+                                    y: (0.18 + offset).min(0.58),
+                                    w: 0.44,
+                                    h: 0.44,
                                     fill: from_color32(app.sym_fill),
                                     stroke: from_color32(app.sym_stroke),
+                                    z_offset: next_z,
+                                    depth: 18.0,
+                                    stroke_width: 1.8,
                                 });
                                 app.sym_selected_layer = Some(app.sym_layers.len() - 1);
                             }
@@ -458,8 +634,9 @@ pub fn render_extra_modals(app: &mut BohatDrawApp, ctx: &egui::Context) {
                             if ui.small_button("Dup").clicked() {
                                 if let Some(idx) = sel {
                                     if let Some(mut copy) = app.sym_layers.get(idx).cloned() {
-                                        copy.x = (copy.x + 0.05).min(1.0 - copy.w);
-                                        copy.y = (copy.y + 0.05).min(1.0 - copy.h);
+                                        copy.x = (copy.x + 0.05).min((1.0 - copy.w).max(0.0));
+                                        copy.y = (copy.y + 0.05).min((1.0 - copy.h).max(0.0));
+                                        copy.z_offset = (copy.z_offset + 14.0).min(120.0);
                                         app.sym_layers.push(copy);
                                         app.sym_selected_layer = Some(app.sym_layers.len() - 1);
                                     }
@@ -467,17 +644,21 @@ pub fn render_extra_modals(app: &mut BohatDrawApp, ctx: &egui::Context) {
                             }
                             if ui.small_button("Del").clicked() {
                                 if let Some(idx) = sel {
-                                    if app.sym_layers.len() > 1 {
+                                    if app.sym_layers.len() > 1 || app.sym_image_bytes.is_some() {
                                         app.sym_layers.remove(idx);
-                                        app.sym_selected_layer = Some(idx.min(app.sym_layers.len() - 1));
+                                        app.sym_selected_layer = if app.sym_layers.is_empty() {
+                                            None
+                                        } else {
+                                            Some(idx.min(app.sym_layers.len() - 1))
+                                        };
                                     }
                                 }
                             }
                         });
 
-                        ScrollArea::vertical().max_height(82.0).show(ui, |ui| {
+                        ScrollArea::vertical().max_height(78.0).show(ui, |ui| {
                             for idx in (0..app.sym_layers.len()).rev() {
-                                let lbl = format!("#{} {:?}", idx + 1, app.sym_layers[idx].shape);
+                                let lbl = format!("#{} {:?} (Z:{:.0})", idx + 1, app.sym_layers[idx].shape, app.sym_layers[idx].z_offset);
                                 if ui.selectable_label(app.sym_selected_layer == Some(idx), lbl).clicked() {
                                     app.sym_selected_layer = Some(idx);
                                 }
@@ -487,8 +668,28 @@ pub fn render_extra_modals(app: &mut BohatDrawApp, ctx: &egui::Context) {
                         if let Some(sel) = app.sym_selected_layer {
                             if let Some(layer) = app.sym_layers.get_mut(sel) {
                                 ui.separator();
-                                ui.add(egui::Slider::new(&mut layer.w, 0.1..=1.0).text("W"));
-                                ui.add(egui::Slider::new(&mut layer.h, 0.1..=1.0).text("H"));
+                                ui.horizontal(|ui| {
+                                    ui.label("Shape");
+                                    let cur_lbl = shapes
+                                        .iter()
+                                        .find(|(_, s)| *s == layer.shape)
+                                        .map(|(l, _)| *l)
+                                        .unwrap_or("Custom");
+                                    egui::ComboBox::from_id_salt("sym_edit_layer_shape")
+                                        .width(105.0)
+                                        .selected_text(cur_lbl)
+                                        .show_ui(ui, |ui| {
+                                            for (lbl, sk) in &shapes {
+                                                if ui.selectable_label(layer.shape == *sk, *lbl).clicked() {
+                                                    layer.shape = sk.clone();
+                                                }
+                                            }
+                                        });
+                                });
+                                ui.add(egui::Slider::new(&mut layer.w, 0.08..=1.0).text("W"));
+                                ui.add(egui::Slider::new(&mut layer.h, 0.08..=1.0).text("H"));
+                                ui.add(egui::Slider::new(&mut layer.z_offset, 0.0..=120.0).text("Z Offset"));
+                                ui.add(egui::Slider::new(&mut layer.depth, 0.0..=80.0).text("Depth"));
                                 ui.horizontal(|ui| {
                                     ui.label("Fill");
                                     let mut fc = to_color32(layer.fill);
@@ -507,28 +708,96 @@ pub fn render_extra_modals(app: &mut BohatDrawApp, ctx: &egui::Context) {
                 });
 
                 ui.separator();
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new("Save Symbol & Add to Palette").color(Color32::WHITE))
-                            .fill(Color32::from_rgb(0, 0, 128)),
-                    )
-                    .clicked()
-                {
-                    let base_shape = app
-                        .sym_layers
-                        .first()
-                        .map(|l| l.shape.clone())
-                        .unwrap_or(ShapeKind::RoundedRect);
-                    app.custom_stencils.push(CustomStencil {
-                        label: app.sym_name.clone(),
-                        width: app.sym_w,
-                        height: app.sym_h,
-                        shape: base_shape,
-                        layers: app.sym_layers.clone(),
-                    });
-                    app.set_status(format!("Added custom symbol '{}'", app.sym_name));
-                    app.show_symbol_studio = false;
-                }
+                ui.horizontal(|ui| {
+                    let save_lbl = if app.sym_editing_id.is_some() {
+                        "Update Symbol & Sync"
+                    } else {
+                        "Save Symbol to Palette & Sync"
+                    };
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new(save_lbl).color(Color32::WHITE))
+                                .fill(Color32::from_rgb(0, 0, 128)),
+                        )
+                        .clicked()
+                    {
+                        use base64::Engine;
+                        let base_shape = if app.sym_image_bytes.is_some() && app.sym_layers.is_empty() {
+                            ShapeKind::ImageNode
+                        } else {
+                            app.sym_layers
+                                .first()
+                                .map(|l| l.shape.clone())
+                                .unwrap_or(ShapeKind::RoundedRect)
+                        };
+                        let image_b64 = app
+                            .sym_image_bytes
+                            .as_ref()
+                            .map(|b| base64::engine::general_purpose::STANDARD.encode(b));
+                        let label = if app.sym_name.trim().is_empty() {
+                            "Custom Symbol".to_string()
+                        } else {
+                            app.sym_name.trim().to_string()
+                        };
+                        let stencil_id = app
+                            .sym_editing_id
+                            .clone()
+                            .unwrap_or_else(crate::platform::generate_unique_room_id);
+                        let stencil = CustomStencil {
+                            id: stencil_id.clone(),
+                            label: label.clone(),
+                            width: app.sym_w,
+                            height: app.sym_h,
+                            shape: base_shape.clone(),
+                            layers: app.sym_layers.clone(),
+                            image_b64,
+                            depth_25d: app.sym_depth_25d,
+                            height_3d: app.sym_height_3d,
+                        };
+                        app.custom_stencil_textures.remove(&stencil_id);
+                        if let Some(pos) = app.custom_stencils.iter().position(|c| c.id == stencil_id) {
+                            app.custom_stencils[pos] = stencil;
+                        } else {
+                            app.custom_stencils.push(stencil);
+                        }
+                        if let Some(nid) = app.sym_editing_node_id {
+                            if let Some(node) = app.bridge.scene.get_node_mut(nid) {
+                                node.title = label.clone();
+                                node.shape = base_shape;
+                                node.custom_layers = app.sym_layers.clone();
+                                node.image_data = app.sym_image_bytes.clone();
+                                node.style.depth_25d = app.sym_depth_25d;
+                                node.style.height_3d = app.sym_height_3d;
+                            }
+                            app.image_textures.remove(&nid);
+                            app.image_texture_hashes.remove(&nid);
+                            app.broadcast_scene_snapshot();
+                        }
+                        app.persist_custom_symbols(ctx);
+                        app.set_status(if app.inventory.user.is_some() {
+                            format!("Saved symbol '{label}' & syncing to Google Drive")
+                        } else {
+                            format!("Saved symbol '{label}' locally")
+                        });
+                        app.show_symbol_studio = false;
+                    }
+
+                    if let Some(nid) = app.sym_editing_node_id {
+                        if ui.button("Apply to Canvas Node Only").clicked() {
+                            if let Some(node) = app.bridge.scene.get_node_mut(nid) {
+                                node.custom_layers = app.sym_layers.clone();
+                                node.image_data = app.sym_image_bytes.clone();
+                                node.style.depth_25d = app.sym_depth_25d;
+                                node.style.height_3d = app.sym_height_3d;
+                            }
+                            app.image_textures.remove(&nid);
+                            app.image_texture_hashes.remove(&nid);
+                            app.broadcast_scene_snapshot();
+                            app.set_status("Updated node layers/image on canvas");
+                            app.show_symbol_studio = false;
+                        }
+                    }
+                });
             });
         app.show_symbol_studio = open;
     }

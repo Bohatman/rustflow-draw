@@ -837,6 +837,19 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         drag.layers,
                         wp,
                     );
+                    if let Some(&new_id) = app.bridge.selection.selected_nodes.first() {
+                        if let Some(node) = app.bridge.scene.get_node_mut(new_id) {
+                            if drag.image_data.is_some() {
+                                node.image_data = drag.image_data;
+                            }
+                            if drag.depth_25d > 0.0 {
+                                node.style.depth_25d = drag.depth_25d;
+                            }
+                            if drag.height_3d > 0.0 {
+                                node.style.height_3d = drag.height_3d;
+                            }
+                        }
+                    }
                 }
                 app.dragging_stencil = None;
             }

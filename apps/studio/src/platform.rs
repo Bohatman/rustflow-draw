@@ -374,6 +374,51 @@ pub fn clear_local_autosave() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn native_custom_symbols_path() -> Option<std::path::PathBuf> {
+    let base = std::env::var("HOME")
+        .ok()
+        .or_else(|| std::env::var("APPDATA").ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)?;
+    Some(base.join(".local/share/bohat-draw/custom_symbols.json"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save_custom_symbols_local(json: &str) {
+    let Some(path) = native_custom_symbols_path() else {
+        return;
+    };
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    if ensure_private_dir(parent).is_err() {
+        return;
+    }
+    let tmp_path = parent.join(format!(".custom-symbols-{}.tmp", generate_unique_room_id()));
+    if write_private_new_file(&tmp_path, json.as_bytes()).is_ok() {
+        if std::fs::rename(&tmp_path, &path).is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_custom_symbols_local() -> Option<String> {
+    let path = native_custom_symbols_path()?;
+    let meta = std::fs::metadata(&path).ok()?;
+    if meta.len() > MAX_LOCAL_FILE_BYTES {
+        return None;
+    }
+    let content = std::fs::read_to_string(path).ok()?;
+    if content.trim().is_empty() {
+        None
+    } else {
+        Some(content)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn set_browser_dirty_flag(_dirty: bool) {}
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -686,6 +731,27 @@ pub fn clear_local_autosave() {
         if let Ok(Some(storage)) = win.local_storage() {
             let _ = storage.remove_item("bohat_draw_autosave_v1");
         }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn save_custom_symbols_local(json: &str) {
+    if let Some(win) = web_sys::window() {
+        if let Ok(Some(storage)) = win.local_storage() {
+            let _ = storage.set_item("bohat_draw_custom_symbols_v1", json);
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn load_custom_symbols_local() -> Option<String> {
+    let win = web_sys::window()?;
+    let storage = win.local_storage().ok()??;
+    let val = storage.get_item("bohat_draw_custom_symbols_v1").ok()??;
+    if val.trim().is_empty() {
+        None
+    } else {
+        Some(val)
     }
 }
 

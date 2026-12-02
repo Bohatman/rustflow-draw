@@ -231,6 +231,9 @@ pub fn sanitize_imported_node(node: &mut Node) {
         layer.y = sanitize_f32(layer.y, 0.0, -10.0, 10.0);
         layer.w = sanitize_f32(layer.w, 1.0, 0.01, 10.0);
         layer.h = sanitize_f32(layer.h, 1.0, 0.01, 10.0);
+        layer.z_offset = sanitize_f32(layer.z_offset, 0.0, -500.0, 500.0);
+        layer.depth = sanitize_f32(layer.depth, 0.0, 0.0, 500.0);
+        layer.stroke_width = sanitize_f32(layer.stroke_width, 0.0, 0.0, 24.0);
         sanitize_color(&mut layer.fill);
         sanitize_color(&mut layer.stroke);
     }

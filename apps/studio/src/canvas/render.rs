@@ -450,13 +450,49 @@ pub(super) fn draw_node(
     }
 
     if !node.custom_layers.is_empty() {
+        if let Some(tex) = app.image_textures.get(&node.id) {
+            painter.image(
+                tex.id(),
+                srect.shrink((3.0 * app.bridge.viewport.zoom).clamp(1.0, 6.0)),
+                EguiRect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        let zoom = app.bridge.viewport.zoom;
+        let has_25d = node.style.depth_25d > 0.5;
         for layer in &node.custom_layers {
+            let z_lift = if has_25d { layer.z_offset * 0.35 * zoom } else { 0.0 };
             let lr = EguiRect::from_min_size(
-                Pos2::new(srect.min.x + layer.x * srect.width(), srect.min.y + layer.y * srect.height()),
+                Pos2::new(
+                    srect.min.x + layer.x * srect.width(),
+                    srect.min.y + layer.y * srect.height() - z_lift,
+                ),
                 Vec2::new((layer.w * srect.width()).max(4.0), (layer.h * srect.height()).max(4.0)),
             );
             let lf = to_color32(layer.fill);
-            let ls = Stroke::new((1.6 * app.bridge.viewport.zoom).max(1.0), to_color32(layer.stroke));
+            let sw = if layer.stroke_width > 0.1 { layer.stroke_width } else { 1.6 };
+            let ls = Stroke::new((sw * zoom).max(1.0), to_color32(layer.stroke));
+            let ext_depth = if has_25d {
+                if layer.depth > 0.5 { layer.depth * 0.45 } else { node.style.depth_25d }
+            } else {
+                0.0
+            };
+            if ext_depth > 0.5 {
+                let d = (ext_depth * zoom).clamp(2.0, 28.0);
+                let side_col = Color32::from_rgba_unmultiplied(
+                    (lf.r() as f32 * 0.72) as u8,
+                    (lf.g() as f32 * 0.72) as u8,
+                    (lf.b() as f32 * 0.72) as u8,
+                    lf.a(),
+                );
+                draw_simple_layer_shape(
+                    painter,
+                    lr.translate(Vec2::new(d * 0.75, d * 0.55)),
+                    &layer.shape,
+                    side_col,
+                    Stroke::new((sw * 0.7 * zoom).max(0.8), to_color32(layer.stroke)),
+                );
+            }
             draw_simple_layer_shape(painter, lr, &layer.shape, lf, ls);
         }
     } else if !is_icon_only {
@@ -1459,6 +1495,92 @@ pub fn draw_simple_layer_shape(
                 Pos2::new(r.min.x, cy),
             ];
             painter.add(egui::Shape::convex_polygon(pts, fill, stroke));
+        }
+        ShapeKind::Triangle => {
+            let pts = vec![
+                Pos2::new(r.center().x, r.min.y),
+                Pos2::new(r.max.x, r.max.y),
+                Pos2::new(r.min.x, r.max.y),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, fill, stroke));
+        }
+        ShapeKind::Parallelogram => {
+            let skew = r.width() * 0.20;
+            let pts = vec![
+                Pos2::new(r.min.x + skew, r.min.y),
+                Pos2::new(r.max.x, r.min.y),
+                Pos2::new(r.max.x - skew, r.max.y),
+                Pos2::new(r.min.x, r.max.y),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, fill, stroke));
+        }
+        ShapeKind::Cylinder | ShapeKind::IsoDatabase => {
+            let cap_h = (r.height() * 0.22).clamp(4.0, 18.0);
+            let body = EguiRect::from_min_max(
+                Pos2::new(r.min.x, r.min.y + cap_h * 0.5),
+                Pos2::new(r.max.x, r.max.y - cap_h * 0.5),
+            );
+            painter.rect_filled(body, 2.0, fill);
+            painter.rect_stroke(body, 2.0, stroke, egui::StrokeKind::Inside);
+            let top_cap = EguiRect::from_min_size(r.min, Vec2::new(r.width(), cap_h));
+            let lighter = Color32::from_rgba_unmultiplied(
+                fill.r().saturating_add(24),
+                fill.g().saturating_add(24),
+                fill.b().saturating_add(24),
+                fill.a(),
+            );
+            painter.rect_filled(top_cap, cap_h * 0.5, lighter);
+            painter.rect_stroke(top_cap, cap_h * 0.5, stroke, egui::StrokeKind::Inside);
+        }
+        ShapeKind::Cloud | ShapeKind::IsoCloud => {
+            let c = r.center();
+            let base = EguiRect::from_center_size(
+                Pos2::new(c.x, c.y + r.height() * 0.14),
+                Vec2::new(r.width() * 0.92, r.height() * 0.52),
+            );
+            painter.rect_filled(base, r.height() * 0.26, fill);
+            painter.circle_filled(Pos2::new(c.x - r.width() * 0.18, c.y - r.height() * 0.02), r.height() * 0.28, fill);
+            painter.circle_filled(Pos2::new(c.x + r.width() * 0.16, c.y - r.height() * 0.06), r.height() * 0.32, fill);
+            painter.rect_stroke(base, r.height() * 0.26, stroke, egui::StrokeKind::Inside);
+        }
+        ShapeKind::IsoCube | ShapeKind::IsoServer | ShapeKind::IsoRouter => {
+            let c = r.center();
+            let top_y = r.min.y;
+            let mid_y = r.min.y + r.height() * 0.30;
+            let bot_y = r.max.y;
+            let dark_l = Color32::from_rgba_unmultiplied(
+                (fill.r() as f32 * 0.80) as u8,
+                (fill.g() as f32 * 0.80) as u8,
+                (fill.b() as f32 * 0.80) as u8,
+                fill.a(),
+            );
+            let dark_r = Color32::from_rgba_unmultiplied(
+                (fill.r() as f32 * 0.64) as u8,
+                (fill.g() as f32 * 0.64) as u8,
+                (fill.b() as f32 * 0.64) as u8,
+                fill.a(),
+            );
+            let top = vec![
+                Pos2::new(c.x, top_y),
+                Pos2::new(r.max.x, mid_y),
+                Pos2::new(c.x, mid_y + (mid_y - top_y)),
+                Pos2::new(r.min.x, mid_y),
+            ];
+            let left = vec![
+                Pos2::new(r.min.x, mid_y),
+                Pos2::new(c.x, mid_y + (mid_y - top_y)),
+                Pos2::new(c.x, bot_y),
+                Pos2::new(r.min.x, bot_y - (mid_y - top_y)),
+            ];
+            let right = vec![
+                Pos2::new(c.x, mid_y + (mid_y - top_y)),
+                Pos2::new(r.max.x, mid_y),
+                Pos2::new(r.max.x, bot_y - (mid_y - top_y)),
+                Pos2::new(c.x, bot_y),
+            ];
+            painter.add(egui::Shape::convex_polygon(left, dark_l, stroke));
+            painter.add(egui::Shape::convex_polygon(right, dark_r, stroke));
+            painter.add(egui::Shape::convex_polygon(top, fill, stroke));
         }
         ShapeKind::Shield => {
             let cx = r.center().x;
