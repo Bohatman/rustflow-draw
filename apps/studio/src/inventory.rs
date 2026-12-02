@@ -1,7 +1,7 @@
 use rustflow_collab_protocol::{
-    AuthMeResponse, DriveCreateFolderReq, DriveFolderBrowseResponse, DriveItem, DriveListResponse,
-    DriveLoadDiagramResp, DriveSaveDiagramReq, DriveSaveDiagramResp, DriveSetRootReq,
-    DriveUpdateItemReq, UserProfile,
+    AdminAppConfig, AuthMeResponse, DriveCreateFolderReq, DriveFolderBrowseResponse, DriveItem,
+    DriveListResponse, DriveLoadDiagramResp, DriveSaveDiagramReq, DriveSaveDiagramResp,
+    DriveSetRootReq, DriveUpdateItemReq, UserProfile,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -18,6 +18,7 @@ struct AdminMeResp {
 pub enum InventoryEvent {
     AuthLoaded(AuthMeResponse),
     AdminStatusLoaded(bool),
+    AppConfigLoaded(AdminAppConfig),
     #[allow(dead_code)]
     NativeTokenReceived(String),
     LoggedOut,
@@ -168,6 +169,19 @@ impl InventoryState {
                 .map(|r| r.is_admin)
                 .unwrap_or(false);
             push_event(&events, InventoryEvent::AdminStatusLoaded(is_admin));
+        });
+    }
+
+    pub fn fetch_app_config(&self, ctx: egui::Context) {
+        let url = format!("{}/api/config", self.server_base);
+        let events = Arc::clone(&self.events);
+        spawn_http_json("GET", url, None, None, ctx, move |res| {
+            if let Ok(body) = res {
+                if let Ok(mut cfg) = serde_json::from_str::<AdminAppConfig>(&body) {
+                    cfg.sanitize();
+                    push_event(&events, InventoryEvent::AppConfigLoaded(cfg));
+                }
+            }
         });
     }
 

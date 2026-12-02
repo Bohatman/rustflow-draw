@@ -3,16 +3,134 @@ use crate::{
     validate_room_id, AppState, MAX_CLIENTS_PER_ROOM, MAX_ROOMS,
 };
 use axum::{
-    extract::{Path, State},
+    extract::{rejection::JsonRejection, Path, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{Html, IntoResponse, Response},
     Json,
 };
+use rustflow_collab_protocol::AdminAppConfig;
 use serde::Serialize;
-use std::sync::{atomic::Ordering, Arc};
+use std::{
+    path::PathBuf,
+    sync::{atomic::Ordering, Arc},
+};
+use tokio::sync::{Mutex, RwLock};
 
 const ADMIN_HTML: &str = include_str!("../assets/admin.html");
 const DEFAULT_ADMIN_EMAIL: &str = "work.puttipong@gmail.com";
+const MAX_ADMIN_CONFIG_BYTES: usize = 4 * 1024 * 1024;
+const DEFAULT_ADMIN_CONFIG_PATH: &str = "data/admin_config.json";
+
+pub struct AdminConfigStore {
+    config: RwLock<AdminAppConfig>,
+    store_path: Option<PathBuf>,
+    persist_lock: Mutex<()>,
+}
+
+impl AdminConfigStore {
+    pub fn for_port(port: u16) -> Self {
+        if port == 0 {
+            Self::in_memory()
+        } else {
+            Self::with_path(PathBuf::from(DEFAULT_ADMIN_CONFIG_PATH))
+        }
+    }
+
+    pub fn in_memory() -> Self {
+        Self {
+            config: RwLock::new(AdminAppConfig::default()),
+            store_path: None,
+            persist_lock: Mutex::new(()),
+        }
+    }
+
+    pub fn with_path(store_path: PathBuf) -> Self {
+        let loaded = load_config_from_disk(&store_path).unwrap_or_default();
+        Self {
+            config: RwLock::new(loaded),
+            store_path: Some(store_path),
+            persist_lock: Mutex::new(()),
+        }
+    }
+
+    pub async fn get(&self) -> AdminAppConfig {
+        self.config.read().await.clone()
+    }
+
+    pub async fn save(&self, cfg: AdminAppConfig) {
+        let _lock = self.persist_lock.lock().await;
+        {
+            let mut guard = self.config.write().await;
+            *guard = cfg.clone();
+        }
+        let Some(store_path) = self.store_path.clone() else {
+            return;
+        };
+        let Ok(raw) = serde_json::to_string_pretty(&cfg) else {
+            return;
+        };
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Some(parent) = store_path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    let _ = std::fs::create_dir_all(parent);
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = std::fs::set_permissions(
+                            parent,
+                            std::fs::Permissions::from_mode(0o700),
+                        );
+                    }
+                }
+            }
+            let tmp_path = store_path.with_extension("json.tmp");
+            #[cfg(unix)]
+            {
+                use std::io::Write;
+                use std::os::unix::fs::OpenOptionsExt;
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .mode(0o600)
+                    .open(&tmp_path)
+                {
+                    if f.write_all(raw.as_bytes()).is_ok() && f.sync_all().is_ok() {
+                        let _ = std::fs::rename(&tmp_path, &store_path);
+                    } else {
+                        let _ = std::fs::remove_file(&tmp_path);
+                    }
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                use std::io::Write;
+                if let Ok(mut f) = std::fs::File::create(&tmp_path) {
+                    if f.write_all(raw.as_bytes()).is_ok() && f.sync_all().is_ok() {
+                        let _ = std::fs::rename(&tmp_path, &store_path);
+                    } else {
+                        let _ = std::fs::remove_file(&tmp_path);
+                    }
+                }
+            }
+        })
+        .await;
+    }
+}
+
+fn load_config_from_disk(path: &std::path::Path) -> Option<AdminAppConfig> {
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() > MAX_ADMIN_CONFIG_BYTES as u64 {
+        return None;
+    }
+    let raw = std::fs::read_to_string(path).ok()?;
+    if raw.len() > MAX_ADMIN_CONFIG_BYTES {
+        return None;
+    }
+    let mut cfg = serde_json::from_str::<AdminAppConfig>(&raw).ok()?;
+    cfg.sanitize();
+    Some(cfg)
+}
 
 pub fn parse_admin_emails(raw: Option<&str>) -> Vec<String> {
     let parsed: Vec<String> = raw
@@ -441,4 +559,181 @@ pub async fn admin_logs(State(state): State<Arc<AppState>>, headers: HeaderMap) 
     }
     let events = state.recent_logs(200);
     json_no_store(StatusCode::OK, AdminLogsResponse { events })
+}
+
+#[derive(Serialize)]
+struct CatalogItem {
+    id: &'static str,
+    label: &'static str,
+}
+
+#[derive(Serialize)]
+struct SampleSymbolItem {
+    id: &'static str,
+    label: &'static str,
+    category: &'static str,
+}
+
+#[derive(Serialize)]
+struct AdminCatalog {
+    categories: &'static [CatalogItem],
+    edge_animations: &'static [CatalogItem],
+    hit_animations: &'static [CatalogItem],
+    shapes: &'static [&'static str],
+    sample_symbols: &'static [SampleSymbolItem],
+}
+
+const CATALOG_CATEGORIES: &[CatalogItem] = &[
+    CatalogItem { id: "Isometric25D", label: "2.5D Isometric Models" },
+    CatalogItem { id: "Aws", label: "AWS Cloud" },
+    CatalogItem { id: "Azure", label: "Microsoft Azure" },
+    CatalogItem { id: "Microsoft", label: "Microsoft 365 & Products" },
+    CatalogItem { id: "Gcp", label: "Google Cloud (GCP)" },
+    CatalogItem { id: "InfraDevOps", label: "Infra & DevOps" },
+    CatalogItem { id: "Standard", label: "Standard Icons" },
+    CatalogItem { id: "Flowchart", label: "Flowchart & ISO" },
+    CatalogItem { id: "Network", label: "Network & Security" },
+    CatalogItem { id: "Uml", label: "UML Diagrams" },
+    CatalogItem { id: "Bpmn", label: "BPMN Workflows" },
+    CatalogItem { id: "Wireframes", label: "Wireframes & Containers" },
+];
+
+const CATALOG_EDGE_ANIMATIONS: &[CatalogItem] = &[
+    CatalogItem { id: "marching_ants", label: "Marching Ants" },
+    CatalogItem { id: "pulse_particles", label: "Pulse Particles" },
+    CatalogItem { id: "data_packets", label: "Data Packets" },
+    CatalogItem { id: "neon_beam", label: "Neon Beam" },
+    CatalogItem { id: "error", label: "Error Flow" },
+    CatalogItem { id: "issue", label: "Issue / Warning Flow" },
+];
+
+const CATALOG_HIT_ANIMATIONS: &[CatalogItem] = &[
+    CatalogItem { id: "glow", label: "Glow" },
+    CatalogItem { id: "ripple", label: "Ripple" },
+    CatalogItem { id: "bounce", label: "Bounce" },
+    CatalogItem { id: "spark", label: "Spark" },
+    CatalogItem { id: "error_shake", label: "Error Badge (X)" },
+    CatalogItem { id: "warning_alert", label: "Warning Badge (!)" },
+];
+
+const CATALOG_SHAPES: &[&str] = &[
+    "RoundedRect",
+    "Rectangle",
+    "Diamond",
+    "Ellipse",
+    "Cylinder",
+    "Hexagon",
+    "Shield",
+    "Cloud",
+    "Triangle",
+    "Parallelogram",
+    "Document",
+    "IsoCube",
+    "IsoServer",
+    "IsoDatabase",
+    "IsoRouter",
+    "IsoCloud",
+];
+
+const CATALOG_SAMPLE_SYMBOLS: &[SampleSymbolItem] = &[
+    SampleSymbolItem { id: "ms.teams", label: "Microsoft Teams", category: "Microsoft" },
+    SampleSymbolItem { id: "ms.outlook", label: "Outlook", category: "Microsoft" },
+    SampleSymbolItem { id: "ms.sharepoint", label: "SharePoint", category: "Microsoft" },
+    SampleSymbolItem { id: "ms.onedrive", label: "OneDrive", category: "Microsoft" },
+    SampleSymbolItem { id: "ms.excel", label: "Excel", category: "Microsoft" },
+    SampleSymbolItem { id: "ms.word", label: "Word", category: "Microsoft" },
+    SampleSymbolItem { id: "ms.powerpoint", label: "PowerPoint", category: "Microsoft" },
+    SampleSymbolItem { id: "ms.powerbi", label: "Power BI", category: "Microsoft" },
+    SampleSymbolItem { id: "ms.powerautomate", label: "Power Automate", category: "Microsoft" },
+    SampleSymbolItem { id: "ms.copilot", label: "Microsoft Copilot", category: "Microsoft" },
+    SampleSymbolItem { id: "ms.defender", label: "Microsoft Defender", category: "Microsoft" },
+    SampleSymbolItem { id: "ms.sqlserver", label: "SQL Server", category: "Microsoft" },
+    SampleSymbolItem { id: "aws.ec2", label: "AWS EC2", category: "Aws" },
+    SampleSymbolItem { id: "aws.lambda", label: "AWS Lambda", category: "Aws" },
+    SampleSymbolItem { id: "aws.s3", label: "AWS S3", category: "Aws" },
+    SampleSymbolItem { id: "aws.rds", label: "AWS RDS", category: "Aws" },
+    SampleSymbolItem { id: "aws.eks", label: "AWS EKS", category: "Aws" },
+    SampleSymbolItem { id: "aws.apigw", label: "AWS API Gateway", category: "Aws" },
+    SampleSymbolItem { id: "azure.vm", label: "Azure VM", category: "Azure" },
+    SampleSymbolItem { id: "azure.aks", label: "Azure AKS", category: "Azure" },
+    SampleSymbolItem { id: "azure.functions", label: "Azure Functions", category: "Azure" },
+    SampleSymbolItem { id: "azure.sql", label: "Azure SQL", category: "Azure" },
+    SampleSymbolItem { id: "gcp.cloudrun", label: "GCP Cloud Run", category: "Gcp" },
+    SampleSymbolItem { id: "gcp.gke", label: "GCP GKE", category: "Gcp" },
+    SampleSymbolItem { id: "infra.k8s", label: "Kubernetes", category: "InfraDevOps" },
+    SampleSymbolItem { id: "infra.docker", label: "Docker", category: "InfraDevOps" },
+    SampleSymbolItem { id: "infra.postgres", label: "PostgreSQL", category: "InfraDevOps" },
+    SampleSymbolItem { id: "infra.redis", label: "Redis Cache", category: "InfraDevOps" },
+    SampleSymbolItem { id: "infra.kafka", label: "Apache Kafka", category: "InfraDevOps" },
+    SampleSymbolItem { id: "tool.github", label: "GitHub", category: "InfraDevOps" },
+    SampleSymbolItem { id: "tool.slack", label: "Slack", category: "Standard" },
+    SampleSymbolItem { id: "tool.jira", label: "Jira", category: "Standard" },
+    SampleSymbolItem { id: "std.user", label: "User", category: "Standard" },
+    SampleSymbolItem { id: "std.browser", label: "Web Browser", category: "Standard" },
+    SampleSymbolItem { id: "std.ai", label: "AI / LLM", category: "Standard" },
+    SampleSymbolItem { id: "iso.cube", label: "2.5D Service Cube", category: "Isometric25D" },
+    SampleSymbolItem { id: "iso.server", label: "2.5D Server Tower", category: "Isometric25D" },
+    SampleSymbolItem { id: "iso.database", label: "2.5D Database", category: "Isometric25D" },
+];
+
+#[derive(Serialize)]
+struct AdminConfigResponse {
+    config: AdminAppConfig,
+    catalog: AdminCatalog,
+}
+
+pub async fn public_config(State(state): State<Arc<AppState>>) -> Response {
+    let config = state.admin_config.get().await;
+    json_no_store(StatusCode::OK, config)
+}
+
+pub async fn admin_get_config(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(resp) = require_admin(&state, &headers).await {
+        return resp;
+    }
+    let config = state.admin_config.get().await;
+    let body = AdminConfigResponse {
+        config,
+        catalog: AdminCatalog {
+            categories: CATALOG_CATEGORIES,
+            edge_animations: CATALOG_EDGE_ANIMATIONS,
+            hit_animations: CATALOG_HIT_ANIMATIONS,
+            shapes: CATALOG_SHAPES,
+            sample_symbols: CATALOG_SAMPLE_SYMBOLS,
+        },
+    };
+    json_no_store(StatusCode::OK, body)
+}
+
+pub async fn admin_update_config(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    payload: Result<Json<AdminAppConfig>, JsonRejection>,
+) -> Response {
+    let (_, admin_sess) = match require_admin(&state, &headers).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let Json(mut cfg) = match payload {
+        Ok(v) => v,
+        Err(_) => {
+            return json_no_store(
+                StatusCode::BAD_REQUEST,
+                serde_json::json!({ "error": "Invalid config JSON" }),
+            );
+        }
+    };
+    cfg.sanitize();
+    state.admin_config.save(cfg.clone()).await;
+    state.log_event(
+        "info",
+        format!("Admin {} updated app config", admin_sess.user.email),
+    );
+    json_no_store(
+        StatusCode::OK,
+        serde_json::json!({ "ok": true, "config": cfg }),
+    )
 }

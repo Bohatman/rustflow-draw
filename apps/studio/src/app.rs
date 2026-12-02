@@ -8,7 +8,7 @@ use crate::panels::{
 use crate::platform;
 use crate::theme::{apply_theme, canvas_clear_rgba, desktop_bg_color, draw_platinum_titlebar, platinum_window_frame};
 use egui::{Color32, Margin, Pos2};
-use rustflow_collab_protocol::{ClientMsg, ServerMsg};
+use rustflow_collab_protocol::{AdminAppConfig, AdminGlobalSymbol, ClientMsg, ServerMsg};
 use rustflow_core::{
     build_dogfood_architecture_scene, ColorRgba, Edge, EdgeAnimation, EdgeArrowStyle, EdgeId,
     EdgeKind, Node, NodeId, Point, PortId, Rect, SceneGraph, ShapeKind, SymbolIcon, SymbolLayer,
@@ -110,6 +110,8 @@ pub struct DragStencilPayload {
     pub image_data: Option<Vec<u8>>,
     pub depth_25d: f32,
     pub height_3d: f32,
+    pub fill: Option<ColorRgba>,
+    pub stroke: Option<ColorRgba>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -187,6 +189,9 @@ pub struct BohatDrawApp {
     pub clipboard_edges: Vec<Edge>,
     pub collab: CollabClient,
     pub inventory: InventoryState,
+    pub admin_config: AdminAppConfig,
+    pub admin_config_fetched: bool,
+    pub admin_global_textures: HashMap<String, egui::TextureHandle>,
     pub show_collab_modal: bool,
     pub show_cmd_palette: bool,
     pub cmd_query: String,
@@ -250,6 +255,106 @@ pub const MAX_CUSTOM_SYMBOLS_JSON_BYTES: usize = 3_500_000;
 pub const TOMBSTONE_TTL_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 const MAX_COLLAB_SNAPSHOT_BYTES: usize = 1_800_000;
 const CUSTOM_SYMBOLS_DRIVE_DEBOUNCE_SECS: f64 = 2.0;
+
+pub fn parse_hex_color32(hex: &str) -> Option<Color32> {
+    let raw = hex.trim().strip_prefix('#').unwrap_or(hex.trim());
+    match raw.len() {
+        6 => {
+            let r = u8::from_str_radix(&raw[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&raw[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&raw[4..6], 16).ok()?;
+            Some(Color32::from_rgb(r, g, b))
+        }
+        8 => {
+            let r = u8::from_str_radix(&raw[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&raw[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&raw[4..6], 16).ok()?;
+            let a = u8::from_str_radix(&raw[6..8], 16).ok()?;
+            Some(Color32::from_rgba_unmultiplied(r, g, b, a))
+        }
+        _ => None,
+    }
+}
+
+pub fn parse_hex_color(hex: &str) -> Option<ColorRgba> {
+    let c = parse_hex_color32(hex)?;
+    Some(ColorRgba::new(
+        c.r() as f32 / 255.0,
+        c.g() as f32 / 255.0,
+        c.b() as f32 / 255.0,
+        c.a() as f32 / 255.0,
+    ))
+}
+
+pub fn decode_base64_image(b64: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let trimmed = b64.trim();
+    let payload = if let Some((_, rest)) = trimmed.split_once(";base64,") {
+        rest.trim()
+    } else {
+        trimmed
+    };
+    if payload.is_empty() || payload.len() > 4 * 1024 * 1024 {
+        return None;
+    }
+    base64::engine::general_purpose::STANDARD.decode(payload).ok()
+}
+
+pub fn parse_shape_kind(name: &str) -> ShapeKind {
+    let norm: String = name
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    match norm.as_str() {
+        "reactflowcard" | "card" => ShapeKind::ReactFlowCard,
+        "rectangle" | "rect" => ShapeKind::Rectangle,
+        "roundedrect" | "roundedrectangle" | "rounded" => ShapeKind::RoundedRect,
+        "diamond" | "decision" => ShapeKind::Diamond,
+        "ellipse" | "oval" | "circle" => ShapeKind::Ellipse,
+        "cylinder" | "database" | "db" => ShapeKind::Cylinder,
+        "parallelogram" | "io" => ShapeKind::Parallelogram,
+        "hexagon" => ShapeKind::Hexagon,
+        "cloud" => ShapeKind::Cloud,
+        "actor" | "user" => ShapeKind::Actor,
+        "document" | "doc" => ShapeKind::Document,
+        "note" => ShapeKind::Note,
+        "callout" => ShapeKind::Callout,
+        "queue" => ShapeKind::Queue,
+        "server" => ShapeKind::Server,
+        "firewall" => ShapeKind::Firewall,
+        "shield" => ShapeKind::Shield,
+        "gatewayxor" | "xor" => ShapeKind::GatewayXor,
+        "gatewayparallel" | "parallel" => ShapeKind::GatewayParallel,
+        "timerevent" | "timer" => ShapeKind::TimerEvent,
+        "package" => ShapeKind::Package,
+        "component" => ShapeKind::Component,
+        "interface" => ShapeKind::Interface,
+        "browserwindow" | "browser" => ShapeKind::BrowserWindow,
+        "mobilescreen" | "mobile" => ShapeKind::MobileScreen,
+        "section" | "container" => ShapeKind::Section,
+        "imagenode" | "image" => ShapeKind::ImageNode,
+        "foldertree" | "folder" => ShapeKind::FolderTree,
+        "collapsible" => ShapeKind::Collapsible,
+        "subprocess" => ShapeKind::Subprocess,
+        "delay" => ShapeKind::Delay,
+        "manualinput" => ShapeKind::ManualInput,
+        "offpage" => ShapeKind::OffPage,
+        "triangle" => ShapeKind::Triangle,
+        "isocube" => ShapeKind::IsoCube,
+        "isoserver" => ShapeKind::IsoServer,
+        "isodatabase" => ShapeKind::IsoDatabase,
+        "isoplatform" => ShapeKind::IsoPlatform,
+        "isorouter" => ShapeKind::IsoRouter,
+        "isofirewall" => ShapeKind::IsoFirewall,
+        "isoloadbalancer" => ShapeKind::IsoLoadBalancer,
+        "isodisk" => ShapeKind::IsoDisk,
+        "isolaptop" => ShapeKind::IsoLaptop,
+        "isocloud" => ShapeKind::IsoCloud,
+        _ => ShapeKind::RoundedRect,
+    }
+}
 
 fn hash_image_bytes(bytes: &[u8]) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -493,6 +598,9 @@ impl BohatDrawApp {
             clipboard_edges: Vec::new(),
             collab: CollabClient::default(),
             inventory: InventoryState::new(),
+            admin_config: AdminAppConfig::default(),
+            admin_config_fetched: false,
+            admin_global_textures: HashMap::new(),
             show_collab_modal: false,
             show_cmd_palette: false,
             cmd_query: String::new(),
@@ -545,7 +653,7 @@ impl BohatDrawApp {
             anim_time: 0.0,
             #[cfg(not(target_arch = "wasm32"))]
             frame_pacing_anchor: None,
-            palette_cache_key: (String::new(), 0, String::new()),
+            palette_cache_key: (String::new(), u16::MAX, String::new()),
             palette_cache: Vec::new(),
             pending_image_upload: Rc::new(RefCell::new(None)),
             pending_symbol_image_upload: Rc::new(RefCell::new(None)),
@@ -571,6 +679,8 @@ impl BohatDrawApp {
             app.collab.connect(&ws_url, &room, cc.egui_ctx.clone());
         }
         app.inventory.fetch_auth_me(cc.egui_ctx.clone());
+        app.inventory.fetch_app_config(cc.egui_ctx.clone());
+        app.admin_config_fetched = true;
         app
     }
 
@@ -977,10 +1087,76 @@ impl BohatDrawApp {
         let mut node = Node::new_shape(id, label, Rect::new(x, y, w, h), shape);
         node.icon = icon;
         node.custom_layers = layers;
+        if let Some(ref drag) = self.dragging_stencil {
+            if let Some(fill) = drag.fill {
+                node.style.fill = fill;
+            }
+            if let Some(stroke) = drag.stroke {
+                node.style.stroke = stroke;
+            }
+        }
         self.bridge.scene.insert_node(node);
         self.bridge.scene.normalize_layer_order();
         self.bridge.selection.select_node(id, false);
         self.broadcast_scene_snapshot();
+    }
+
+    pub fn spawn_global_symbol_at_world(&mut self, sym: &AdminGlobalSymbol, world_center: Point) {
+        self.push_undo();
+        let id = self.bridge.scene.allocate_id();
+        let w = if sym.width.is_finite() {
+            sym.width.clamp(32.0, 640.0)
+        } else {
+            140.0
+        };
+        let h = if sym.height.is_finite() {
+            sym.height.clamp(32.0, 640.0)
+        } else {
+            88.0
+        };
+        let mut x = world_center.x - w * 0.5;
+        let mut y = world_center.y - h * 0.5;
+        if self.snap_to_grid {
+            let g = self.bridge.viewport.grid_size.max(4.0);
+            x = (x / g).round() * g;
+            y = (y / g).round() * g;
+        }
+        let img_bytes = sym.image_b64.as_deref().and_then(decode_base64_image);
+        let shape = parse_shape_kind(&sym.shape);
+        let mut node = Node::new_shape(id, &sym.label, Rect::new(x, y, w, h), shape);
+        if let Some(fill) = parse_hex_color(&sym.fill_hex) {
+            node.style.fill = fill;
+        }
+        if let Some(stroke) = parse_hex_color(&sym.stroke_hex) {
+            node.style.stroke = stroke;
+        }
+        if sym.depth_25d.is_finite() && sym.depth_25d > 0.0 {
+            node.style.depth_25d = sym.depth_25d.clamp(0.0, 48.0);
+        }
+        if sym.height_3d.is_finite() && sym.height_3d > 0.0 {
+            node.style.height_3d = sym.height_3d.clamp(0.0, 120.0);
+        }
+        node.image_data = img_bytes;
+        self.bridge.scene.insert_node(node);
+        self.bridge.scene.normalize_layer_order();
+        self.bridge.selection.select_node(id, false);
+        self.broadcast_scene_snapshot();
+    }
+
+    #[allow(dead_code)]
+    pub fn apply_default_edge_style(&self, edge: &mut Edge) {
+        edge.kind = self.default_edge_kind;
+        edge.arrow = self.default_edge_arrow;
+        edge.animation = self.default_edge_animation(edge.stroke);
+        edge.hit_effect = match self.admin_config.defaults.default_hit_effect.as_str() {
+            "glow" => rustflow_core::NodeHitEffect::PulseGlow,
+            "ripple" => rustflow_core::NodeHitEffect::RippleRing,
+            "bounce" => rustflow_core::NodeHitEffect::Bounce,
+            "spark" => rustflow_core::NodeHitEffect::SparkBurst,
+            "error_shake" => rustflow_core::NodeHitEffect::ErrorShake,
+            "warning_alert" => rustflow_core::NodeHitEffect::WarningAlert,
+            _ => rustflow_core::NodeHitEffect::None,
+        };
     }
 
     pub fn spawn_custom_stencil_at_world(&mut self, c: &CustomStencil, world_center: Point) {
@@ -2247,6 +2423,108 @@ impl BohatDrawApp {
                 InventoryEvent::AdminStatusLoaded(is_admin) => {
                     self.inventory.is_admin = is_admin;
                 }
+                InventoryEvent::AppConfigLoaded(mut cfg) => {
+                    cfg.sanitize();
+                    self.admin_config = cfg.clone();
+                    self.palette_cache.clear();
+                    self.palette_cache_key = (String::new(), u16::MAX, String::new());
+                    self.palette_selected_cats.retain(|cat| {
+                        let key = match cat {
+                            StencilCategory::Isometric25D => "Isometric25D",
+                            StencilCategory::Aws => "Aws",
+                            StencilCategory::Azure => "Azure",
+                            StencilCategory::Microsoft => "Microsoft",
+                            StencilCategory::Gcp => "Gcp",
+                            StencilCategory::InfraDevOps => "InfraDevOps",
+                            StencilCategory::Standard => "Standard",
+                            StencilCategory::Flowchart => "Flowchart",
+                            StencilCategory::Network => "Network",
+                            StencilCategory::Uml => "Uml",
+                            StencilCategory::Bpmn => "Bpmn",
+                            StencilCategory::Wireframes => "Wireframes",
+                            StencilCategory::CloudArchitecture => "CloudArchitecture",
+                        };
+                        !self
+                            .admin_config
+                            .disabled_categories
+                            .iter()
+                            .any(|d| d.eq_ignore_ascii_case(key))
+                    });
+
+                    // Hydrate global symbol image textures
+                    self.admin_global_textures.clear();
+                    for sym in &self.admin_config.global_symbols {
+                        if !sym.enabled {
+                            continue;
+                        }
+                        if let Some(ref b64) = sym.image_b64 {
+                            if let Some(bytes) = decode_base64_image(b64) {
+                                if let Ok(decoded) = decode_image_bounded(&bytes) {
+                                    let rgba = decoded.to_rgba8();
+                                    let (iw, ih) = rgba.dimensions();
+                                    let color_img = egui::ColorImage::from_rgba_unmultiplied(
+                                        [iw as usize, ih as usize],
+                                        rgba.as_raw(),
+                                    );
+                                    let tex = ctx.load_texture(
+                                        format!("admin_global_sym_{}", sym.id),
+                                        color_img,
+                                        egui::TextureOptions::LINEAR,
+                                    );
+                                    self.admin_global_textures.insert(sym.id.clone(), tex);
+                                }
+                            }
+                        }
+                    }
+
+                    // Apply default workspace settings ONLY if user hasn't edited yet
+                    if self.bridge.scene.nodes().is_empty()
+                        && !self.is_dirty
+                        && self.recovered_draft.is_none()
+                    {
+                        let d = &cfg.defaults;
+                        match d.theme_mode.as_str() {
+                            "dark" => {
+                                self.theme_mode = ThemeMode::Dark;
+                                self.theme_applied = false;
+                            }
+                            "light" => {
+                                self.theme_mode = ThemeMode::Light;
+                                self.theme_applied = false;
+                            }
+                            _ => {}
+                        }
+                        match d.canvas_bg.as_str() {
+                            "dots" => self.bg_style = CanvasBgStyle::Dots,
+                            "grid" => self.bg_style = CanvasBgStyle::Grid,
+                            "crosshair" => self.bg_style = CanvasBgStyle::Crosshair,
+                            "isometric" => self.bg_style = CanvasBgStyle::Isometric,
+                            "none" => self.bg_style = CanvasBgStyle::None,
+                            _ => {}
+                        }
+                        self.snap_to_grid = d.snap_to_grid;
+                        self.show_grid = d.show_grid;
+                        if d.default_3d_mode {
+                            self.camera_3d.enabled = true;
+                        }
+                        match d.default_edge_routing.as_str() {
+                            "bezier" => self.default_edge_kind = EdgeKind::Bezier,
+                            "smooth" => self.default_edge_kind = EdgeKind::SmoothStep,
+                            "orthogonal" => self.default_edge_kind = EdgeKind::Orthogonal,
+                            "straight" => self.default_edge_kind = EdgeKind::Straight,
+                            _ => {}
+                        }
+                        self.default_edge_anim = match d.default_edge_anim.as_str() {
+                            "marching_ants" => 1,
+                            "pulse_particles" => 2,
+                            "data_packets" => 3,
+                            "neon_beam" => 4,
+                            "error" => 5,
+                            "issue" => 6,
+                            _ => 0,
+                        };
+                    }
+                }
                 InventoryEvent::NativeTokenReceived(tok) => {
                     self.inventory.bearer_token = Some(tok);
                     self.inventory.fetch_auth_me(ctx.clone());
@@ -2781,5 +3059,26 @@ mod tests {
             optimize_image_bytes(&src, NODE_IMAGE_MAX_SIDE, None).expect("optimize node image");
         assert_eq!(rgba.width(), 1600);
         assert_eq!(rgba.height(), 800);
+    }
+
+    #[test]
+    fn test_parse_hex_color_and_shape_kind() {
+        let c = parse_hex_color32("#4F46E5").expect("valid hex");
+        assert_eq!(c, Color32::from_rgb(0x4F, 0x46, 0xE5));
+        assert!(parse_hex_color32("not-a-hex").is_none());
+        let rgba = parse_hex_color("#FF0080").expect("valid rgba");
+        assert!((rgba.r - 1.0).abs() < 1e-4);
+        assert!(rgba.g.abs() < 1e-4);
+
+        assert!(matches!(parse_shape_kind("RoundedRect"), ShapeKind::RoundedRect));
+        assert!(matches!(parse_shape_kind("cylinder"), ShapeKind::Cylinder));
+        assert!(matches!(parse_shape_kind("iso_server"), ShapeKind::IsoServer));
+        assert!(matches!(parse_shape_kind("Diamond"), ShapeKind::Diamond));
+        assert!(matches!(parse_shape_kind("unknown_shape"), ShapeKind::RoundedRect));
+
+        // Base64 decode supports raw and data-URI prefix
+        let b64 = "data:image/png;base64,SGVsbG8=";
+        assert_eq!(decode_base64_image(b64).as_deref(), Some(b"Hello".as_slice()));
+        assert!(decode_base64_image("!!!invalid!!!").is_none());
     }
 }

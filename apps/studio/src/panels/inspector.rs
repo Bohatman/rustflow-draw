@@ -1,7 +1,7 @@
 #![allow(unused_imports)]
 use crate::app::{
-    BohatDrawApp, CanvasBgStyle, CustomStencil, DragStencilPayload, PaletteViewMode,
-    StudioInspectorTab,
+    parse_hex_color, parse_hex_color32, BohatDrawApp, CanvasBgStyle, CustomStencil,
+    DragStencilPayload, PaletteViewMode, StudioInspectorTab,
 };
 use crate::canvas::draw_simple_layer_shape;
 use crate::theme::{
@@ -10,9 +10,9 @@ use crate::theme::{
     symbol_icon_accent, to_color32, ToolIcon, COLOR_SWATCHES,
 };
 use egui::{Align2, Color32, FontId, Frame, Margin, RichText, ScrollArea, Sense, Stroke, Vec2};
-use rustflow_collab_protocol::ClientMsg;
+use rustflow_collab_protocol::{AdminAppConfig, AdminCustomAnimation, ClientMsg};
 use rustflow_core::{
-    BorderStyle, EdgeAnimation, EdgeArrowStyle, EdgeKind, PortDensity, Rect, ShapeKind,
+    BorderStyle, ColorRgba, EdgeAnimation, EdgeArrowStyle, EdgeKind, PortDensity, Rect, ShapeKind,
     SymbolLayer, ThemeMode,
 };
 use rustflow_layout::{
@@ -21,6 +21,171 @@ use rustflow_layout::{
 };
 use rustflow_ui_bridge::StencilCategory;
 
+
+fn is_edge_anim_disabled(cfg: &AdminAppConfig, key: &str) -> bool {
+    cfg.disabled_edge_animations
+        .iter()
+        .any(|d| d.eq_ignore_ascii_case(key))
+}
+
+fn is_hit_anim_disabled(cfg: &AdminAppConfig, key: &str) -> bool {
+    cfg.disabled_hit_animations
+        .iter()
+        .any(|d| d.eq_ignore_ascii_case(key))
+}
+
+pub fn custom_animation_to_edge_animation(
+    preset: &AdminCustomAnimation,
+    fallback_stroke: ColorRgba,
+) -> EdgeAnimation {
+    let mult = if preset.speed.is_finite() {
+        preset.speed.clamp(0.1, 6.0)
+    } else {
+        1.0
+    };
+    let count = preset.count.clamp(1, 12);
+    let color = parse_hex_color(&preset.color_hex).unwrap_or(fallback_stroke);
+    match preset.kind.as_str() {
+        "marching_ants" => EdgeAnimation::MarchingAnts {
+            speed: (45.0 * mult).clamp(15.0, 120.0),
+            dash_length: 8.0,
+            gap_length: 5.0,
+            reverse: false,
+        },
+        "pulse_particles" => EdgeAnimation::PulseParticles {
+            speed: (65.0 * mult).clamp(20.0, 140.0),
+            particle_count: count,
+            radius: 4.0,
+            color,
+        },
+        "data_packets" => EdgeAnimation::DataPackets {
+            speed: (58.0 * mult).clamp(20.0, 140.0),
+            packet_count: count,
+            color,
+        },
+        "neon_beam" => EdgeAnimation::NeonBeam {
+            speed: (78.0 * mult).clamp(25.0, 160.0),
+            beam_length: 0.22,
+            color,
+        },
+        "error" => EdgeAnimation::ErrorPacket {
+            speed: (55.0 * mult).clamp(15.0, 120.0),
+            packet_count: count,
+        },
+        "issue" => EdgeAnimation::WarningIssue {
+            speed: (42.0 * mult).clamp(15.0, 100.0),
+            packet_count: count,
+        },
+        _ => EdgeAnimation::PulseParticles {
+            speed: (65.0 * mult).clamp(20.0, 140.0),
+            particle_count: count,
+            radius: 4.0,
+            color,
+        },
+    }
+}
+
+fn custom_anim_preview_kind(kind: &str) -> AnimPreviewKind {
+    match kind {
+        "marching_ants" => AnimPreviewKind::Ants,
+        "pulse_particles" => AnimPreviewKind::Pulse,
+        "data_packets" => AnimPreviewKind::Packets,
+        "neon_beam" => AnimPreviewKind::NeonBeam,
+        "error" => AnimPreviewKind::Error,
+        "issue" => AnimPreviewKind::Issue,
+        _ => AnimPreviewKind::Pulse,
+    }
+}
+
+fn edge_matches_custom_preset(
+    anim: &EdgeAnimation,
+    preset: &AdminCustomAnimation,
+    fallback_stroke: ColorRgba,
+) -> bool {
+    let target = custom_animation_to_edge_animation(preset, fallback_stroke);
+    match (anim, target) {
+        (
+            EdgeAnimation::MarchingAnts { speed: a, .. },
+            EdgeAnimation::MarchingAnts { speed: b, .. },
+        ) => (a - b).abs() < 0.5,
+        (
+            EdgeAnimation::PulseParticles {
+                speed: sa,
+                particle_count: ca,
+                color: cola,
+                ..
+            },
+            EdgeAnimation::PulseParticles {
+                speed: sb,
+                particle_count: cb,
+                color: colb,
+                ..
+            },
+        ) => {
+            (sa - sb).abs() < 0.5
+                && *ca == cb
+                && (cola.r - colb.r).abs() < 0.02
+                && (cola.g - colb.g).abs() < 0.02
+                && (cola.b - colb.b).abs() < 0.02
+        }
+        (
+            EdgeAnimation::DataPackets {
+                speed: sa,
+                packet_count: ca,
+                color: cola,
+            },
+            EdgeAnimation::DataPackets {
+                speed: sb,
+                packet_count: cb,
+                color: colb,
+            },
+        ) => {
+            (sa - sb).abs() < 0.5
+                && *ca == cb
+                && (cola.r - colb.r).abs() < 0.02
+                && (cola.g - colb.g).abs() < 0.02
+                && (cola.b - colb.b).abs() < 0.02
+        }
+        (
+            EdgeAnimation::NeonBeam {
+                speed: sa,
+                color: cola,
+                ..
+            },
+            EdgeAnimation::NeonBeam {
+                speed: sb,
+                color: colb,
+                ..
+            },
+        ) => {
+            (sa - sb).abs() < 0.5
+                && (cola.r - colb.r).abs() < 0.02
+                && (cola.g - colb.g).abs() < 0.02
+                && (cola.b - colb.b).abs() < 0.02
+        }
+        (
+            EdgeAnimation::ErrorPacket {
+                speed: sa,
+                packet_count: ca,
+            },
+            EdgeAnimation::ErrorPacket {
+                speed: sb,
+                packet_count: cb,
+            },
+        ) => (sa - sb).abs() < 0.5 && *ca == cb,
+        (
+            EdgeAnimation::WarningIssue {
+                speed: sa,
+                packet_count: ca,
+            },
+            EdgeAnimation::WarningIssue {
+                speed: sb,
+                packet_count: cb,
+            },
+        ) => (sa - sb).abs() < 0.5 && *ca == cb,
+        _ => false,
+    }
+}
 
 fn inspector_card(ui: &mut egui::Ui, title: &str, add_contents: impl FnOnce(&mut egui::Ui)) {
     let card_inner_w = (ui.available_width() - 22.0).max(180.0);
@@ -686,6 +851,7 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                 });
             });
 
+            let admin_cfg = &app.admin_config;
             inspector_card(ui, "Flow Animation", |ui| {
                 let gap = ui.spacing().item_spacing.x;
                 let full_w = ui.available_width().floor().max(120.0);
@@ -718,127 +884,185 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                     changed = true;
                 }
 
-                ui.add_space(4.0);
-                ui.label(RichText::new("DATA FLOW").size(9.5).strong().color(Color32::from_rgb(95, 104, 122)));
-                ui.horizontal(|ui| {
-                    if anim_tile(
-                        ui,
+                let data_flow_tiles: Vec<(&str, bool, &str, &str, AnimPreviewKind)> = [
+                    (
+                        "marching_ants",
                         is_ants,
                         "Ants",
                         "Classic marching dashed line flow",
                         AnimPreviewKind::Ants,
-                        flow_accent,
-                        bw2,
-                    )
-                    .clicked()
-                    {
-                        edge.animation = EdgeAnimation::MarchingAnts {
-                            speed: 45.0,
-                            dash_length: 8.0,
-                            gap_length: 5.0,
-                            reverse: false,
-                        };
-                        changed = true;
-                    }
-                    if anim_tile(
-                        ui,
+                    ),
+                    (
+                        "pulse_particles",
                         is_pulse,
                         "Pulse",
                         "Glowing particles flowing along the line",
                         AnimPreviewKind::Pulse,
-                        flow_accent,
-                        bw2,
-                    )
-                    .clicked()
-                    {
-                        edge.animation = EdgeAnimation::PulseParticles {
-                            speed: 65.0,
-                            particle_count: 3,
-                            radius: 4.0,
-                            color: edge.stroke,
-                        };
-                        changed = true;
-                    }
-                });
-                ui.horizontal(|ui| {
-                    if anim_tile(
-                        ui,
+                    ),
+                    (
+                        "data_packets",
                         is_packets,
                         "Packets",
                         "Segmented data packets with bright tips",
                         AnimPreviewKind::Packets,
-                        flow_accent,
-                        bw2,
-                    )
-                    .clicked()
-                    {
-                        edge.animation = EdgeAnimation::DataPackets {
-                            speed: 58.0,
-                            packet_count: 3,
-                            color: edge.stroke,
-                        };
-                        changed = true;
-                    }
-                    if anim_tile(
-                        ui,
+                    ),
+                    (
+                        "neon_beam",
                         is_beam,
                         "Neon Beam",
                         "High-speed glowing laser beam streak",
                         AnimPreviewKind::NeonBeam,
-                        flow_accent,
-                        bw2,
-                    )
-                    .clicked()
-                    {
-                        edge.animation = EdgeAnimation::NeonBeam {
-                            speed: 78.0,
-                            beam_length: 0.22,
-                            color: edge.stroke,
-                        };
-                        changed = true;
-                    }
-                });
+                    ),
+                ]
+                .into_iter()
+                .filter(|&(key, ..)| !is_edge_anim_disabled(admin_cfg, key))
+                .collect();
 
-                ui.add_space(4.0);
-                ui.label(RichText::new("STATUS / ALERT").size(9.5).strong().color(Color32::from_rgb(95, 104, 122)));
-                ui.horizontal(|ui| {
-                    if anim_tile(
-                        ui,
+                if !data_flow_tiles.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("DATA FLOW")
+                            .size(9.5)
+                            .strong()
+                            .color(Color32::from_rgb(95, 104, 122)),
+                    );
+                    for chunk in data_flow_tiles.chunks(2) {
+                        ui.horizontal(|ui| {
+                            for &(key, active, lbl, tip, prev) in chunk {
+                                if anim_tile(ui, active, lbl, tip, prev, flow_accent, bw2).clicked() {
+                                    edge.animation = match key {
+                                        "marching_ants" => EdgeAnimation::MarchingAnts {
+                                            speed: 45.0,
+                                            dash_length: 8.0,
+                                            gap_length: 5.0,
+                                            reverse: false,
+                                        },
+                                        "pulse_particles" => EdgeAnimation::PulseParticles {
+                                            speed: 65.0,
+                                            particle_count: 3,
+                                            radius: 4.0,
+                                            color: edge.stroke,
+                                        },
+                                        "data_packets" => EdgeAnimation::DataPackets {
+                                            speed: 58.0,
+                                            packet_count: 3,
+                                            color: edge.stroke,
+                                        },
+                                        _ => EdgeAnimation::NeonBeam {
+                                            speed: 78.0,
+                                            beam_length: 0.22,
+                                            color: edge.stroke,
+                                        },
+                                    };
+                                    changed = true;
+                                }
+                            }
+                        });
+                    }
+                }
+
+                let alert_tiles: Vec<(&str, bool, &str, &str, AnimPreviewKind, Color32)> = [
+                    (
+                        "error",
                         is_error,
                         "Error",
                         "Static broken red line + auto-enables Error badge on target",
                         AnimPreviewKind::Error,
                         err_accent,
-                        bw2,
-                    )
-                    .clicked()
-                    {
-                        edge.animation = EdgeAnimation::ErrorPacket {
-                            speed: 55.0,
-                            packet_count: 3,
-                        };
-                        edge.hit_effect = rustflow_core::NodeHitEffect::ErrorShake;
-                        changed = true;
-                    }
-                    if anim_tile(
-                        ui,
+                    ),
+                    (
+                        "issue",
                         is_issue,
                         "Issue",
                         "Stuttered amber warning flow + auto-enables Issue badge on target",
                         AnimPreviewKind::Issue,
                         warn_accent,
-                        bw2,
-                    )
-                    .clicked()
-                    {
-                        edge.animation = EdgeAnimation::WarningIssue {
-                            speed: 42.0,
-                            packet_count: 2,
-                        };
-                        edge.hit_effect = rustflow_core::NodeHitEffect::WarningAlert;
-                        changed = true;
+                    ),
+                ]
+                .into_iter()
+                .filter(|&(key, ..)| !is_edge_anim_disabled(admin_cfg, key))
+                .collect();
+
+                if !alert_tiles.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("STATUS / ALERT")
+                            .size(9.5)
+                            .strong()
+                            .color(Color32::from_rgb(95, 104, 122)),
+                    );
+                    ui.horizontal(|ui| {
+                        for &(key, active, lbl, tip, prev, acc) in &alert_tiles {
+                            if anim_tile(ui, active, lbl, tip, prev, acc, bw2).clicked() {
+                                if key == "error" {
+                                    edge.animation = EdgeAnimation::ErrorPacket {
+                                        speed: 55.0,
+                                        packet_count: 3,
+                                    };
+                                    if !is_hit_anim_disabled(admin_cfg, "error_shake") {
+                                        edge.hit_effect = rustflow_core::NodeHitEffect::ErrorShake;
+                                    }
+                                } else {
+                                    edge.animation = EdgeAnimation::WarningIssue {
+                                        speed: 42.0,
+                                        packet_count: 2,
+                                    };
+                                    if !is_hit_anim_disabled(admin_cfg, "warning_alert") {
+                                        edge.hit_effect = rustflow_core::NodeHitEffect::WarningAlert;
+                                    }
+                                }
+                                changed = true;
+                            }
+                        }
+                    });
+                }
+
+                let custom_presets: Vec<&AdminCustomAnimation> = admin_cfg
+                    .custom_edge_animations
+                    .iter()
+                    .filter(|a| a.enabled)
+                    .collect();
+                if !custom_presets.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("CUSTOM PRESETS")
+                            .size(9.5)
+                            .strong()
+                            .color(Color32::from_rgb(95, 104, 122)),
+                    );
+                    for chunk in custom_presets.chunks(2) {
+                        ui.horizontal(|ui| {
+                            for preset in chunk {
+                                let acc =
+                                    parse_hex_color32(&preset.color_hex).unwrap_or(flow_accent);
+                                let prev = custom_anim_preview_kind(&preset.kind);
+                                let active =
+                                    edge_matches_custom_preset(&edge.animation, preset, edge.stroke);
+                                let tip = format!(
+                                    "{} ({}, {:.1}x speed, {} items)",
+                                    preset.name, preset.kind, preset.speed, preset.count
+                                );
+                                if anim_tile(ui, active, &preset.name, &tip, prev, acc, bw2)
+                                    .clicked()
+                                {
+                                    edge.animation =
+                                        custom_animation_to_edge_animation(preset, edge.stroke);
+                                    if preset.kind == "error"
+                                        && !is_hit_anim_disabled(admin_cfg, "error_shake")
+                                    {
+                                        edge.hit_effect = rustflow_core::NodeHitEffect::ErrorShake;
+                                    } else if preset.kind == "issue"
+                                        && !is_hit_anim_disabled(admin_cfg, "warning_alert")
+                                    {
+                                        edge.hit_effect =
+                                            rustflow_core::NodeHitEffect::WarningAlert;
+                                    }
+                                    changed = true;
+                                }
+                            }
+                        });
                     }
-                });
+                }
 
                 // Inline live tuning controls for the active animation
                 match &mut edge.animation {
@@ -963,17 +1187,20 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                 }
 
                 ui.add_space(3.0);
-                let effects = [
-                    ("Glow", "Soft outer glow flash on impact", NodeHitEffect::PulseGlow, AnimPreviewKind::HitGlow, hit_accent),
-                    ("Ripple", "Expanding concentric rings on impact", NodeHitEffect::RippleRing, AnimPreviewKind::HitRipple, hit_accent),
-                    ("Bounce", "Border pop/bounce pulse on impact", NodeHitEffect::Bounce, AnimPreviewKind::HitBounce, hit_accent),
-                    ("Spark", "Spark burst at the connection port", NodeHitEffect::SparkBurst, AnimPreviewKind::HitSpark, hit_accent),
-                    ("Error", "Persistent red X badge on top-right corner", NodeHitEffect::ErrorShake, AnimPreviewKind::HitError, err_accent),
-                    ("Issue", "Persistent amber ! badge on top-right corner", NodeHitEffect::WarningAlert, AnimPreviewKind::HitIssue, warn_accent),
-                ];
+                let effects: Vec<(&str, &str, &str, NodeHitEffect, AnimPreviewKind, Color32)> = [
+                    ("glow", "Glow", "Soft outer glow flash on impact", NodeHitEffect::PulseGlow, AnimPreviewKind::HitGlow, hit_accent),
+                    ("ripple", "Ripple", "Expanding concentric rings on impact", NodeHitEffect::RippleRing, AnimPreviewKind::HitRipple, hit_accent),
+                    ("bounce", "Bounce", "Border pop/bounce pulse on impact", NodeHitEffect::Bounce, AnimPreviewKind::HitBounce, hit_accent),
+                    ("spark", "Spark", "Spark burst at the connection port", NodeHitEffect::SparkBurst, AnimPreviewKind::HitSpark, hit_accent),
+                    ("error_shake", "Error", "Persistent red X badge on top-right corner", NodeHitEffect::ErrorShake, AnimPreviewKind::HitError, err_accent),
+                    ("warning_alert", "Issue", "Persistent amber ! badge on top-right corner", NodeHitEffect::WarningAlert, AnimPreviewKind::HitIssue, warn_accent),
+                ]
+                .into_iter()
+                .filter(|&(key, ..)| !is_hit_anim_disabled(admin_cfg, key))
+                .collect();
                 for chunk in effects.chunks(2) {
                     ui.horizontal(|ui| {
-                        for &(lbl, tip, eff, prev, col) in chunk {
+                        for &(_key, lbl, tip, eff, prev, col) in chunk {
                             if anim_tile(ui, edge.hit_effect == eff, lbl, tip, prev, col, bw2).clicked() {
                                 edge.hit_effect = eff;
                                 changed = true;
@@ -1549,6 +1776,48 @@ fn render_layers_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
     }
     if let Some((id, additive)) = select_action {
         app.bridge.selection.select_node(id, additive);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_disabled_animations_and_custom_preset_conversion() {
+        let mut cfg = AdminAppConfig::default();
+        cfg.disabled_edge_animations = vec!["neon_beam".to_string()];
+        cfg.disabled_hit_animations = vec!["SPARK".to_string()];
+
+        assert!(is_edge_anim_disabled(&cfg, "neon_beam"));
+        assert!(!is_edge_anim_disabled(&cfg, "pulse_particles"));
+        assert!(is_hit_anim_disabled(&cfg, "spark"));
+        assert!(!is_hit_anim_disabled(&cfg, "glow"));
+
+        let preset = AdminCustomAnimation {
+            id: "fast_packets".to_string(),
+            name: "Fast Packets".to_string(),
+            kind: "data_packets".to_string(),
+            speed: 2.0,
+            color_hex: "#10B981".to_string(),
+            count: 5,
+            enabled: true,
+        };
+        let fallback = ColorRgba::new(0.0, 0.0, 0.0, 1.0);
+        let anim = custom_animation_to_edge_animation(&preset, fallback);
+        match anim {
+            EdgeAnimation::DataPackets {
+                speed,
+                packet_count,
+                color,
+            } => {
+                assert!((speed - 116.0).abs() < 0.5);
+                assert_eq!(packet_count, 5);
+                assert!((color.g - (0xB9 as f32 / 255.0)).abs() < 0.01);
+            }
+            other => panic!("unexpected animation: {other:?}"),
+        }
+        assert!(edge_matches_custom_preset(&anim, &preset, fallback));
     }
 }
 

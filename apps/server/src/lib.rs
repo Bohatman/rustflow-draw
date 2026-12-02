@@ -146,6 +146,7 @@ pub struct AppState {
     pub(crate) ws_per_ip: StdMutex<HashMap<IpAddr, usize>>,
     pub auth: auth::AuthStore,
     pub admin_emails: Vec<String>,
+    pub admin_config: admin::AdminConfigStore,
     pub http_requests_total: AtomicU64,
     pub http_errors_5xx: AtomicU64,
     pub ws_connections_total: AtomicU64,
@@ -166,6 +167,7 @@ impl AppState {
             ws_per_ip: StdMutex::new(HashMap::new()),
             auth: auth::AuthStore::new(),
             admin_emails: admin::admin_emails_from_env(),
+            admin_config: admin::AdminConfigStore::for_port(port),
             http_requests_total: AtomicU64::new(0),
             http_errors_5xx: AtomicU64::new(0),
             ws_connections_total: AtomicU64::new(0),
@@ -358,8 +360,13 @@ pub fn build_router_with_state(config: &ServerConfig, state: Arc<AppState>) -> R
     let router = Router::new()
         .route("/healthz", get(healthz))
         .route("/api/version", get(healthz))
+        .route("/api/config", get(admin::public_config))
         .route("/admin", get(admin::admin_page))
         .route("/api/admin/me", get(admin::admin_me))
+        .route(
+            "/api/admin/config",
+            get(admin::admin_get_config).put(admin::admin_update_config),
+        )
         .route("/api/admin/stats", get(admin::admin_stats))
         .route("/api/admin/rooms", get(admin::admin_rooms))
         .route("/api/admin/rooms/{room_id}/close", post(admin::admin_close_room))
@@ -1810,5 +1817,310 @@ mod tests {
         }
         assert!(saw_notice, "expected ServerMsg::Notice for oversized snapshot");
         server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn admin_config_endpoints_auth_and_update() {
+        use rustflow_collab_protocol::{
+            AdminAppConfig, AdminCustomAnimation, AdminDefaultSettings, AdminGlobalSymbol,
+            AdminSymbolGroup,
+        };
+
+        let mut state = AppState::new(0);
+        {
+            let inner = Arc::get_mut(&mut state).unwrap();
+            inner.auth.store_path = std::env::temp_dir().join(format!(
+                "bohat_admin_cfg_test_sessions_{}.json",
+                auth::random_token_b64(8)
+            ));
+            inner.admin_emails = admin::parse_admin_emails(Some("admin@example.com"));
+        }
+
+        let now = auth::unix_now();
+        let admin_tok = "admin_cfg_token_secret_123";
+        let user_tok = "user_cfg_token_secret_456";
+        {
+            let mut sessions = state.auth.sessions.write().await;
+            sessions.insert(
+                admin_tok.to_string(),
+                auth::StoredSession {
+                    token: admin_tok.to_string(),
+                    user: rustflow_collab_protocol::UserProfile {
+                        id: "sub-admin".into(),
+                        email: "admin@example.com".into(),
+                        name: "Config Admin".into(),
+                        avatar_url: None,
+                    },
+                    email_verified: true,
+                    access_token: "at-admin".into(),
+                    refresh_token: None,
+                    expires_at: now + 3600,
+                    session_expires_at: now + 86400,
+                    created_at: now.saturating_sub(120),
+                    last_seen: now.saturating_sub(120),
+                    root_folder_id: None,
+                    root_folder_name: None,
+                },
+            );
+            sessions.insert(
+                user_tok.to_string(),
+                auth::StoredSession {
+                    token: user_tok.to_string(),
+                    user: rustflow_collab_protocol::UserProfile {
+                        id: "sub-user".into(),
+                        email: "user@example.com".into(),
+                        name: "Regular User".into(),
+                        avatar_url: None,
+                    },
+                    email_verified: true,
+                    access_token: "at-user".into(),
+                    refresh_token: None,
+                    expires_at: now + 3600,
+                    session_expires_at: now + 86400,
+                    created_at: now.saturating_sub(60),
+                    last_seen: now.saturating_sub(60),
+                    root_folder_id: None,
+                    root_folder_name: None,
+                },
+            );
+        }
+
+        let cfg = ServerConfig {
+            host: "127.0.0.1".into(),
+            port: 0,
+            static_dir: PathBuf::from("."),
+        };
+        let app = build_router_with_state(&cfg, Arc::clone(&state));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+
+        // 1. GET /api/config returns 200 OK for guests with default AdminAppConfig & no-store
+        let pub_resp = client
+            .get(format!("http://{addr}/api/config"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(pub_resp.status(), StatusCode::OK);
+        assert_eq!(pub_resp.headers().get("cache-control").unwrap(), "no-store");
+        let initial_cfg: AdminAppConfig = pub_resp.json().await.unwrap();
+        assert_eq!(initial_cfg, AdminAppConfig::default());
+
+        // 2. GET /api/admin/config returns 401 for guest, 403 for non-admin, 200 for verified admin
+        let admin_get_guest = client
+            .get(format!("http://{addr}/api/admin/config"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(admin_get_guest.status(), StatusCode::UNAUTHORIZED);
+
+        let admin_get_user = client
+            .get(format!("http://{addr}/api/admin/config"))
+            .header(header::AUTHORIZATION, format!("Bearer {user_tok}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(admin_get_user.status(), StatusCode::FORBIDDEN);
+
+        let admin_get_ok = client
+            .get(format!("http://{addr}/api/admin/config"))
+            .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(admin_get_ok.status(), StatusCode::OK);
+        assert_eq!(
+            admin_get_ok.headers().get("cache-control").unwrap(),
+            "no-store"
+        );
+        let admin_get_json: serde_json::Value = admin_get_ok.json().await.unwrap();
+        assert_eq!(
+            admin_get_json["catalog"]["categories"].as_array().unwrap().len(),
+            12
+        );
+        assert_eq!(
+            admin_get_json["catalog"]["edge_animations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            6
+        );
+        assert_eq!(
+            admin_get_json["catalog"]["hit_animations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            6
+        );
+        assert_eq!(
+            admin_get_json["catalog"]["shapes"].as_array().unwrap().len(),
+            16
+        );
+        assert_eq!(
+            admin_get_json["catalog"]["sample_symbols"]
+                .as_array()
+                .unwrap()
+                .len(),
+            38
+        );
+
+        // 3. Build an updated AdminAppConfig
+        let updated = AdminAppConfig {
+            disabled_categories: vec!["Wireframes".into(), "Bpmn".into()],
+            disabled_symbols: vec!["ms.word".into()],
+            symbol_groups: vec![AdminSymbolGroup {
+                id: "core-cloud".into(),
+                name: "Core Cloud".into(),
+                color_hex: "#2563eb".into(),
+                symbol_ids: vec!["aws.ec2".into(), "aws.s3".into()],
+                enabled: true,
+            }],
+            global_symbols: vec![AdminGlobalSymbol {
+                id: "custom.gateway".into(),
+                label: "Edge Gateway".into(),
+                group: "Core Cloud".into(),
+                shape: "Hexagon".into(),
+                width: 160.0,
+                height: 96.0,
+                fill_hex: "#eff6ff".into(),
+                stroke_hex: "#1d4ed8".into(),
+                depth_25d: 12.0,
+                height_3d: 24.0,
+                image_b64: None,
+                enabled: true,
+            }],
+            disabled_edge_animations: vec!["error".into()],
+            disabled_hit_animations: vec!["bounce".into()],
+            custom_edge_animations: vec![AdminCustomAnimation {
+                id: "fast-pulse".into(),
+                name: "Fast Pulse".into(),
+                kind: "pulse_particles".into(),
+                speed: 2.0,
+                color_hex: "#10b981".into(),
+                count: 5,
+                enabled: true,
+            }],
+            defaults: AdminDefaultSettings {
+                theme_mode: "dark".into(),
+                canvas_bg: "grid".into(),
+                snap_to_grid: false,
+                show_grid: true,
+                default_edge_routing: "orthogonal".into(),
+                default_edge_anim: "data_packets".into(),
+                default_hit_effect: "glow".into(),
+                default_3d_mode: true,
+            },
+        };
+
+        // 4. PUT /api/admin/config returns 401 for guest
+        let put_guest = client
+            .put(format!("http://{addr}/api/admin/config"))
+            .json(&updated)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(put_guest.status(), StatusCode::UNAUTHORIZED);
+
+        // 5. PUT /api/admin/config returns 403 for non-admin
+        let put_user = client
+            .put(format!("http://{addr}/api/admin/config"))
+            .header(header::AUTHORIZATION, format!("Bearer {user_tok}"))
+            .json(&updated)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(put_user.status(), StatusCode::FORBIDDEN);
+
+        // 6. PUT /api/admin/config returns 200 for verified admin
+        let put_admin = client
+            .put(format!("http://{addr}/api/admin/config"))
+            .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+            .json(&updated)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(put_admin.status(), StatusCode::OK);
+        assert_eq!(put_admin.headers().get("cache-control").unwrap(), "no-store");
+        let put_json: serde_json::Value = put_admin.json().await.unwrap();
+        assert_eq!(put_json["ok"], true);
+
+        // 7. Subsequent GET /api/config reflects all updated fields
+        let pub_after = client
+            .get(format!("http://{addr}/api/config"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(pub_after.status(), StatusCode::OK);
+        assert_eq!(pub_after.headers().get("cache-control").unwrap(), "no-store");
+        let fetched: AdminAppConfig = pub_after.json().await.unwrap();
+        assert_eq!(fetched.disabled_categories, vec!["Wireframes", "Bpmn"]);
+        assert_eq!(fetched.disabled_symbols, vec!["ms.word"]);
+        assert_eq!(fetched.symbol_groups.len(), 1);
+        assert_eq!(fetched.symbol_groups[0].id, "core-cloud");
+        assert_eq!(fetched.symbol_groups[0].color_hex, "#2563EB");
+        assert_eq!(fetched.global_symbols.len(), 1);
+        assert_eq!(fetched.global_symbols[0].id, "custom.gateway");
+        assert_eq!(fetched.disabled_edge_animations, vec!["error"]);
+        assert_eq!(fetched.disabled_hit_animations, vec!["bounce"]);
+        assert_eq!(fetched.custom_edge_animations.len(), 1);
+        assert_eq!(fetched.custom_edge_animations[0].id, "fast-pulse");
+        assert_eq!(fetched.defaults.theme_mode, "dark");
+        assert_eq!(fetched.defaults.canvas_bg, "grid");
+        assert!(!fetched.defaults.snap_to_grid);
+        assert_eq!(fetched.defaults.default_edge_routing, "orthogonal");
+        assert_eq!(fetched.defaults.default_edge_anim, "data_packets");
+        assert_eq!(fetched.defaults.default_hit_effect, "glow");
+        assert!(fetched.defaults.default_3d_mode);
+
+        // 8. Verify audit log entry
+        let logs = state.recent_logs(50);
+        assert!(logs
+            .iter()
+            .any(|ev| ev.level == "info" && ev.msg == "Admin admin@example.com updated app config"));
+
+        let _ = std::fs::remove_file(&state.auth.store_path);
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn admin_config_store_disk_persistence_and_limits() {
+        use rustflow_collab_protocol::AdminAppConfig;
+
+        let dir = std::env::temp_dir().join(format!(
+            "bohat_admin_cfg_store_{}",
+            auth::random_token_b64(8)
+        ));
+        let path = dir.join("admin_config.json");
+
+        // Save and reload
+        let store = admin::AdminConfigStore::with_path(path.clone());
+        let mut cfg = AdminAppConfig::default();
+        cfg.disabled_categories = vec!["Uml".into()];
+        cfg.defaults.theme_mode = "dark".into();
+        cfg.sanitize();
+        store.save(cfg.clone()).await;
+
+        let reloaded = admin::AdminConfigStore::with_path(path.clone());
+        assert_eq!(reloaded.get().await, cfg);
+
+        // Malformed file falls back to default
+        std::fs::write(&path, "{not valid json").unwrap();
+        let bad = admin::AdminConfigStore::with_path(path.clone());
+        assert_eq!(bad.get().await, AdminAppConfig::default());
+
+        // Oversized (> 4 MB) file falls back to default
+        let huge = vec![b' '; 4 * 1024 * 1024 + 16];
+        std::fs::write(&path, &huge).unwrap();
+        let oversized = admin::AdminConfigStore::with_path(path.clone());
+        assert_eq!(oversized.get().await, AdminAppConfig::default());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

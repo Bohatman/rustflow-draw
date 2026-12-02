@@ -1,7 +1,7 @@
 #![allow(unused_imports)]
 use crate::app::{
-    BohatDrawApp, CanvasBgStyle, CustomStencil, DragStencilPayload, PaletteViewMode,
-    StudioInspectorTab,
+    decode_base64_image, parse_hex_color, parse_hex_color32, parse_shape_kind, BohatDrawApp,
+    CanvasBgStyle, CustomStencil, DragStencilPayload, PaletteViewMode, StudioInspectorTab,
 };
 use crate::canvas::draw_simple_layer_shape;
 use crate::theme::{
@@ -10,7 +10,7 @@ use crate::theme::{
     symbol_icon_accent, to_color32, ToolIcon, COLOR_SWATCHES,
 };
 use egui::{Align2, Color32, FontId, Frame, Margin, RichText, ScrollArea, Sense, Stroke, Vec2};
-use rustflow_collab_protocol::ClientMsg;
+use rustflow_collab_protocol::{AdminAppConfig, ClientMsg};
 use rustflow_core::{
     BorderStyle, EdgeAnimation, EdgeArrowStyle, EdgeKind, PortDensity, Rect, ShapeKind,
     SymbolLayer, ThemeMode,
@@ -20,6 +20,65 @@ use rustflow_layout::{
     layout_separate_overlaps, AlignMode, DistributeAxis, LayoutAlgorithm,
 };
 use rustflow_ui_bridge::StencilCategory;
+
+pub fn category_key(cat: StencilCategory) -> &'static str {
+    match cat {
+        StencilCategory::Isometric25D => "Isometric25D",
+        StencilCategory::Aws => "Aws",
+        StencilCategory::Azure => "Azure",
+        StencilCategory::Microsoft => "Microsoft",
+        StencilCategory::Gcp => "Gcp",
+        StencilCategory::InfraDevOps => "InfraDevOps",
+        StencilCategory::Standard => "Standard",
+        StencilCategory::Flowchart => "Flowchart",
+        StencilCategory::Network => "Network",
+        StencilCategory::Uml => "Uml",
+        StencilCategory::Bpmn => "Bpmn",
+        StencilCategory::Wireframes => "Wireframes",
+        StencilCategory::CloudArchitecture => "CloudArchitecture",
+    }
+}
+
+pub fn is_category_disabled(cfg: &AdminAppConfig, cat: StencilCategory) -> bool {
+    let key = category_key(cat);
+    cfg.disabled_categories
+        .iter()
+        .any(|d| d.eq_ignore_ascii_case(key))
+}
+
+pub fn is_symbol_disabled(cfg: &AdminAppConfig, id: &str) -> bool {
+    cfg.disabled_symbols
+        .iter()
+        .any(|d| d.eq_ignore_ascii_case(id))
+}
+
+fn category_bit(cat: StencilCategory) -> u16 {
+    match cat {
+        StencilCategory::Isometric25D => 1 << 0,
+        StencilCategory::Aws => 1 << 1,
+        StencilCategory::Azure => 1 << 2,
+        StencilCategory::Microsoft => 1 << 3,
+        StencilCategory::Gcp => 1 << 4,
+        StencilCategory::InfraDevOps => 1 << 5,
+        StencilCategory::Standard => 1 << 6,
+        StencilCategory::Flowchart => 1 << 7,
+        StencilCategory::Network => 1 << 8,
+        StencilCategory::Uml => 1 << 9,
+        StencilCategory::Bpmn => 1 << 10,
+        StencilCategory::Wireframes => 1 << 11,
+        StencilCategory::CloudArchitecture => 1 << 12,
+    }
+}
+
+fn item_matches_query(item: &rustflow_ui_bridge::StencilItem, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    item.label.to_lowercase().contains(query)
+        || item.id.to_lowercase().contains(query)
+        || item.subgroup.to_lowercase().contains(query)
+        || item.tags.iter().any(|t| t.to_lowercase().contains(query))
+}
 
 
 pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
@@ -62,7 +121,9 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                 ui.set_min_size(ui.available_size());
                 ui.vertical(|ui| {
                     let query = app.palette_search.trim().to_lowercase();
-                    let all_cats: [(StencilCategory, &str, &str, Option<Color32>); 12] = [
+                    app.palette_selected_cats
+                        .retain(|c| !is_category_disabled(&app.admin_config, *c));
+                    let all_cats_raw: [(StencilCategory, &str, &str, Option<Color32>); 12] = [
                         (StencilCategory::Isometric25D, "2.5D Isometric Models", "2.5D", Some(Color32::from_rgb(99, 102, 241))),
                         (StencilCategory::Aws, "AWS Cloud", "AWS", Some(Color32::from_rgb(237, 113, 0))),
                         (StencilCategory::Azure, "Microsoft Azure", "Azure", Some(Color32::from_rgb(0, 120, 212))),
@@ -76,15 +137,16 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                         (StencilCategory::Bpmn, "BPMN Workflows", "BPMN", None),
                         (StencilCategory::Wireframes, "Wireframes & Containers", "UI", None),
                     ];
+                    let all_cats: Vec<(StencilCategory, &str, &str, Option<Color32>)> = all_cats_raw
+                        .into_iter()
+                        .filter(|&(cat, ..)| !is_category_disabled(&app.admin_config, cat))
+                        .collect();
                     let mut cat_mask = 0u16;
-                    for (bit, &(cat, ..)) in all_cats.iter().enumerate() {
-                        if app.palette_selected_cats.contains(&cat) {
-                            cat_mask |= 1 << bit;
-                        }
+                    for &cat in &app.palette_selected_cats {
+                        cat_mask |= category_bit(cat);
                     }
                     let sub_key = app.palette_subgroup.clone().unwrap_or_default();
-                    if app.palette_cache.is_empty()
-                        || app.palette_cache_key.0 != query
+                    if app.palette_cache_key.0 != query
                         || app.palette_cache_key.1 != cat_mask
                         || app.palette_cache_key.2 != sub_key
                     {
@@ -94,8 +156,10 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                             .search(&query)
                             .into_iter()
                             .filter(|item| {
-                                (app.palette_selected_cats.is_empty()
-                                    || app.palette_selected_cats.contains(&item.category))
+                                !is_category_disabled(&app.admin_config, item.category)
+                                    && !is_symbol_disabled(&app.admin_config, &item.id)
+                                    && (app.palette_selected_cats.is_empty()
+                                        || app.palette_selected_cats.contains(&item.category))
                                     && app
                                         .palette_subgroup
                                         .as_deref()
@@ -105,11 +169,18 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                             .collect();
                         app.palette_cache_key = (query.clone(), cat_mask, sub_key);
                     }
-                    let count_badge =
-                        format!(
-                            "{} items",
-                            app.palette_cache.len() + app.active_custom_stencil_count()
-                        );
+                    let enabled_global_count = app
+                        .admin_config
+                        .global_symbols
+                        .iter()
+                        .filter(|s| s.enabled)
+                        .count();
+                    let count_badge = format!(
+                        "{} items",
+                        app.palette_cache.len()
+                            + app.active_custom_stencil_count()
+                            + enabled_global_count
+                    );
                     if draw_platinum_titlebar(ui, app.theme_mode, "Symbols & Cloud", Some(&count_badge)) {
                         app.show_palette = false;
                     }
@@ -200,8 +271,18 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                         ui.add_space(5.0);
 
                         // Filterable Multi-Select Category Box
+                        let total_enabled_builtin = app
+                            .bridge
+                            .palette
+                            .items()
+                            .iter()
+                            .filter(|it| {
+                                !is_category_disabled(&app.admin_config, it.category)
+                                    && !is_symbol_disabled(&app.admin_config, &it.id)
+                            })
+                            .count();
                         let summary = if app.palette_selected_cats.is_empty() {
-                            format!("All Categories ({})", app.bridge.palette.items().len())
+                            format!("All Categories ({total_enabled_builtin})")
                         } else if app.palette_selected_cats.len() == 1 {
                             let c = app.palette_selected_cats[0];
                             let name = all_cats
@@ -209,7 +290,14 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                 .find(|(k, ..)| *k == c)
                                 .map(|(_, n, ..)| *n)
                                 .unwrap_or("Selected");
-                            format!("{name} ({})", app.bridge.palette.by_category(c).len())
+                            let cnt = app
+                                .bridge
+                                .palette
+                                .by_category(c)
+                                .into_iter()
+                                .filter(|it| !is_symbol_disabled(&app.admin_config, &it.id))
+                                .count();
+                            format!("{name} ({cnt})")
                         } else if app.palette_selected_cats.len() <= 3 {
                             let names: Vec<&str> = app
                                 .palette_selected_cats
@@ -326,7 +414,13 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                                     }
                                                     any_match = true;
                                                     let mut checked = app.palette_selected_cats.contains(&cat);
-                                                    let cnt = app.bridge.palette.by_category(cat).len();
+                                                    let cnt = app
+                                                        .bridge
+                                                        .palette
+                                                        .by_category(cat)
+                                                        .into_iter()
+                                                        .filter(|it| !is_symbol_disabled(&app.admin_config, &it.id))
+                                                        .count();
                                                     ui.horizontal(|ui| {
                                                         if ui.checkbox(&mut checked, "").changed() {
                                                             if checked {
@@ -378,15 +472,25 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                         ui.add_space(4.0);
 
                         // 1-Row Quick Provider Multi-Toggle Shortcuts
-                        let quick_row: [(Option<StencilCategory>, &str, Option<Color32>); 5] = [
+                        let quick_row_raw: [(Option<StencilCategory>, &str, Option<Color32>); 5] = [
                             (None, "All", None),
                             (Some(StencilCategory::Aws), "AWS", Some(Color32::from_rgb(237, 113, 0))),
                             (Some(StencilCategory::Azure), "Azure", Some(Color32::from_rgb(0, 120, 212))),
                             (Some(StencilCategory::Gcp), "GCP", Some(Color32::from_rgb(66, 133, 244))),
                             (Some(StencilCategory::Flowchart), "Flow", None),
                         ];
+                        let quick_row: Vec<(Option<StencilCategory>, &str, Option<Color32>)> =
+                            quick_row_raw
+                                .into_iter()
+                                .filter(|&(cat_opt, ..)| {
+                                    cat_opt.is_none_or(|c| !is_category_disabled(&app.admin_config, c))
+                                })
+                                .collect();
                         let gap = 3.0_f32;
-                        let pill_w = ((inner_w - gap * 4.0 - 2.0) / 5.0).floor().max(32.0);
+                        let qr_len = quick_row.len().max(1) as f32;
+                        let pill_w = ((inner_w - gap * (qr_len - 1.0) - 2.0) / qr_len)
+                            .floor()
+                            .max(32.0);
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = gap;
                             for &(cat_opt, label, dot_col) in &quick_row {
@@ -496,8 +600,10 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                         ui.add_space(2.0);
 
                         enum PalRow {
-                            Header(&'static str, usize, Option<Color32>),
+                            Header(String, usize, Option<Color32>),
                             Custom([usize; 4], u8),
+                            Global([usize; 4], u8),
+                            GroupItems([usize; 4], u8),
                             Items([usize; 4], u8),
                         }
 
@@ -524,13 +630,17 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                             .custom_stencils
                             .iter()
                             .enumerate()
-                            .filter(|(_, c)| !c.deleted)
+                            .filter(|(_, c)| {
+                                !c.deleted
+                                    && (query.is_empty()
+                                        || c.label.to_lowercase().contains(&query))
+                            })
                             .map(|(i, _)| i)
                             .collect();
                         if !active_custom_indices.is_empty() && app.palette_selected_cats.is_empty()
                         {
                             rows.push(PalRow::Header(
-                                "Custom Symbols",
+                                "Custom Symbols".to_string(),
                                 active_custom_indices.len(),
                                 None,
                             ));
@@ -544,6 +654,93 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                     i += 1;
                                 }
                                 rows.push(PalRow::Custom(arr, cnt));
+                            }
+                        }
+
+                        // Admin Global Symbols (grouped by `sym.group`, defaulting to "Global Symbols")
+                        if app.palette_selected_cats.is_empty() {
+                            let mut global_groups: Vec<(String, Vec<usize>)> = Vec::new();
+                            for (gidx, sym) in app.admin_config.global_symbols.iter().enumerate() {
+                                if !sym.enabled {
+                                    continue;
+                                }
+                                if !query.is_empty()
+                                    && !sym.label.to_lowercase().contains(&query)
+                                    && !sym.group.to_lowercase().contains(&query)
+                                    && !sym.id.to_lowercase().contains(&query)
+                                {
+                                    continue;
+                                }
+                                let gname = if sym.group.trim().is_empty() {
+                                    "Global Symbols".to_string()
+                                } else {
+                                    sym.group.trim().to_string()
+                                };
+                                if let Some((_, list)) =
+                                    global_groups.iter_mut().find(|(n, _)| n == &gname)
+                                {
+                                    list.push(gidx);
+                                } else {
+                                    global_groups.push((gname, vec![gidx]));
+                                }
+                            }
+                            for (gname, indices) in global_groups {
+                                rows.push(PalRow::Header(
+                                    gname,
+                                    indices.len(),
+                                    Some(Color32::from_rgb(79, 70, 229)),
+                                ));
+                                let mut i = 0;
+                                while i < indices.len() {
+                                    let mut arr = [0usize; 4];
+                                    let mut cnt = 0u8;
+                                    while (cnt as usize) < cols && i < indices.len() {
+                                        arr[cnt as usize] = indices[i];
+                                        cnt += 1;
+                                        i += 1;
+                                    }
+                                    rows.push(PalRow::Global(arr, cnt));
+                                }
+                            }
+
+                            // Admin Curated Symbol Groups (built-in symbols grouped with custom color)
+                            let all_palette_items = app.bridge.palette.items();
+                            for grp in &app.admin_config.symbol_groups {
+                                if !grp.enabled || grp.symbol_ids.is_empty() {
+                                    continue;
+                                }
+                                let matched: Vec<usize> = grp
+                                    .symbol_ids
+                                    .iter()
+                                    .filter_map(|sid| {
+                                        all_palette_items.iter().position(|it| {
+                                            it.id.eq_ignore_ascii_case(sid)
+                                                && !is_category_disabled(
+                                                    &app.admin_config,
+                                                    it.category,
+                                                )
+                                                && !is_symbol_disabled(&app.admin_config, &it.id)
+                                                && item_matches_query(it, &query)
+                                        })
+                                    })
+                                    .collect();
+                                if matched.is_empty() {
+                                    continue;
+                                }
+                                let accent = parse_hex_color32(&grp.color_hex)
+                                    .or(Some(Color32::from_rgb(79, 70, 229)));
+                                rows.push(PalRow::Header(grp.name.clone(), matched.len(), accent));
+                                let mut i = 0;
+                                while i < matched.len() {
+                                    let mut arr = [0usize; 4];
+                                    let mut cnt = 0u8;
+                                    while (cnt as usize) < cols && i < matched.len() {
+                                        arr[cnt as usize] = matched[i];
+                                        cnt += 1;
+                                        i += 1;
+                                    }
+                                    rows.push(PalRow::GroupItems(arr, cnt));
+                                }
                             }
                         }
 
@@ -563,6 +760,9 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                         ];
 
                         for (cat, name, accent_opt) in sections {
+                            if is_category_disabled(&app.admin_config, cat) {
+                                continue;
+                            }
                             let mut count = 0usize;
                             for item in &app.palette_cache {
                                 if item.category == cat {
@@ -572,7 +772,7 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                             if count == 0 {
                                 continue;
                             }
-                            rows.push(PalRow::Header(name, count, accent_opt));
+                            rows.push(PalRow::Header(name.to_string(), count, accent_opt));
                             let mut arr = [0usize; 4];
                             let mut cnt = 0u8;
                             for (idx, item) in app.palette_cache.iter().enumerate() {
@@ -607,6 +807,10 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                             let mut drag_custom_idx: Option<usize> = None;
                             let mut edit_custom_idx: Option<usize> = None;
                             let mut delete_custom_idx: Option<usize> = None;
+                            let mut spawn_global_idx: Option<usize> = None;
+                            let mut drag_global_idx: Option<usize> = None;
+                            let mut spawn_group_item_idx: Option<usize> = None;
+                            let mut drag_group_item_idx: Option<usize> = None;
                             let mut spawn_item_idx: Option<usize> = None;
                             let mut drag_item_idx: Option<usize> = None;
                             let is_touch_or_mobile =
@@ -625,7 +829,10 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                 row_tops.push(y_acc);
                                 let rh = match r {
                                     PalRow::Header(..) => header_h,
-                                    PalRow::Custom(..) | PalRow::Items(..) => tile_h,
+                                    PalRow::Custom(..)
+                                    | PalRow::Global(..)
+                                    | PalRow::GroupItems(..)
+                                    | PalRow::Items(..) => tile_h,
                                 };
                                 y_acc += rh + row_spacing;
                             }
@@ -650,8 +857,10 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                         ui.add_space((row_tops[first] - row_spacing).max(0.0));
                                     }
                                     for ridx in first..last {
-                                        match rows[ridx] {
+                                        match &rows[ridx] {
                                             PalRow::Header(name, cnt, accent_opt) => {
+                                                let cnt = *cnt;
+                                                let accent_opt = *accent_opt;
                                                 let (bar, _) = ui.allocate_exact_size(
                                                     Vec2::new(avail_w, header_h),
                                                     Sense::hover(),
@@ -676,7 +885,7 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                                     accent_opt.unwrap_or(Color32::from_rgb(24, 28, 42)),
                                                 );
                                             }
-                                            PalRow::Custom(arr, cnt) => {
+                                            &PalRow::Custom(arr, cnt) => {
                                                 ui.horizontal(|ui| {
                                                     ui.spacing_mut().item_spacing.x = tile_gap;
                                                     for k in 0..(cnt as usize) {
@@ -831,7 +1040,256 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                                     }
                                                 });
                                             }
-                                            PalRow::Items(arr, cnt) => {
+                                            &PalRow::Global(arr, cnt) => {
+                                                ui.horizontal(|ui| {
+                                                    ui.spacing_mut().item_spacing.x = tile_gap;
+                                                    for k in 0..(cnt as usize) {
+                                                        let gidx = arr[k];
+                                                        let sym = &app.admin_config.global_symbols[gidx];
+                                                        let (rect, resp) = ui.allocate_exact_size(
+                                                            Vec2::new(tile_w, tile_h),
+                                                            tile_sense,
+                                                        );
+                                                        let hovered = resp.hovered();
+                                                        ui.painter().rect_filled(
+                                                            rect,
+                                                            3.0,
+                                                            if hovered {
+                                                                Color32::from_rgb(234, 240, 255)
+                                                            } else {
+                                                                Color32::WHITE
+                                                            },
+                                                        );
+                                                        if view_mode == PaletteViewMode::IconOnly {
+                                                            let strip_col = parse_hex_color32(&sym.stroke_hex)
+                                                                .unwrap_or(Color32::from_rgb(79, 70, 229));
+                                                            let strip = egui::Rect::from_min_size(
+                                                                rect.min,
+                                                                Vec2::new(rect.width(), 2.5),
+                                                            );
+                                                            ui.painter().rect_filled(strip, 1.0, strip_col);
+                                                        }
+                                                        ui.painter().rect_stroke(
+                                                            rect,
+                                                            3.0,
+                                                            Stroke::new(
+                                                                if hovered { 1.4_f32 } else { 1.0_f32 },
+                                                                if hovered {
+                                                                    Color32::from_rgb(0, 0, 140)
+                                                                } else {
+                                                                    Color32::from_rgb(184, 188, 200)
+                                                                },
+                                                            ),
+                                                            egui::StrokeKind::Inside,
+                                                        );
+                                                        let shape_kind = parse_shape_kind(&sym.shape);
+                                                        match view_mode {
+                                                            PaletteViewMode::NameList => {
+                                                                ui.painter().text(
+                                                                    egui::Pos2::new(rect.min.x + 8.0, rect.center().y),
+                                                                    Align2::LEFT_CENTER,
+                                                                    &sym.label,
+                                                                    FontId::proportional(11.0),
+                                                                    Color32::from_rgb(24, 28, 42),
+                                                                );
+                                                            }
+                                                            PaletteViewMode::IconAndName => {
+                                                                let icon_rect = egui::Rect::from_center_size(
+                                                                    egui::Pos2::new(rect.min.x + 17.0, rect.center().y),
+                                                                    Vec2::new(22.0, 18.0),
+                                                                );
+                                                                if let Some(tex) = app.admin_global_textures.get(&sym.id) {
+                                                                    ui.painter().image(
+                                                                        tex.id(),
+                                                                        icon_rect,
+                                                                        egui::Rect::from_min_max(
+                                                                            egui::Pos2::ZERO,
+                                                                            egui::Pos2::new(1.0, 1.0),
+                                                                        ),
+                                                                        Color32::WHITE,
+                                                                    );
+                                                                } else {
+                                                                    draw_stencil_preview(ui.painter(), icon_rect, &shape_kind);
+                                                                }
+                                                                ui.painter().text(
+                                                                    egui::Pos2::new(rect.min.x + 34.0, rect.center().y),
+                                                                    Align2::LEFT_CENTER,
+                                                                    &sym.label,
+                                                                    FontId::proportional(11.0),
+                                                                    Color32::from_rgb(24, 28, 42),
+                                                                );
+                                                            }
+                                                            PaletteViewMode::IconOnly => {
+                                                                let icon_rect = egui::Rect::from_center_size(
+                                                                    egui::Pos2::new(rect.center().x, rect.min.y + 23.0),
+                                                                    Vec2::new(34.0, 26.0),
+                                                                );
+                                                                if let Some(tex) = app.admin_global_textures.get(&sym.id) {
+                                                                    ui.painter().image(
+                                                                        tex.id(),
+                                                                        icon_rect,
+                                                                        egui::Rect::from_min_max(
+                                                                            egui::Pos2::ZERO,
+                                                                            egui::Pos2::new(1.0, 1.0),
+                                                                        ),
+                                                                        Color32::WHITE,
+                                                                    );
+                                                                } else {
+                                                                    draw_stencil_preview(ui.painter(), icon_rect, &shape_kind);
+                                                                }
+                                                                let max_c = if cols == 3 { 10 } else { 14 };
+                                                                let short_lbl: String = if sym.label.chars().count() > max_c {
+                                                                    format!(
+                                                                        "{}..",
+                                                                        sym.label.chars().take(max_c - 2).collect::<String>()
+                                                                    )
+                                                                } else {
+                                                                    sym.label.clone()
+                                                                };
+                                                                ui.painter().text(
+                                                                    egui::Pos2::new(rect.center().x, rect.max.y - 10.0),
+                                                                    Align2::CENTER_CENTER,
+                                                                    short_lbl,
+                                                                    FontId::proportional(9.5),
+                                                                    Color32::from_rgb(24, 28, 42),
+                                                                );
+                                                            }
+                                                        }
+                                                        if resp.drag_started() {
+                                                            drag_global_idx = Some(gidx);
+                                                        } else if resp.clicked() {
+                                                            spawn_global_idx = Some(gidx);
+                                                        }
+                                                        if hovered {
+                                                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                                            resp.on_hover_text(&sym.label);
+                                                        }
+                                                    }
+                                                });
+                                            }
+                                            &PalRow::GroupItems(arr, cnt) => {
+                                                let all_items = app.bridge.palette.items();
+                                                ui.horizontal(|ui| {
+                                                    ui.spacing_mut().item_spacing.x = tile_gap;
+                                                    for k in 0..(cnt as usize) {
+                                                        let item_idx = arr[k];
+                                                        let item = &all_items[item_idx];
+                                                        let (rect, resp) = ui.allocate_exact_size(
+                                                            Vec2::new(tile_w, tile_h),
+                                                            tile_sense,
+                                                        );
+                                                        let hovered = resp.hovered();
+                                                        ui.painter().rect_filled(
+                                                            rect,
+                                                            3.0,
+                                                            if hovered {
+                                                                Color32::from_rgb(234, 240, 255)
+                                                            } else {
+                                                                Color32::WHITE
+                                                            },
+                                                        );
+                                                        if view_mode == PaletteViewMode::IconOnly {
+                                                            if let Some(icon) = item.icon {
+                                                                let strip = egui::Rect::from_min_size(
+                                                                    rect.min,
+                                                                    Vec2::new(rect.width(), 2.5),
+                                                                );
+                                                                ui.painter().rect_filled(
+                                                                    strip,
+                                                                    1.0,
+                                                                    symbol_icon_accent(icon),
+                                                                );
+                                                            }
+                                                        }
+                                                        ui.painter().rect_stroke(
+                                                            rect,
+                                                            3.0,
+                                                            Stroke::new(
+                                                                if hovered { 1.4_f32 } else { 1.0_f32 },
+                                                                if hovered {
+                                                                    Color32::from_rgb(0, 0, 140)
+                                                                } else {
+                                                                    Color32::from_rgb(184, 188, 200)
+                                                                },
+                                                            ),
+                                                            egui::StrokeKind::Inside,
+                                                        );
+                                                        match view_mode {
+                                                            PaletteViewMode::IconOnly => {
+                                                                if let Some(icon) = item.icon {
+                                                                    let icon_rect = egui::Rect::from_center_size(
+                                                                        egui::Pos2::new(rect.center().x, rect.min.y + 24.0),
+                                                                        Vec2::splat(28.0),
+                                                                    );
+                                                                    draw_symbol_icon(ui.painter(), icon_rect, icon);
+                                                                } else {
+                                                                    let icon_rect = egui::Rect::from_center_size(
+                                                                        egui::Pos2::new(rect.center().x, rect.min.y + 23.0),
+                                                                        Vec2::new(36.0, 28.0),
+                                                                    );
+                                                                    draw_stencil_preview(ui.painter(), icon_rect, &item.shape);
+                                                                }
+                                                                let max_c = if cols == 3 { 10 } else { 14 };
+                                                                let short_lbl: String = if item.label.chars().count() > max_c {
+                                                                    format!(
+                                                                        "{}..",
+                                                                        item.label.chars().take(max_c - 2).collect::<String>()
+                                                                    )
+                                                                } else {
+                                                                    item.label.clone()
+                                                                };
+                                                                ui.painter().text(
+                                                                    egui::Pos2::new(rect.center().x, rect.max.y - 10.0),
+                                                                    Align2::CENTER_CENTER,
+                                                                    short_lbl,
+                                                                    FontId::proportional(9.5),
+                                                                    Color32::from_rgb(24, 28, 42),
+                                                                );
+                                                            }
+                                                            PaletteViewMode::IconAndName => {
+                                                                if let Some(icon) = item.icon {
+                                                                    let icon_rect = egui::Rect::from_center_size(
+                                                                        egui::Pos2::new(rect.min.x + 16.0, rect.center().y),
+                                                                        Vec2::splat(20.0),
+                                                                    );
+                                                                    draw_symbol_icon(ui.painter(), icon_rect, icon);
+                                                                } else {
+                                                                    let icon_rect = egui::Rect::from_center_size(
+                                                                        egui::Pos2::new(rect.min.x + 17.0, rect.center().y),
+                                                                        Vec2::new(24.0, 19.0),
+                                                                    );
+                                                                    draw_stencil_preview(ui.painter(), icon_rect, &item.shape);
+                                                                }
+                                                                ui.painter().text(
+                                                                    egui::Pos2::new(rect.min.x + 33.0, rect.center().y),
+                                                                    Align2::LEFT_CENTER,
+                                                                    &item.label,
+                                                                    FontId::proportional(11.0),
+                                                                    Color32::from_rgb(20, 24, 38),
+                                                                );
+                                                            }
+                                                            PaletteViewMode::NameList => {
+                                                                ui.painter().text(
+                                                                    egui::Pos2::new(rect.min.x + 8.0, rect.center().y),
+                                                                    Align2::LEFT_CENTER,
+                                                                    &item.label,
+                                                                    FontId::proportional(11.0),
+                                                                    Color32::from_rgb(20, 24, 38),
+                                                                );
+                                                            }
+                                                        }
+                                                        if resp.drag_started() {
+                                                            drag_group_item_idx = Some(item_idx);
+                                                        } else if resp.clicked() {
+                                                            spawn_group_item_idx = Some(item_idx);
+                                                        }
+                                                        if hovered {
+                                                            resp.on_hover_text(&item.label);
+                                                        }
+                                                    }
+                                                });
+                                            }
+                                            &PalRow::Items(arr, cnt) => {
                                                 ui.horizontal(|ui| {
                                                     ui.spacing_mut().item_spacing.x = tile_gap;
                                                     for k in 0..(cnt as usize) {
@@ -993,6 +1451,8 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                     image_data: c.image_bytes(),
                                     depth_25d: c.depth_25d,
                                     height_3d: c.height_3d,
+                                    fill: None,
+                                    stroke: None,
                                 });
                             } else if let Some(cidx) = spawn_custom_idx {
                                 let c = app.custom_stencils[cidx].clone();
@@ -1003,6 +1463,60 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                     ),
                                 );
                                 app.spawn_custom_stencil_at_world(&c, center);
+                                if is_phone {
+                                    app.show_palette = false;
+                                }
+                            } else if let Some(gidx) = drag_global_idx {
+                                let sym = &app.admin_config.global_symbols[gidx];
+                                app.dragging_stencil = Some(DragStencilPayload {
+                                    label: sym.label.clone(),
+                                    width: sym.width,
+                                    height: sym.height,
+                                    shape: parse_shape_kind(&sym.shape),
+                                    icon: None,
+                                    layers: Vec::new(),
+                                    image_data: sym.image_b64.as_deref().and_then(decode_base64_image),
+                                    depth_25d: sym.depth_25d,
+                                    height_3d: sym.height_3d,
+                                    fill: parse_hex_color(&sym.fill_hex),
+                                    stroke: parse_hex_color(&sym.stroke_hex),
+                                });
+                            } else if let Some(gidx) = spawn_global_idx {
+                                let sym = app.admin_config.global_symbols[gidx].clone();
+                                let center = app.bridge.viewport.screen_to_world(
+                                    rustflow_core::Point::new(
+                                        app.bridge.viewport.screen_width * 0.5,
+                                        app.bridge.viewport.screen_height * 0.5,
+                                    ),
+                                );
+                                app.spawn_global_symbol_at_world(&sym, center);
+                                if is_phone {
+                                    app.show_palette = false;
+                                }
+                            } else if let Some(idx) = drag_group_item_idx {
+                                let item = &app.bridge.palette.items()[idx];
+                                app.dragging_stencil = Some(DragStencilPayload {
+                                    label: item.label.clone(),
+                                    width: item.default_width,
+                                    height: item.default_height,
+                                    shape: item.shape.clone(),
+                                    icon: item.icon,
+                                    layers: Vec::new(),
+                                    image_data: None,
+                                    depth_25d: 0.0,
+                                    height_3d: 0.0,
+                                    fill: None,
+                                    stroke: None,
+                                });
+                            } else if let Some(idx) = spawn_group_item_idx {
+                                let item = app.bridge.palette.items()[idx].clone();
+                                app.spawn_stencil_at_center(
+                                    &item.label,
+                                    item.default_width,
+                                    item.default_height,
+                                    item.shape,
+                                    item.icon,
+                                );
                                 if is_phone {
                                     app.show_palette = false;
                                 }
@@ -1019,6 +1533,8 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                     image_data: None,
                                     depth_25d: 0.0,
                                     height_3d: 0.0,
+                                    fill: None,
+                                    stroke: None,
                                 });
                             } else if let Some(idx) = spawn_item_idx {
                                 let item = app.palette_cache[idx].clone();
@@ -1038,5 +1554,26 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                 });
             });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_category_and_symbol_disable_matching() {
+        let mut cfg = AdminAppConfig::default();
+        cfg.disabled_categories = vec!["aws".to_string(), "Isometric25D".to_string()];
+        cfg.disabled_symbols = vec!["aws_ec2".to_string()];
+
+        assert_eq!(category_key(StencilCategory::Aws), "Aws");
+        assert_eq!(category_key(StencilCategory::Isometric25D), "Isometric25D");
+        assert!(is_category_disabled(&cfg, StencilCategory::Aws));
+        assert!(is_category_disabled(&cfg, StencilCategory::Isometric25D));
+        assert!(!is_category_disabled(&cfg, StencilCategory::Gcp));
+
+        assert!(is_symbol_disabled(&cfg, "AWS_EC2"));
+        assert!(!is_symbol_disabled(&cfg, "aws_s3"));
+    }
 }
 
