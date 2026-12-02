@@ -112,10 +112,16 @@ impl GoogleOAuthConfig {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredSession {
     pub token: String,
     pub user: UserProfile,
+    #[serde(default = "default_true")]
+    pub email_verified: bool,
     pub access_token: String,
     pub refresh_token: Option<String>,
     pub expires_at: u64,
@@ -552,6 +558,8 @@ struct GoogleUserInfo {
     #[serde(default)]
     email: String,
     #[serde(default)]
+    email_verified: Option<bool>,
+    #[serde(default)]
     name: String,
     #[serde(default)]
     picture: Option<String>,
@@ -735,6 +743,7 @@ pub async fn google_callback(
             name: display_name,
             avatar_url: user_info.picture,
         },
+        email_verified: user_info.email_verified.unwrap_or(false),
         access_token: tok_resp.access_token,
         refresh_token: tok_resp.refresh_token,
         expires_at: now + tok_resp.expires_in.unwrap_or(3500),

@@ -58,7 +58,7 @@ async fn require_admin(
             serde_json::json!({ "error": "Not signed in" }),
         ));
     };
-    if !state.is_admin_email(&sess.user.email) {
+    if !sess.email_verified || !state.is_admin_email(&sess.user.email) {
         return Err(json_no_store(
             StatusCode::FORBIDDEN,
             serde_json::json!({ "error": "Admin access required" }),
@@ -103,7 +103,7 @@ pub async fn admin_page(State(state): State<Arc<AppState>>, headers: HeaderMap) 
         )
             .into_response();
     };
-    if !state.is_admin_email(&sess.user.email) {
+    if !sess.email_verified || !state.is_admin_email(&sess.user.email) {
         return (
             StatusCode::FORBIDDEN,
             [
@@ -148,7 +148,7 @@ struct AdminMeResponse {
 pub async fn admin_me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let body = match resolve_session(&state, &headers).await {
         Some((_, sess)) => AdminMeResponse {
-            is_admin: state.is_admin_email(&sess.user.email),
+            is_admin: sess.email_verified && state.is_admin_email(&sess.user.email),
             email: Some(sess.user.email),
             name: Some(sess.user.name),
         },

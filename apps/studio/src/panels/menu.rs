@@ -286,6 +286,21 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                             }
                         });
 
+                        if app.inventory.is_admin {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Admin").size(11.0).strong().color(Color32::WHITE),
+                                    )
+                                    .fill(Color32::from_rgb(79, 70, 229)),
+                                )
+                                .on_hover_text("Open Admin Dashboard (verified server session)")
+                                .clicked()
+                            {
+                                app.inventory.open_admin_dashboard();
+                            }
+                        }
+
                         ui.separator();
                         if let Some(user) = app.inventory.user.clone() {
                             if ui
@@ -1010,6 +1025,20 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                     if ui.button("Shortcuts & Help").clicked() {
                         app.show_shortcuts = true;
                         ui.close_menu();
+                    }
+                    if app.inventory.is_admin {
+                        ui.separator();
+                        if ui
+                            .button(
+                                RichText::new("Admin Dashboard")
+                                    .strong()
+                                    .color(Color32::from_rgb(79, 70, 229)),
+                            )
+                            .clicked()
+                        {
+                            app.inventory.open_admin_dashboard();
+                            ui.close_menu();
+                        }
                     }
                     });
                 });
