@@ -27,10 +27,10 @@ build_web() {
     echo "Error: 'trunk' is not installed in PATH."
     exit 1
   fi
-  # Add cached trunk wasm-bindgen binary to PATH if present so --offline finds it
+  # Append cached trunk wasm-bindgen binary to PATH if present so --offline finds it
   for d in "${HOME}/.cache/trunk"/wasm-bindgen-*; do
     if [[ -x "${d}/wasm-bindgen" ]]; then
-      export PATH="${d}:${PATH}"
+      export PATH="${PATH}:${d}"
     fi
   done
   if ! command -v wasm-bindgen >/dev/null 2>&1; then

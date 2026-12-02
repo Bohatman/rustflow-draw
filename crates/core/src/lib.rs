@@ -176,17 +176,29 @@ impl Viewport {
     }
 
     pub fn pan_by(&mut self, delta_screen_x: f32, delta_screen_y: f32) {
+        if !delta_screen_x.is_finite() || !delta_screen_y.is_finite() {
+            return;
+        }
         self.pan.x += delta_screen_x;
         self.pan.y += delta_screen_y;
     }
 
     pub fn center_on_world(&mut self, world_pt: Point) {
+        if !world_pt.x.is_finite() || !world_pt.y.is_finite() {
+            return;
+        }
         self.pan.x = self.screen_width * 0.5 - world_pt.x * self.zoom;
         self.pan.y = self.screen_height * 0.5 - world_pt.y * self.zoom;
     }
 
     /// Cursor-centered smooth zoom clamped between 10% (`0.10`) and 800% (`8.00`).
     pub fn zoom_at(&mut self, target_zoom: f32, cursor_screen: Point) {
+        if !target_zoom.is_finite()
+            || !cursor_screen.x.is_finite()
+            || !cursor_screen.y.is_finite()
+        {
+            return;
+        }
         let world_before = self.screen_to_world(cursor_screen);
         self.zoom = target_zoom.clamp(Self::MIN_ZOOM, Self::MAX_ZOOM);
         self.pan.x = cursor_screen.x - world_before.x * self.zoom;
@@ -247,5 +259,27 @@ mod tests {
         assert_eq!(vp.zoom, Viewport::MIN_ZOOM);
         vp.zoom_at(20.0, cursor);
         assert_eq!(vp.zoom, Viewport::MAX_ZOOM);
+    }
+
+    #[test]
+    fn viewport_ignores_non_finite_pan_and_zoom_inputs() {
+        let mut vp = Viewport::new(1280.0, 720.0);
+        vp.pan_by(40.0, -20.0);
+        let saved_pan = vp.pan;
+        let saved_zoom = vp.zoom;
+
+        vp.pan_by(f32::NAN, 10.0);
+        vp.pan_by(10.0, f32::INFINITY);
+        vp.pan_by(f32::NEG_INFINITY, f32::NAN);
+        assert_eq!(vp.pan, saved_pan);
+
+        vp.zoom_at(f32::NAN, Point::new(100.0, 100.0));
+        vp.zoom_at(f32::INFINITY, Point::new(100.0, 100.0));
+        vp.zoom_at(2.0, Point::new(f32::NAN, 100.0));
+        vp.zoom_at(2.0, Point::new(100.0, f32::NEG_INFINITY));
+        assert_eq!(vp.zoom, saved_zoom);
+        assert_eq!(vp.pan, saved_pan);
+        assert!(vp.zoom.is_finite());
+        assert!(vp.pan.x.is_finite() && vp.pan.y.is_finite());
     }
 }

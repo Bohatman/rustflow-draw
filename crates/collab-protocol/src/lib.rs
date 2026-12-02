@@ -54,6 +54,23 @@ pub enum ClientMsg {
     },
 }
 
+impl ClientMsg {
+    pub fn validate(&self, max_snapshot_bytes: usize) -> bool {
+        match self {
+            ClientMsg::Join { name, color } => name.len() <= 256 && color.len() <= 64,
+            ClientMsg::Cursor { x, y } => {
+                x.is_finite() && y.is_finite() && x.abs() <= 1e7 && y.abs() <= 1e7
+            }
+            ClientMsg::Snapshot { scene_json } => {
+                scene_json.len() <= max_snapshot_bytes
+                    && scene_json.trim_start().starts_with('{')
+            }
+            ClientMsg::Lock { .. } | ClientMsg::Unlock { .. } | ClientMsg::DuelMash { .. } => true,
+            ClientMsg::DuelStart { item_label, .. } => item_label.len() <= 256,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMsg {
@@ -214,5 +231,36 @@ mod tests {
         let sraw = serde_json::to_string(&srv).unwrap();
         let sparsed: ServerMsg = serde_json::from_str(&sraw).unwrap();
         assert_eq!(srv, sparsed);
+    }
+
+    #[test]
+    fn client_msg_validation_enforces_bounds() {
+        assert!(ClientMsg::Cursor { x: 10.0, y: -5.0 }.validate(1024));
+        assert!(!ClientMsg::Cursor { x: f32::NAN, y: 0.0 }.validate(1024));
+        assert!(!ClientMsg::Cursor { x: 1e8, y: 0.0 }.validate(1024));
+
+        assert!(ClientMsg::Snapshot {
+            scene_json: "{\"nodes\":[]}".into()
+        }
+        .validate(1024));
+        assert!(!ClientMsg::Snapshot {
+            scene_json: "not-json".into()
+        }
+        .validate(1024));
+        assert!(!ClientMsg::Snapshot {
+            scene_json: format!("{{\"a\":\"{}\"}}", "x".repeat(2048))
+        }
+        .validate(1024));
+
+        assert!(!ClientMsg::Join {
+            name: "a".repeat(300),
+            color: "#fff".into()
+        }
+        .validate(1024));
+        assert!(!ClientMsg::DuelStart {
+            item_id: 1,
+            item_label: "a".repeat(300)
+        }
+        .validate(1024));
     }
 }

@@ -56,13 +56,22 @@ pub fn compute_hierarchical_layout(
 
     // Bellman-Ford / longest-path layer assignment (bounded by node count to handle cycles safely)
     let n_count = scene.nodes().len();
-    for _ in 0..n_count {
+    let max_passes = n_count.min(256);
+    for _ in 0..max_passes {
         let mut changed = false;
         for edge in scene.edges() {
-            let src_layer = *layer_of.get(&edge.source_node).unwrap_or(&0);
-            let dst_layer = *layer_of.get(&edge.target_node).unwrap_or(&0);
-            if dst_layer <= src_layer && edge.source_node != edge.target_node {
-                layer_of.insert(edge.target_node, (src_layer + 1).min(n_count));
+            if edge.source_node == edge.target_node {
+                continue;
+            }
+            let (Some(&src_layer), Some(&dst_layer)) = (
+                layer_of.get(&edge.source_node),
+                layer_of.get(&edge.target_node),
+            ) else {
+                continue;
+            };
+            let next_layer = (src_layer + 1).min(n_count);
+            if next_layer > dst_layer {
+                layer_of.insert(edge.target_node, next_layer);
                 changed = true;
             }
         }
@@ -102,30 +111,48 @@ pub fn compute_force_directed_layout(
     ideal_distance: f32,
 ) -> Vec<(NodeId, Point, Point)> {
     let nodes = scene.nodes();
-    if nodes.is_empty() {
+    let n = nodes.len();
+    if n == 0 {
         return Vec::new();
     }
-    let k = ideal_distance.max(80.0);
+    if n > 2_500 {
+        let cols = (n as f32).sqrt().ceil().max(1.0) as usize;
+        return compute_grid_layout(scene, cols, Point::ZERO, 60.0, 60.0);
+    }
+    let sanitized_ideal = if ideal_distance.is_finite() {
+        ideal_distance
+    } else {
+        160.0
+    };
+    let k = sanitized_ideal.max(80.0);
     let mut positions: Vec<Point> = nodes
         .iter()
         .enumerate()
-        .map(|(i, n)| {
-            Point::new(
-                n.bounds.x + (i % 5) as f32 * 5.0,
-                n.bounds.y + (i / 5) as f32 * 5.0,
-            )
+        .map(|(i, node)| {
+            let bx = if node.bounds.x.is_finite() {
+                node.bounds.x
+            } else {
+                0.0
+            };
+            let by = if node.bounds.y.is_finite() {
+                node.bounds.y
+            } else {
+                0.0
+            };
+            Point::new(bx + (i % 5) as f32 * 5.0, by + (i / 5) as f32 * 5.0)
         })
         .collect();
     let id_to_idx: HashMap<NodeId, usize> =
-        nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+        nodes.iter().enumerate().map(|(i, node)| (node.id, i)).collect();
 
-    for iter in 0..iterations.max(1) {
-        let temp = k * (1.0 - iter as f32 / (iterations.max(1) as f32 + 1.0));
-        let mut disp = vec![Point::ZERO; nodes.len()];
+    let max_iters = (2_000_000usize / n.saturating_mul(n).max(1)).clamp(1, iterations.clamp(1, 120));
+    for iter in 0..max_iters {
+        let temp = k * (1.0 - iter as f32 / (max_iters as f32 + 1.0));
+        let mut disp = vec![Point::ZERO; n];
 
         // Repulsive forces between all node pairs
-        for i in 0..nodes.len() {
-            for j in (i + 1)..nodes.len() {
+        for i in 0..n {
+            for j in (i + 1)..n {
                 let dx = positions[i].x - positions[j].x;
                 let dy = positions[i].y - positions[j].y;
                 let dist = (dx * dx + dy * dy).sqrt().max(1.0);
@@ -188,9 +215,14 @@ pub struct LayoutTransition {
 
 impl LayoutTransition {
     pub fn new(moves: Vec<(NodeId, Point, Point)>, duration_seconds: f32) -> Self {
+        let duration = if duration_seconds.is_finite() && duration_seconds > 0.0 {
+            duration_seconds.max(0.05)
+        } else {
+            0.05
+        };
         Self {
             moves,
-            duration_seconds: duration_seconds.max(0.05),
+            duration_seconds: duration,
             elapsed_seconds: 0.0,
         }
     }
@@ -203,7 +235,12 @@ impl LayoutTransition {
     }
 
     pub fn step(&mut self, dt_seconds: f32, scene: &mut SceneGraph) -> bool {
-        self.elapsed_seconds = (self.elapsed_seconds + dt_seconds).min(self.duration_seconds);
+        let dt = if dt_seconds.is_finite() && dt_seconds > 0.0 {
+            dt_seconds
+        } else {
+            0.0
+        };
+        self.elapsed_seconds = (self.elapsed_seconds + dt).min(self.duration_seconds);
         let alpha = self.spring_progress();
         for &(id, from, to) in &self.moves {
             let pos = from.lerp(to, alpha);
@@ -437,5 +474,48 @@ mod tests {
 
         let force_moves = compute_force_directed_layout(&scene, 15, 160.0);
         assert_eq!(force_moves.len(), 3);
+    }
+
+    #[test]
+    fn cyclic_hierarchical_and_nan_force_layouts_terminate_cleanly() {
+        let mut scene = SceneGraph::new();
+        scene.insert_node(Node::new_react_flow_card(
+            1,
+            "A",
+            Rect::new(f32::NAN, 0.0, 100.0, 50.0),
+        ));
+        scene.insert_node(Node::new_react_flow_card(
+            2,
+            "B",
+            Rect::new(100.0, f32::INFINITY, 100.0, 50.0),
+        ));
+        scene.insert_node(Node::new_react_flow_card(
+            3,
+            "C",
+            Rect::new(200.0, 50.0, 100.0, 50.0),
+        ));
+        // Cycle 1 -> 2 -> 3 -> 1 plus self-edge and dangling edge
+        scene.insert_edge(Edge::new_bezier(10, 1, 2));
+        scene.insert_edge(Edge::new_bezier(11, 2, 3));
+        scene.insert_edge(Edge::new_bezier(12, 3, 1));
+        scene.insert_edge(Edge::new_bezier(13, 1, 1));
+        scene.insert_edge(Edge::new_bezier(14, 1, 999));
+
+        let hier_moves = compute_hierarchical_layout(&scene, Point::ZERO, 80.0, 60.0);
+        assert_eq!(hier_moves.len(), 3);
+        for &(_, _, to) in &hier_moves {
+            assert!(to.x.is_finite() && to.y.is_finite());
+        }
+
+        let force_moves = compute_force_directed_layout(&scene, 50, f32::NAN);
+        assert_eq!(force_moves.len(), 3);
+        for &(_, _, to) in &force_moves {
+            assert!(to.x.is_finite() && to.y.is_finite());
+        }
+
+        let mut transition = LayoutTransition::new(force_moves, f32::NAN);
+        assert!(!transition.step(f32::NAN, &mut scene));
+        assert!(!transition.step(-1.0, &mut scene));
+        assert!(transition.step(1.0, &mut scene));
     }
 }

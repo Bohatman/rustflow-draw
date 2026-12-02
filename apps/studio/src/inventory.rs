@@ -152,7 +152,9 @@ impl InventoryState {
             let base = self.server_base.clone();
             let events = Arc::clone(&self.events);
             std::thread::spawn(move || {
-                use std::io::{Read, Write};
+                use std::io::{ErrorKind, Read, Write};
+                use std::time::{Duration, Instant};
+
                 let Ok(listener) = std::net::TcpListener::bind("127.0.0.1:0") else {
                     push_event(
                         &events,
@@ -163,30 +165,66 @@ impl InventoryState {
                 };
                 let Ok(addr) = listener.local_addr() else { return };
                 let login_url = format!("{base}/api/auth/google/login?native_port={}", addr.port());
-                open_browser_url(&login_url);
-                let _ = listener.set_nonblocking(false);
-                if let Ok((mut stream, _)) = listener.accept() {
-                    let mut buf = [0u8; 4096];
-                    if let Ok(n) = stream.read(&mut buf) {
-                        let req_str = String::from_utf8_lossy(&buf[..n]);
-                        if let Some(first_line) = req_str.lines().next() {
+                if !open_browser_url(&login_url) {
+                    push_event(
+                        &events,
+                        InventoryEvent::Error("Refused to open invalid OAuth login URL".into()),
+                    );
+                    ctx.request_repaint();
+                    return;
+                }
+                let _ = listener.set_nonblocking(true);
+                let deadline = Instant::now() + Duration::from_secs(120);
+                while Instant::now() < deadline {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            let _ = stream.set_nonblocking(false);
+                            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                            let mut buf = [0u8; 4096];
+                            let n = match stream.read(&mut buf) {
+                                Ok(n) if n > 0 => n,
+                                _ => continue,
+                            };
+                            let req_str = String::from_utf8_lossy(&buf[..n]);
+                            let first_line = req_str.lines().next().unwrap_or("");
+                            if !first_line.starts_with("GET /callback?") {
+                                let not_found = "HTTP/1.1 404 Not Found\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'none'\r\nConnection: close\r\n\r\n";
+                                let _ = stream.write_all(not_found.as_bytes());
+                                continue;
+                            }
+                            let mut valid_token: Option<String> = None;
                             if let Some(path) = first_line.split_whitespace().nth(1) {
                                 if let Some(q) = path.split('?').nth(1) {
                                     for pair in q.split('&') {
                                         if let Some(tok) = pair.strip_prefix("token=") {
-                                            push_event(
-                                                &events,
-                                                InventoryEvent::NativeTokenReceived(tok.to_string()),
-                                            );
+                                            if (16..=256).contains(&tok.len())
+                                                && tok.bytes().all(|b| {
+                                                    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+                                                })
+                                            {
+                                                valid_token = Some(tok.to_string());
+                                                break;
+                                            }
                                         }
                                     }
                                 }
                             }
+                            if let Some(tok) = valid_token {
+                                push_event(&events, InventoryEvent::NativeTokenReceived(tok));
+                                let html = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nConnection: close\r\n\r\n<html><body style='font-family:sans-serif;padding:28px'><h2>Signed in to Bohat Draw.io!</h2><p>You can close this tab and return to the desktop app.</p></body></html>";
+                                let _ = stream.write_all(html.as_bytes());
+                                ctx.request_repaint();
+                                break;
+                            } else {
+                                let bad = "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nConnection: close\r\n\r\nInvalid callback token";
+                                let _ = stream.write_all(bad.as_bytes());
+                            }
                         }
+                        Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(50));
+                        }
+                        Err(_) => break,
                     }
-                    let html = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body style='font-family:sans-serif;padding:28px'><h2>Signed in to Bohat Draw.io!</h2><p>You can close this tab and return to the desktop app.</p></body></html>";
-                    let _ = stream.write_all(html.as_bytes());
-                    ctx.request_repaint();
                 }
             });
         }
@@ -503,15 +541,44 @@ fn push_event(events: &Arc<Mutex<Vec<InventoryEvent>>>, ev: InventoryEvent) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn open_browser_url(url: &str) {
+fn is_safe_browser_url(url: &str) -> bool {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return false;
+    }
+    !url.chars().any(|c| {
+        c.is_control()
+            || c.is_whitespace()
+            || matches!(c, '"' | '\'' | '|' | '^' | '`' | '$')
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn open_browser_url(url: &str) -> bool {
+    if !is_safe_browser_url(url) {
+        return false;
+    }
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(url).spawn();
     #[cfg(target_os = "linux")]
     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
     #[cfg(target_os = "windows")]
-    let _ = std::process::Command::new("cmd")
-        .args(["/C", "start", "", url])
+    let _ = std::process::Command::new("rundll32.exe")
+        .args(["url.dll,FileProtocolHandler", url])
         .spawn();
+    true
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn shared_http_client() -> &'static reqwest::blocking::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::blocking::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(5))
+            .timeout(std::time::Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap_or_else(|_| reqwest::blocking::Client::new())
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -524,7 +591,9 @@ fn spawn_http_json(
     on_done: impl FnOnce(Result<String, String>) + Send + 'static,
 ) {
     std::thread::spawn(move || {
-        let client = reqwest::blocking::Client::new();
+        use std::io::Read;
+        const MAX_RESP_BYTES: u64 = 16 * 1024 * 1024;
+        let client = shared_http_client();
         let mut req = match method {
             "POST" => client.post(&url),
             "PATCH" => client.patch(&url),
@@ -542,11 +611,20 @@ fn spawn_http_json(
         let res = match req.send() {
             Ok(resp) => {
                 let status = resp.status();
-                let text = resp.text().unwrap_or_default();
-                if status.is_success() {
-                    Ok(text)
-                } else {
-                    Err(format_http_error(status.as_u16(), &text))
+                let mut buf = Vec::new();
+                match resp.take(MAX_RESP_BYTES + 1).read_to_end(&mut buf) {
+                    Ok(_) if (buf.len() as u64) > MAX_RESP_BYTES => {
+                        Err("Response exceeds 16 MiB limit".to_string())
+                    }
+                    Ok(_) => {
+                        let text = String::from_utf8_lossy(&buf).into_owned();
+                        if status.is_success() {
+                            Ok(text)
+                        } else {
+                            Err(format_http_error(status.as_u16(), &text))
+                        }
+                    }
+                    Err(e) => Err(format!("Response read error: {e}")),
                 }
             }
             Err(e) => Err(format!("Network error: {e}")),

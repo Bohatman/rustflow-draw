@@ -1,19 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [ -f /home/bohat/projects/rustflow-draw/.env ]; then
-  set -a
-  source /home/bohat/projects/rustflow-draw/.env
-  set +a
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [[ -f "${ROOT_DIR}/.env" ]]; then
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%$'\r'}"
+    [[ -z "${line}" || "${line}" =~ ^[[:space:]]*# ]] && continue
+    if [[ "${line}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+      key="${line%%=*}"
+      val="${line#*=}"
+      if [[ "${val}" =~ ^\"(.*)\"$ ]]; then
+        val="${BASH_REMATCH[1]}"
+      elif [[ "${val}" =~ ^\'(.*)\'$ ]]; then
+        val="${BASH_REMATCH[1]}"
+      fi
+      export "${key}=${val}"
+    fi
+  done < "${ROOT_DIR}/.env"
 fi
 
 export PORT="${PORT:-6129}"
-export BOHAT_STATIC_DIR="${BOHAT_STATIC_DIR:-/home/bohat/projects/rustflow-draw/apps/studio/dist}"
+export BOHAT_STATIC_DIR="${BOHAT_STATIC_DIR:-${ROOT_DIR}/apps/studio/dist}"
 
-BIN="/home/bohat/projects/rustflow-draw/target/release/bohat-draw"
-if [ ! -x "$BIN" ]; then
+BIN="${ROOT_DIR}/target/release/bohat-draw"
+if [[ ! -x "${BIN}" ]]; then
   echo "Building 100% Rust release binary..." >&2
-  cargo build --release -p rustflow-studio --manifest-path /home/bohat/projects/rustflow-draw/Cargo.toml
+  cargo build --release --offline --locked -p rustflow-studio --manifest-path "${ROOT_DIR}/Cargo.toml"
 fi
 
-exec "$BIN" --server
+exec "${BIN}" --server

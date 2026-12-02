@@ -31,12 +31,20 @@ impl std::fmt::Display for FormatError {
 impl std::error::Error for FormatError {}
 
 fn escape_xml(input: &str) -> String {
-    input
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            '\t' | '\n' | '\r' => out.push(ch),
+            c if (c as u32) < 0x20 || c == '\u{FFFE}' || c == '\u{FFFF}' => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn unescape_xml(input: &str) -> String {
@@ -49,19 +57,264 @@ fn unescape_xml(input: &str) -> String {
 }
 
 fn escape_json(input: &str) -> String {
-    input
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn unescape_json(input: &str) -> String {
-    input
-        .replace("\\n", "\n")
-        .replace("\\r", "\r")
-        .replace("\\\"", "\"")
-        .replace("\\\\", "\\")
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some('/') => out.push('/'),
+                Some('u') => {
+                    let mut hex = String::with_capacity(4);
+                    for _ in 0..4 {
+                        if let Some(h) = chars.next() {
+                            hex.push(h);
+                        }
+                    }
+                    if hex.len() == 4 {
+                        if let Ok(code) = u32::from_str_radix(&hex, 16) {
+                            if let Some(decoded) = char::from_u32(code) {
+                                out.push(decoded);
+                                continue;
+                            }
+                        }
+                    }
+                    out.push_str("\\u");
+                    out.push_str(&hex);
+                }
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+pub const MAX_PAGES: usize = 64;
+pub const MAX_NODES_PER_SCENE: usize = 10_000;
+pub const MAX_EDGES_PER_SCENE: usize = 20_000;
+pub const MAX_WAYPOINTS_PER_EDGE: usize = 256;
+pub const MAX_NODE_SUBITEMS: usize = 128;
+pub const MAX_IMAGE_DATA_BYTES: usize = 8 * 1024 * 1024;
+const MAX_SAFE_NODE_ID: u64 = u64::MAX / 256;
+
+#[inline]
+fn sanitize_f32(v: f32, default: f32, min: f32, max: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(min, max)
+    } else {
+        default
+    }
+}
+
+fn sanitize_color(c: &mut ColorRgba) {
+    c.r = sanitize_f32(c.r, 0.0, 0.0, 1.0);
+    c.g = sanitize_f32(c.g, 0.0, 0.0, 1.0);
+    c.b = sanitize_f32(c.b, 0.0, 0.0, 1.0);
+    c.a = sanitize_f32(c.a, 1.0, 0.0, 1.0);
+}
+
+fn validate_imported_node(node: &Node) -> Result<(), FormatError> {
+    if node.ports.len() > MAX_NODE_SUBITEMS {
+        return Err(FormatError::InvalidJson(format!(
+            "node {} exceeds maximum port count ({MAX_NODE_SUBITEMS})",
+            node.id
+        )));
+    }
+    if node.custom_layers.len() > MAX_NODE_SUBITEMS {
+        return Err(FormatError::InvalidJson(format!(
+            "node {} exceeds maximum custom layer count ({MAX_NODE_SUBITEMS})",
+            node.id
+        )));
+    }
+    if node.tree_items.len() > MAX_NODE_SUBITEMS {
+        return Err(FormatError::InvalidJson(format!(
+            "node {} exceeds maximum tree item count ({MAX_NODE_SUBITEMS})",
+            node.id
+        )));
+    }
+    if node
+        .image_data
+        .as_ref()
+        .is_some_and(|bytes| bytes.len() > MAX_IMAGE_DATA_BYTES)
+    {
+        return Err(FormatError::InvalidJson(format!(
+            "node {} image data exceeds 8 MB limit",
+            node.id
+        )));
+    }
+    Ok(())
+}
+
+fn validate_imported_edge(edge: &Edge) -> Result<(), FormatError> {
+    if edge.waypoints.len() > MAX_WAYPOINTS_PER_EDGE {
+        return Err(FormatError::InvalidJson(format!(
+            "edge {} exceeds maximum waypoint count ({MAX_WAYPOINTS_PER_EDGE})",
+            edge.id
+        )));
+    }
+    Ok(())
+}
+
+pub fn sanitize_imported_node(node: &mut Node) {
+    node.id = node.id.min(MAX_SAFE_NODE_ID);
+    if let Some(pid) = node.parent_id {
+        node.parent_id = Some(pid.min(MAX_SAFE_NODE_ID));
+    }
+    node.bounds.x = sanitize_f32(node.bounds.x, 0.0, -1_000_000.0, 1_000_000.0);
+    node.bounds.y = sanitize_f32(node.bounds.y, 0.0, -1_000_000.0, 1_000_000.0);
+    node.bounds.width = sanitize_f32(node.bounds.width, 140.0, 4.0, 50_000.0);
+    node.bounds.height = sanitize_f32(node.bounds.height, 60.0, 4.0, 50_000.0);
+    node.rotation_deg = sanitize_f32(node.rotation_deg, 0.0, -3600.0, 3600.0);
+    node.z_index = node.z_index.clamp(-1_000_000, 1_000_000);
+
+    sanitize_color(&mut node.style.fill);
+    if let Some(ref mut grad) = node.style.gradient_to {
+        sanitize_color(grad);
+    }
+    sanitize_color(&mut node.style.stroke);
+    if let Some(ref mut hf) = node.style.header_fill {
+        sanitize_color(hf);
+    }
+    node.style.stroke_width = sanitize_f32(node.style.stroke_width, 1.5, 0.0, 64.0);
+    node.style.opacity = sanitize_f32(node.style.opacity, 1.0, 0.0, 1.0);
+    node.style.corner_radius = sanitize_f32(node.style.corner_radius, 8.0, 0.0, 500.0);
+    node.style.shadow_blur = sanitize_f32(node.style.shadow_blur, 0.0, 0.0, 128.0);
+    node.style.shadow_elevation = sanitize_f32(node.style.shadow_elevation, 0.0, 0.0, 128.0);
+    node.style.depth_25d = sanitize_f32(node.style.depth_25d, 0.0, 0.0, 500.0);
+    node.style.elevation_z = sanitize_f32(node.style.elevation_z, 0.0, -10_000.0, 10_000.0);
+    node.style.height_3d = sanitize_f32(node.style.height_3d, 0.0, 0.0, 5_000.0);
+
+    node.text_style.font_size = sanitize_f32(node.text_style.font_size, 14.0, 6.0, 256.0);
+    node.text_style.padding = sanitize_f32(node.text_style.padding, 12.0, 0.0, 256.0);
+    sanitize_color(&mut node.text_style.color);
+
+    if let ShapeKind::CustomSvg { view_box, .. } = &mut node.shape {
+        view_box.x = sanitize_f32(view_box.x, 0.0, -100_000.0, 100_000.0);
+        view_box.y = sanitize_f32(view_box.y, 0.0, -100_000.0, 100_000.0);
+        view_box.width = sanitize_f32(view_box.width, 100.0, 1.0, 50_000.0);
+        view_box.height = sanitize_f32(view_box.height, 100.0, 1.0, 50_000.0);
+    }
+
+    for port in &mut node.ports {
+        port.offset = sanitize_f32(port.offset, 0.5, 0.0, 1.0);
+    }
+    for layer in &mut node.custom_layers {
+        layer.x = sanitize_f32(layer.x, 0.0, -10.0, 10.0);
+        layer.y = sanitize_f32(layer.y, 0.0, -10.0, 10.0);
+        layer.w = sanitize_f32(layer.w, 1.0, 0.01, 10.0);
+        layer.h = sanitize_f32(layer.h, 1.0, 0.01, 10.0);
+        sanitize_color(&mut layer.fill);
+        sanitize_color(&mut layer.stroke);
+    }
+
+    if node.ports.is_empty() {
+        node.rebuild_ports();
+    }
+}
+
+pub fn sanitize_imported_edge(edge: &mut Edge) {
+    edge.id = edge.id.min(MAX_SAFE_NODE_ID);
+    edge.source_node = edge.source_node.min(MAX_SAFE_NODE_ID);
+    edge.target_node = edge.target_node.min(MAX_SAFE_NODE_ID);
+    edge.z_index = edge.z_index.clamp(-1_000_000, 1_000_000);
+    sanitize_color(&mut edge.stroke);
+    edge.stroke_width = sanitize_f32(edge.stroke_width, 2.0, 0.0, 64.0);
+
+    edge.label_style.font_size = sanitize_f32(edge.label_style.font_size, 11.5, 6.0, 256.0);
+    sanitize_color(&mut edge.label_style.text_color);
+    sanitize_color(&mut edge.label_style.bg_color);
+    edge.label_style.position = sanitize_f32(edge.label_style.position, 0.5, 0.0, 1.0);
+    edge.label_style.offset_y = sanitize_f32(edge.label_style.offset_y, 0.0, -500.0, 500.0);
+
+    for wp in &mut edge.waypoints {
+        wp.x = sanitize_f32(wp.x, 0.0, -1_000_000.0, 1_000_000.0);
+        wp.y = sanitize_f32(wp.y, 0.0, -1_000_000.0, 1_000_000.0);
+    }
+
+    match &mut edge.animation {
+        EdgeAnimation::None => {}
+        EdgeAnimation::MarchingAnts {
+            speed,
+            dash_length,
+            gap_length,
+            ..
+        } => {
+            *speed = sanitize_f32(*speed, 24.0, 0.0, 1000.0);
+            *dash_length = sanitize_f32(*dash_length, 8.0, 1.0, 500.0);
+            *gap_length = sanitize_f32(*gap_length, 6.0, 1.0, 500.0);
+        }
+        EdgeAnimation::PulseParticles {
+            speed,
+            particle_count,
+            radius,
+            color,
+        } => {
+            *speed = sanitize_f32(*speed, 0.5, 0.0, 1000.0);
+            *particle_count = (*particle_count).clamp(1, 32);
+            *radius = sanitize_f32(*radius, 4.0, 1.0, 32.0);
+            sanitize_color(color);
+        }
+        EdgeAnimation::DataPackets {
+            speed,
+            packet_count,
+            color,
+        } => {
+            *speed = sanitize_f32(*speed, 55.0, 0.0, 1000.0);
+            *packet_count = (*packet_count).clamp(1, 32);
+            sanitize_color(color);
+        }
+        EdgeAnimation::NeonBeam {
+            speed,
+            beam_length,
+            color,
+        } => {
+            *speed = sanitize_f32(*speed, 75.0, 0.0, 1000.0);
+            *beam_length = sanitize_f32(*beam_length, 0.22, 0.01, 1.0);
+            sanitize_color(color);
+        }
+        EdgeAnimation::ErrorPacket {
+            speed,
+            packet_count,
+        } => {
+            *speed = sanitize_f32(*speed, 55.0, 0.0, 1000.0);
+            *packet_count = (*packet_count).clamp(1, 32);
+        }
+        EdgeAnimation::WarningIssue {
+            speed,
+            packet_count,
+        } => {
+            *speed = sanitize_f32(*speed, 42.0, 0.0, 1000.0);
+            *packet_count = (*packet_count).clamp(1, 32);
+        }
+    }
 }
 
 /// Export a `SceneGraph` into the versioned native JSON format preserving animations.
@@ -154,15 +407,19 @@ pub fn export_native_json(scene: &SceneGraph) -> String {
 fn extract_json_str_field(line: &str, key: &str) -> Option<String> {
     let pattern = format!("\"{key}\":");
     let start = line.find(&pattern)? + pattern.len();
-    let rest = line[start..].trim_start();
+    let rest = line.get(start..)?.trim_start();
     let rest = rest.strip_prefix('"')?;
-    let mut end = 0;
-    let bytes = rest.as_bytes();
-    while end < bytes.len() {
-        if bytes[end] == b'"' && (end == 0 || bytes[end - 1] != b'\\') {
-            return Some(unescape_json(&rest[..end]));
+    let mut escaped = false;
+    for (idx, ch) in rest.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
         }
-        end += 1;
+        if ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            return Some(unescape_json(&rest[..idx]));
+        }
     }
     None
 }
@@ -170,11 +427,11 @@ fn extract_json_str_field(line: &str, key: &str) -> Option<String> {
 fn extract_json_num_field(line: &str, key: &str) -> Option<f64> {
     let pattern = format!("\"{key}\":");
     let start = line.find(&pattern)? + pattern.len();
-    let rest = &line[start..];
+    let rest = line.get(start..)?;
     let end = rest
         .find(|c: char| c == ',' || c == '}' || c.is_whitespace())
         .unwrap_or(rest.len());
-    rest[..end].trim().parse::<f64>().ok()
+    rest.get(..end)?.trim().parse::<f64>().ok()
 }
 
 const MAX_IMPORT_BYTES: usize = 16 * 1024 * 1024;
@@ -202,12 +459,21 @@ pub fn import_native_json(json: &str) -> Result<SceneGraph, FormatError> {
     }
 
     let mut scene = SceneGraph::new();
+    let mut node_count = 0usize;
+    let mut edge_count = 0usize;
     for line in trimmed.lines() {
         let l = line.trim();
         if l.starts_with("{\"id\":") && l.contains("\"title\":") {
-            let id = extract_json_num_field(l, "id")
-                .ok_or_else(|| FormatError::InvalidJson("missing node id".into()))?
-                as u64;
+            node_count += 1;
+            if node_count > MAX_NODES_PER_SCENE {
+                return Err(FormatError::InvalidJson(format!(
+                    "node count exceeds limit ({MAX_NODES_PER_SCENE})"
+                )));
+            }
+            let id_raw = extract_json_num_field(l, "id")
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .ok_or_else(|| FormatError::InvalidJson("missing node id".into()))?;
+            let id = (id_raw as u64).min(MAX_SAFE_NODE_ID);
             let title = extract_json_str_field(l, "title").unwrap_or_default();
             let body = extract_json_str_field(l, "body").unwrap_or_default();
             let x = extract_json_num_field(l, "x").unwrap_or(0.0) as f32;
@@ -221,17 +487,31 @@ pub fn import_native_json(json: &str) -> Result<SceneGraph, FormatError> {
             node.body = body;
             node.rotation_deg = rotation;
             node.z_index = z_index;
+            validate_imported_node(&node)?;
+            sanitize_imported_node(&mut node);
             scene.insert_node(node);
         } else if l.starts_with("{\"id\":") && l.contains("\"source\":") {
-            let id = extract_json_num_field(l, "id")
+            edge_count += 1;
+            if edge_count > MAX_EDGES_PER_SCENE {
+                return Err(FormatError::InvalidJson(format!(
+                    "edge count exceeds limit ({MAX_EDGES_PER_SCENE})"
+                )));
+            }
+            let id = (extract_json_num_field(l, "id")
+                .filter(|v| v.is_finite() && *v >= 0.0)
                 .ok_or_else(|| FormatError::InvalidJson("missing edge id".into()))?
-                as u64;
-            let source = extract_json_num_field(l, "source")
+                as u64)
+                .min(MAX_SAFE_NODE_ID);
+            let source = (extract_json_num_field(l, "source")
+                .filter(|v| v.is_finite() && *v >= 0.0)
                 .ok_or_else(|| FormatError::InvalidJson("missing edge source".into()))?
-                as u64;
-            let target = extract_json_num_field(l, "target")
+                as u64)
+                .min(MAX_SAFE_NODE_ID);
+            let target = (extract_json_num_field(l, "target")
+                .filter(|v| v.is_finite() && *v >= 0.0)
                 .ok_or_else(|| FormatError::InvalidJson("missing edge target".into()))?
-                as u64;
+                as u64)
+                .min(MAX_SAFE_NODE_ID);
             let label = extract_json_str_field(l, "label").unwrap_or_default();
             let kind_str = extract_json_str_field(l, "kind").unwrap_or_else(|| "bezier".into());
             let anim_str = extract_json_str_field(l, "animation").unwrap_or_else(|| "none".into());
@@ -245,6 +525,8 @@ pub fn import_native_json(json: &str) -> Result<SceneGraph, FormatError> {
                 _ => EdgeKind::Bezier,
             };
             edge.animation = parse_anim_token(&anim_str);
+            validate_imported_edge(&edge)?;
+            sanitize_imported_edge(&mut edge);
             scene.insert_edge(edge);
         }
     }
@@ -306,13 +588,19 @@ pub fn export_drawio_xml(scene: &SceneGraph, diagram_name: &str) -> String {
     xml.push_str("        <mxCell id=\"1\" parent=\"0\"/>\n");
 
     for n in scene.nodes() {
+        let font_size = sanitize_f32(n.text_style.font_size, 14.0, 6.0, 256.0);
+        let rotation = sanitize_f32(n.rotation_deg, 0.0, -3600.0, 3600.0);
+        let gx = sanitize_f32(n.bounds.x, 0.0, -1_000_000.0, 1_000_000.0);
+        let gy = sanitize_f32(n.bounds.y, 0.0, -1_000_000.0, 1_000_000.0);
+        let gw = sanitize_f32(n.bounds.width, 140.0, 4.0, 50_000.0);
+        let gh = sanitize_f32(n.bounds.height, 60.0, 4.0, 50_000.0);
         let style = format!(
-            "rounded=1;whiteSpace=wrap;html=1;fillColor={};strokeColor={};fontColor={};fontSize={:.0};rotation={:.1};",
+            "rounded=1;whiteSpace=wrap;html=0;fillColor={};strokeColor={};fontColor={};fontSize={:.0};rotation={:.1};",
             n.style.fill.to_css_hex(),
             n.style.stroke.to_css_hex(),
             n.text_style.color.to_css_hex(),
-            n.text_style.font_size,
-            n.rotation_deg
+            font_size,
+            rotation
         );
         xml.push_str(&format!(
             "        <mxCell id=\"node-{}\" value=\"{}\" style=\"{}\" vertex=\"1\" parent=\"1\">\n",
@@ -322,7 +610,7 @@ pub fn export_drawio_xml(scene: &SceneGraph, diagram_name: &str) -> String {
         ));
         xml.push_str(&format!(
             "          <mxGeometry x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" as=\"geometry\"/>\n",
-            n.bounds.x, n.bounds.y, n.bounds.width, n.bounds.height
+            gx, gy, gw, gh
         ));
         xml.push_str("        </mxCell>\n");
     }
@@ -335,37 +623,64 @@ pub fn export_drawio_xml(scene: &SceneGraph, diagram_name: &str) -> String {
                 dash_length,
                 gap_length,
                 reverse,
-            } => format!("ants:{speed:.2}:{dash_length:.2}:{gap_length:.2}:{reverse}"),
+            } => format!(
+                "ants:{:.2}:{:.2}:{:.2}:{reverse}",
+                sanitize_f32(speed, 24.0, 0.0, 1000.0),
+                sanitize_f32(dash_length, 8.0, 1.0, 500.0),
+                sanitize_f32(gap_length, 6.0, 1.0, 500.0)
+            ),
             EdgeAnimation::PulseParticles {
                 speed,
                 particle_count,
                 radius,
                 ..
-            } => format!("pulse:{speed:.2}:{particle_count}:{radius:.2}"),
+            } => format!(
+                "pulse:{:.2}:{}:{:.2}",
+                sanitize_f32(speed, 0.5, 0.0, 1000.0),
+                particle_count.clamp(1, 32),
+                sanitize_f32(radius, 4.0, 1.0, 32.0)
+            ),
             EdgeAnimation::DataPackets {
                 speed,
                 packet_count,
                 ..
-            } => format!("packets:{speed:.2}:{packet_count}"),
+            } => format!(
+                "packets:{:.2}:{}",
+                sanitize_f32(speed, 55.0, 0.0, 1000.0),
+                packet_count.clamp(1, 32)
+            ),
             EdgeAnimation::NeonBeam {
                 speed,
                 beam_length,
                 ..
-            } => format!("beam:{speed:.2}:{beam_length:.2}"),
+            } => format!(
+                "beam:{:.2}:{:.2}",
+                sanitize_f32(speed, 75.0, 0.0, 1000.0),
+                sanitize_f32(beam_length, 0.22, 0.01, 1.0)
+            ),
             EdgeAnimation::ErrorPacket {
                 speed,
                 packet_count,
-            } => format!("error:{speed:.2}:{packet_count}"),
+            } => format!(
+                "error:{:.2}:{}",
+                sanitize_f32(speed, 55.0, 0.0, 1000.0),
+                packet_count.clamp(1, 32)
+            ),
             EdgeAnimation::WarningIssue {
                 speed,
                 packet_count,
-            } => format!("issue:{speed:.2}:{packet_count}"),
+            } => format!(
+                "issue:{:.2}:{}",
+                sanitize_f32(speed, 42.0, 0.0, 1000.0),
+                packet_count.clamp(1, 32)
+            ),
         };
+        let edge_font_size = sanitize_f32(e.label_style.font_size, 11.5, 6.0, 256.0);
         let style = format!(
-            "curved=1;endArrow=classic;html=1;strokeColor={};fontColor={};fontSize={:.0};rfdAnim={};",
+            "curved=1;endArrow=classic;html=0;strokeColor={};fontColor={};fontSize={:.0};rfdAnim={};",
             e.stroke.to_css_hex(),
             e.label_style.text_color.to_css_hex(),
-            e.label_style.font_size,
+            edge_font_size,
             anim_tag
         );
         xml.push_str(&format!(
@@ -390,9 +705,9 @@ pub fn export_drawio_xml(scene: &SceneGraph, diagram_name: &str) -> String {
 fn extract_xml_attr(tag: &str, attr: &str) -> Option<String> {
     let pattern = format!("{attr}=\"");
     let start = tag.find(&pattern)? + pattern.len();
-    let rest = &tag[start..];
+    let rest = tag.get(start..)?;
     let end = rest.find('"')?;
-    Some(unescape_xml(&rest[..end]))
+    Some(unescape_xml(rest.get(..end)?))
 }
 
 fn parse_cell_id(raw: &str) -> Option<u64> {
@@ -405,7 +720,7 @@ fn parse_cell_id(raw: &str) -> Option<u64> {
 
 fn parse_css_hex(hex: &str) -> Option<ColorRgba> {
     let clean = hex.trim().trim_start_matches('#');
-    if clean.len() != 6 {
+    if clean.len() != 6 || !clean.is_ascii() {
         return None;
     }
     let r = u8::from_str_radix(&clean[0..2], 16).ok()? as f32 / 255.0;
@@ -482,14 +797,39 @@ pub fn import_drawio_xml(xml: &str) -> Result<SceneGraph, FormatError> {
 
     let mut scene = SceneGraph::new();
     let mut id_map: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+    let mut used_ids: std::collections::HashSet<u64> = std::collections::HashSet::new();
     let lines: Vec<&str> = xml.lines().map(str::trim).collect();
+    let mut node_count = 0usize;
+    let mut edge_count = 0usize;
     let mut i = 0;
+
+    let mut resolve_unique_id = |scene: &mut SceneGraph, raw: &str| -> u64 {
+        if let Some(parsed) = parse_cell_id(raw) {
+            let safe = parsed.min(MAX_SAFE_NODE_ID);
+            if safe > 0 && used_ids.insert(safe) {
+                return safe;
+            }
+        }
+        loop {
+            let cand = scene.allocate_id().min(MAX_SAFE_NODE_ID);
+            if used_ids.insert(cand) {
+                return cand;
+            }
+        }
+    };
+
     while i < lines.len() {
         let line = lines[i];
         if line.starts_with("<mxCell ") && line.contains("vertex=\"1\"") {
+            node_count += 1;
+            if node_count > MAX_NODES_PER_SCENE {
+                return Err(FormatError::InvalidDrawioXml(format!(
+                    "vertex count exceeds limit ({MAX_NODES_PER_SCENE})"
+                )));
+            }
             let id_str = extract_xml_attr(line, "id")
                 .ok_or_else(|| FormatError::InvalidDrawioXml("vertex missing id".into()))?;
-            let id = parse_cell_id(&id_str).unwrap_or_else(|| scene.allocate_id());
+            let id = resolve_unique_id(&mut scene, &id_str);
             id_map.insert(id_str, id);
             let value = extract_xml_attr(line, "value").unwrap_or_default();
             let style = extract_xml_attr(line, "style").unwrap_or_default();
@@ -525,11 +865,19 @@ pub fn import_drawio_xml(xml: &str) -> Result<SceneGraph, FormatError> {
                     node.style.stroke = c;
                 }
             }
+            validate_imported_node(&node)?;
+            sanitize_imported_node(&mut node);
             scene.insert_node(node);
         } else if line.starts_with("<mxCell ") && line.contains("edge=\"1\"") {
+            edge_count += 1;
+            if edge_count > MAX_EDGES_PER_SCENE {
+                return Err(FormatError::InvalidDrawioXml(format!(
+                    "edge count exceeds limit ({MAX_EDGES_PER_SCENE})"
+                )));
+            }
             let id_str = extract_xml_attr(line, "id")
                 .ok_or_else(|| FormatError::InvalidDrawioXml("edge missing id".into()))?;
-            let id = parse_cell_id(&id_str).unwrap_or_else(|| scene.allocate_id());
+            let id = resolve_unique_id(&mut scene, &id_str);
             let source_str = extract_xml_attr(line, "source")
                 .ok_or_else(|| FormatError::InvalidDrawioXml("edge missing source".into()))?;
             let target_str = extract_xml_attr(line, "target")
@@ -552,6 +900,8 @@ pub fn import_drawio_xml(xml: &str) -> Result<SceneGraph, FormatError> {
             if let Some(anim_kv) = style.split(';').find_map(|kv| kv.strip_prefix("rfdAnim=")) {
                 edge.animation = parse_anim_token(anim_kv);
             }
+            validate_imported_edge(&edge)?;
+            sanitize_imported_edge(&mut edge);
             scene.insert_edge(edge);
         }
         i += 1;
@@ -828,15 +1178,21 @@ pub fn export_high_dpi_raster(
 ) -> HeadlessFramebuffer {
     let scale = scale_factor.clamp(1, 4);
     let mut hi_vp = base_viewport.clone();
-    hi_vp.screen_width *= scale as f32;
-    hi_vp.screen_height *= scale as f32;
-    hi_vp.zoom = (hi_vp.zoom * scale as f32).clamp(Viewport::MIN_ZOOM, Viewport::MAX_ZOOM);
-    hi_vp.pan.x *= scale as f32;
-    hi_vp.pan.y *= scale as f32;
+    let base_w = sanitize_f32(hi_vp.screen_width, 640.0, 1.0, 8192.0);
+    let base_h = sanitize_f32(hi_vp.screen_height, 360.0, 1.0, 8192.0);
+    let base_zoom = sanitize_f32(hi_vp.zoom, 1.0, Viewport::MIN_ZOOM, Viewport::MAX_ZOOM);
+    let base_pan_x = sanitize_f32(hi_vp.pan.x, 0.0, -10_000_000.0, 10_000_000.0);
+    let base_pan_y = sanitize_f32(hi_vp.pan.y, 0.0, -10_000_000.0, 10_000_000.0);
+
+    hi_vp.screen_width = (base_w * scale as f32).clamp(1.0, 8192.0);
+    hi_vp.screen_height = (base_h * scale as f32).clamp(1.0, 8192.0);
+    hi_vp.zoom = (base_zoom * scale as f32).clamp(Viewport::MIN_ZOOM, Viewport::MAX_ZOOM);
+    hi_vp.pan.x = (base_pan_x * scale as f32).clamp(-10_000_000.0, 10_000_000.0);
+    hi_vp.pan.y = (base_pan_y * scale as f32).clamp(-10_000_000.0, 10_000_000.0);
 
     let mut fb = HeadlessFramebuffer::new(
-        hi_vp.screen_width.round() as u32,
-        hi_vp.screen_height.round() as u32,
+        (hi_vp.screen_width.round() as u32).clamp(1, 8192),
+        (hi_vp.screen_height.round() as u32).clamp(1, 8192),
         [248, 250, 252, 255],
     );
     fb.render_scene(scene, &hi_vp, 0.0);
@@ -860,6 +1216,25 @@ pub fn export_pdf_document(scene: &SceneGraph) -> Vec<u8> {
     pdf.into_bytes()
 }
 
+fn finite_rect(r: Rect) -> Option<Rect> {
+    if r.x.is_finite()
+        && r.y.is_finite()
+        && r.width.is_finite()
+        && r.height.is_finite()
+        && r.width >= 0.0
+        && r.height >= 0.0
+    {
+        Some(Rect::new(
+            r.x.clamp(-1_000_000.0, 1_000_000.0),
+            r.y.clamp(-1_000_000.0, 1_000_000.0),
+            r.width.clamp(0.0, 50_000.0),
+            r.height.clamp(0.0, 50_000.0),
+        ))
+    } else {
+        None
+    }
+}
+
 /// Compute natural HiDPI export dimensions that preserve the diagram's aspect ratio
 /// so text stays crisp and never gets squashed into tiny fixed-size frames.
 pub fn compute_export_dimensions(
@@ -871,31 +1246,38 @@ pub fn compute_export_dimensions(
     max_w: u32,
     max_h: u32,
 ) -> (u32, u32) {
-    let max_w = max_w.max(1);
-    let max_h = max_h.max(1);
-    let min_w = min_w.min(max_w);
-    let min_h = min_h.min(max_h);
+    let max_w = max_w.clamp(1, 8192);
+    let max_h = max_h.clamp(1, 8192);
+    let min_w = min_w.clamp(1, max_w);
+    let min_h = min_h.clamp(1, max_h);
     let scale = if scale.is_finite() && scale > 0.0 {
-        scale
+        scale.clamp(0.1, 8.0)
     } else {
         1.0
     };
+    let padding = sanitize_f32(padding, 0.0, 0.0, 2000.0);
     let mut bounds: Option<Rect> = None;
     for n in scene.nodes() {
         if !n.visible {
             continue;
         }
+        let Some(nb) = finite_rect(n.bounds) else {
+            continue;
+        };
         bounds = Some(match bounds {
-            Some(acc) => acc.union(&n.bounds),
-            None => n.bounds,
+            Some(acc) => acc.union(&nb),
+            None => nb,
         });
     }
     let Some(rect) = bounds else {
         return (640u32.clamp(min_w, max_w), 400u32.clamp(min_h, max_h));
     };
-    let padded = rect.expand(padding.max(0.0));
+    let padded = rect.expand(padding);
     let mut w = padded.width.max(1.0) * scale;
     let mut h = padded.height.max(1.0) * scale;
+    if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
+        return (640u32.clamp(min_w, max_w), 400u32.clamp(min_h, max_h));
+    }
     if w > max_w as f32 || h > max_h as f32 {
         let down = (max_w as f32 / w).min(max_h as f32 / h);
         w *= down;
@@ -908,27 +1290,40 @@ pub fn compute_export_dimensions(
 }
 
 pub fn compute_fit_viewport(scene: &SceneGraph, width: u32, height: u32, padding: f32) -> Viewport {
-    let mut vp = Viewport::new(width as f32, height as f32);
+    let w = width.clamp(1, 8192);
+    let h = height.clamp(1, 8192);
+    let padding = sanitize_f32(padding, 36.0, 0.0, 2000.0);
+    let mut vp = Viewport::new(w as f32, h as f32);
     let mut bounds: Option<Rect> = None;
     for n in scene.nodes() {
         if !n.visible {
             continue;
         }
+        let Some(nb) = finite_rect(n.bounds) else {
+            continue;
+        };
         bounds = Some(match bounds {
-            Some(acc) => acc.union(&n.bounds),
-            None => n.bounds,
+            Some(acc) => acc.union(&nb),
+            None => nb,
         });
     }
     let Some(rect) = bounds else {
         return vp;
     };
     let padded = rect.expand(padding);
-    let sx = (width as f32 / padded.width.max(1.0)).min(2.0);
-    let sy = (height as f32 / padded.height.max(1.0)).min(2.0);
-    let zoom = sx.min(sy).clamp(Viewport::MIN_ZOOM, Viewport::MAX_ZOOM);
+    let sx = (w as f32 / padded.width.max(1.0)).min(2.0);
+    let sy = (h as f32 / padded.height.max(1.0)).min(2.0);
+    let raw_zoom = sx.min(sy);
+    let zoom = if raw_zoom.is_finite() {
+        raw_zoom.clamp(Viewport::MIN_ZOOM, Viewport::MAX_ZOOM)
+    } else {
+        1.0
+    };
     vp.zoom = zoom;
-    vp.pan.x = (width as f32 - padded.width * zoom) * 0.5 - padded.x * zoom;
-    vp.pan.y = (height as f32 - padded.height * zoom) * 0.5 - padded.y * zoom;
+    let pan_x = (w as f32 - padded.width * zoom) * 0.5 - padded.x * zoom;
+    let pan_y = (h as f32 - padded.height * zoom) * 0.5 - padded.y * zoom;
+    vp.pan.x = if pan_x.is_finite() { pan_x } else { 0.0 };
+    vp.pan.y = if pan_y.is_finite() { pan_y } else { 0.0 };
     vp
 }
 
@@ -970,6 +1365,16 @@ pub fn export_png_bytes_with_camera(
     bg_style: ExportBgStyle,
     camera_3d: Option<rustflow_core::Camera3D>,
 ) -> Result<Vec<u8>, FormatError> {
+    if width == 0 || height == 0 || width > 8192 || height > 8192 {
+        return Err(FormatError::EncodeError(format!(
+            "PNG dimensions {width}x{height} out of allowed range (1..=8192)"
+        )));
+    }
+    let safe_time = if time_seconds.is_finite() {
+        time_seconds
+    } else {
+        0.0
+    };
     let padding = if camera_3d.is_some_and(|c| c.is_active()) {
         72.0
     } else {
@@ -977,8 +1382,11 @@ pub fn export_png_bytes_with_camera(
     };
     let vp = compute_fit_viewport(scene, width, height, padding);
     let mut fb = HeadlessFramebuffer::new(width, height, clear_rgba);
-    fb.render_scene_with_camera(scene, &vp, time_seconds, bg_style, camera_3d);
-    let mut raw = Vec::with_capacity((width * height * 4) as usize);
+    fb.render_scene_with_camera(scene, &vp, safe_time, bg_style, camera_3d);
+    let byte_len = (width as usize)
+        .saturating_mul(height as usize)
+        .saturating_mul(4);
+    let mut raw = Vec::with_capacity(byte_len);
     for px in &fb.pixels {
         raw.extend_from_slice(px);
     }
@@ -1048,7 +1456,13 @@ pub fn export_animated_gif_bytes_with_camera(
     bg_style: ExportBgStyle,
     camera_3d: Option<rustflow_core::Camera3D>,
 ) -> Result<Vec<u8>, FormatError> {
-    let frame_count = frames.clamp(2, 48);
+    let pixel_count = (width as usize).saturating_mul(height as usize);
+    if width == 0 || height == 0 || width > 4096 || height > 4096 || pixel_count > 4_194_304 {
+        return Err(FormatError::EncodeError(format!(
+            "GIF dimensions {width}x{height} out of allowed range (max 4096x4096 and 4M pixels)"
+        )));
+    }
+    let frame_count = frames.clamp(2, 48).min(120);
     let fps_clamped = fps.clamp(4, 24);
     let delay_cs = (100u16 / fps_clamped).max(4);
     let padding = if camera_3d.is_some_and(|c| c.is_active()) {
@@ -1065,7 +1479,7 @@ pub fn export_animated_gif_bytes_with_camera(
             .set_repeat(gif::Repeat::Infinite)
             .map_err(|e| FormatError::EncodeError(format!("GIF repeat error: {e}")))?;
         let mut fb = HeadlessFramebuffer::new(width, height, clear_rgba);
-        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        let mut rgba = Vec::with_capacity(pixel_count.saturating_mul(4));
         for f in 0..frame_count {
             let t = f as f32 / fps_clamped as f32;
             if f > 0 {
@@ -1111,6 +1525,41 @@ struct SerdeDocumentPayload {
     pages: Vec<SerdePagePayload>,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum SerdeImportPayload {
+    Document(SerdeDocumentPayload),
+    Scene(SerdeScenePayload),
+}
+
+fn build_sanitized_scene(nodes: Vec<Node>, edges: Vec<Edge>) -> Result<SceneGraph, FormatError> {
+    if nodes.len() > MAX_NODES_PER_SCENE {
+        return Err(FormatError::InvalidJson(format!(
+            "node count {} exceeds limit ({MAX_NODES_PER_SCENE})",
+            nodes.len()
+        )));
+    }
+    if edges.len() > MAX_EDGES_PER_SCENE {
+        return Err(FormatError::InvalidJson(format!(
+            "edge count {} exceeds limit ({MAX_EDGES_PER_SCENE})",
+            edges.len()
+        )));
+    }
+    let mut scene = SceneGraph::new();
+    for mut node in nodes {
+        validate_imported_node(&node)?;
+        sanitize_imported_node(&mut node);
+        scene.insert_node(node);
+    }
+    for mut edge in edges {
+        validate_imported_edge(&edge)?;
+        sanitize_imported_edge(&mut edge);
+        scene.insert_edge(edge);
+    }
+    scene.normalize_layer_order();
+    Ok(scene)
+}
+
 pub fn export_scene_serde_json(scene: &SceneGraph) -> Result<String, FormatError> {
     let payload = SerdeScenePayload {
         version: NATIVE_FORMAT_VERSION.to_string(),
@@ -1125,34 +1574,27 @@ pub fn import_scene_serde_json(json: &str) -> Result<SceneGraph, FormatError> {
     if json.len() > MAX_IMPORT_BYTES {
         return Err(FormatError::InvalidJson("JSON exceeds 16 MB limit".into()));
     }
-    if let Ok(doc_payload) = serde_json::from_str::<SerdeDocumentPayload>(json) {
-        if !doc_payload.pages.is_empty() {
+    let parsed: SerdeImportPayload = serde_json::from_str(json)
+        .map_err(|e| FormatError::EncodeError(format!("JSON parse error: {e}")))?;
+    match parsed {
+        SerdeImportPayload::Document(mut doc_payload) => {
+            if doc_payload.pages.is_empty() {
+                return Err(FormatError::InvalidJson("document contains no pages".into()));
+            }
+            if doc_payload.pages.len() > MAX_PAGES {
+                return Err(FormatError::InvalidJson(format!(
+                    "page count {} exceeds limit ({MAX_PAGES})",
+                    doc_payload.pages.len()
+                )));
+            }
             let idx = doc_payload
                 .active_page_index
                 .min(doc_payload.pages.len() - 1);
-            let page = &doc_payload.pages[idx];
-            let mut scene = SceneGraph::new();
-            for node in &page.nodes {
-                scene.insert_node(node.clone());
-            }
-            for edge in &page.edges {
-                scene.insert_edge(edge.clone());
-            }
-            scene.normalize_layer_order();
-            return Ok(scene);
+            let page = doc_payload.pages.swap_remove(idx);
+            build_sanitized_scene(page.nodes, page.edges)
         }
+        SerdeImportPayload::Scene(payload) => build_sanitized_scene(payload.nodes, payload.edges),
     }
-    let payload: SerdeScenePayload = serde_json::from_str(json)
-        .map_err(|e| FormatError::EncodeError(format!("JSON parse error: {e}")))?;
-    let mut scene = SceneGraph::new();
-    for node in payload.nodes {
-        scene.insert_node(node);
-    }
-    for edge in payload.edges {
-        scene.insert_edge(edge);
-    }
-    scene.normalize_layer_order();
-    Ok(scene)
 }
 
 pub fn export_document_serde_json(doc: &Document) -> Result<String, FormatError> {
@@ -1188,18 +1630,34 @@ pub fn import_document_serde_json(
     height: f32,
 ) -> Result<Document, FormatError> {
     if json.len() > MAX_IMPORT_BYTES {
-        return Err(FormatError::InvalidJson("Document JSON exceeds 16 MB limit".into()));
+        return Err(FormatError::InvalidJson(
+            "Document JSON exceeds 16 MB limit".into(),
+        ));
     }
-    if let Ok(doc_payload) = serde_json::from_str::<SerdeDocumentPayload>(json) {
-        if !doc_payload.pages.is_empty() {
+    let parsed: SerdeImportPayload = serde_json::from_str(json)
+        .map_err(|e| FormatError::EncodeError(format!("Document JSON parse error: {e}")))?;
+    let safe_w = sanitize_f32(width, 1280.0, 1.0, 8192.0);
+    let safe_h = sanitize_f32(height, 720.0, 1.0, 8192.0);
+    match parsed {
+        SerdeImportPayload::Document(doc_payload) => {
+            if doc_payload.pages.is_empty() {
+                return Err(FormatError::InvalidJson("document contains no pages".into()));
+            }
+            if doc_payload.pages.len() > MAX_PAGES {
+                return Err(FormatError::InvalidJson(format!(
+                    "page count {} exceeds limit ({MAX_PAGES})",
+                    doc_payload.pages.len()
+                )));
+            }
             let title = if doc_payload.title.trim().is_empty() {
                 default_title.to_string()
             } else {
                 doc_payload.title
             };
-            let mut doc = Document::new(title, width, height);
+            let mut doc = Document::new(title, safe_w, safe_h);
             let mut page_ids = Vec::with_capacity(doc_payload.pages.len());
             for (idx, p) in doc_payload.pages.into_iter().enumerate() {
+                let scene = build_sanitized_scene(p.nodes, p.edges)?;
                 let pid = if idx == 0 {
                     let id = doc.active_page_id();
                     doc.rename_page(id, p.name);
@@ -1208,14 +1666,6 @@ pub fn import_document_serde_json(
                     doc.add_page(p.name)
                 };
                 doc.switch_page(pid);
-                let mut scene = SceneGraph::new();
-                for node in p.nodes {
-                    scene.insert_node(node);
-                }
-                for edge in p.edges {
-                    scene.insert_edge(edge);
-                }
-                scene.normalize_layer_order();
                 doc.active_page_mut().scene = scene;
                 page_ids.push(pid);
             }
@@ -1225,13 +1675,40 @@ pub fn import_document_serde_json(
             if let Some(&pid) = page_ids.get(target_idx) {
                 doc.switch_page(pid);
             }
-            return Ok(doc);
+            Ok(doc)
+        }
+        SerdeImportPayload::Scene(payload) => {
+            let scene = build_sanitized_scene(payload.nodes, payload.edges)?;
+            let mut doc = Document::new(default_title, safe_w, safe_h);
+            doc.active_page_mut().scene = scene;
+            Ok(doc)
         }
     }
-    let scene = import_scene_serde_json(json)?;
-    let mut doc = Document::new(default_title, width, height);
-    doc.active_page_mut().scene = scene;
-    Ok(doc)
+}
+
+fn strip_ascii_prefix_ignore_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = s.get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix) {
+        s.get(prefix.len()..)
+    } else {
+        None
+    }
+}
+
+fn sanitize_mermaid_label(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\r' | '\n' | '\t' => out.push(' '),
+            '"' => out.push('\''),
+            '|' => out.push('/'),
+            '[' | '{' => out.push('('),
+            ']' | '}' => out.push(')'),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out.trim().to_string()
 }
 
 fn parse_mermaid_node_token(raw: &str) -> Option<(String, Option<String>, ShapeKind)> {
@@ -1251,9 +1728,14 @@ fn parse_mermaid_node_token(raw: &str) -> Option<(String, Option<String>, ShapeK
     for (open, close, shape) in patterns {
         if let Some(oi) = s.find(open) {
             if s.ends_with(close) && oi + open.len() <= s.len() - close.len() {
-                let id = s[..oi].trim();
-                if !id.is_empty() && id.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') {
-                    let inner = s[oi + open.len()..s.len() - close.len()]
+                let id = s.get(..oi)?.trim();
+                if !id.is_empty()
+                    && id
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+                {
+                    let inner = s
+                        .get(oi + open.len()..s.len() - close.len())?
                         .trim()
                         .trim_matches('"')
                         .trim_matches('\'')
@@ -1263,7 +1745,9 @@ fn parse_mermaid_node_token(raw: &str) -> Option<(String, Option<String>, ShapeK
             }
         }
     }
-    if s.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') {
+    if s.chars()
+        .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+    {
         return Some((s.to_string(), None, ShapeKind::RoundedRect));
     }
     None
@@ -1281,13 +1765,13 @@ fn split_mermaid_edge(line: &str) -> Option<(String, String, String, EdgeArrowSt
     ];
     for &(op, arrow, dashed, thick) in ops {
         if let Some(idx) = line.find(op) {
-            let lhs = line[..idx].trim().to_string();
-            let mut rhs_part = line[idx + op.len()..].trim();
+            let lhs = line.get(..idx)?.trim().to_string();
+            let mut rhs_part = line.get(idx + op.len()..)?.trim();
             let mut label = String::new();
             if let Some(rest) = rhs_part.strip_prefix('|') {
                 if let Some(end_pipe) = rest.find('|') {
-                    label = rest[..end_pipe].trim().to_string();
-                    rhs_part = rest[end_pipe + 1..].trim();
+                    label = rest.get(..end_pipe)?.trim().to_string();
+                    rhs_part = rest.get(end_pipe + 1..)?.trim();
                 }
             }
             if !lhs.is_empty() && !rhs_part.is_empty() {
@@ -1303,11 +1787,11 @@ fn split_mermaid_edge(line: &str) -> Option<(String, String, String, EdgeArrowSt
     ];
     for &(start_tok, end_tok, arrow, dashed, thick) in inline_ops {
         if let Some(s_idx) = line.find(start_tok) {
-            let after = &line[s_idx + start_tok.len()..];
+            let after = line.get(s_idx + start_tok.len()..)?;
             if let Some(e_rel) = after.find(end_tok) {
-                let lhs = line[..s_idx].trim().to_string();
-                let label = after[..e_rel].trim().to_string();
-                let rhs = after[e_rel + end_tok.len()..].trim().to_string();
+                let lhs = line.get(..s_idx)?.trim().to_string();
+                let label = after.get(..e_rel)?.trim().to_string();
+                let rhs = after.get(e_rel + end_tok.len()..)?.trim().to_string();
                 if !lhs.is_empty() && !rhs.is_empty() {
                     return Some((lhs, rhs, label, arrow, dashed, thick));
                 }
@@ -1320,7 +1804,9 @@ fn split_mermaid_edge(line: &str) -> Option<(String, String, String, EdgeArrowSt
 /// Import a Mermaid `flowchart` / `graph` snippet into an auto-laid-out `SceneGraph`.
 pub fn import_mermaid_flowchart(input: &str) -> Result<SceneGraph, FormatError> {
     if input.len() > MAX_IMPORT_BYTES {
-        return Err(FormatError::InvalidJson("Mermaid input exceeds 16 MB limit".into()));
+        return Err(FormatError::InvalidJson(
+            "Mermaid input exceeds 16 MB limit".into(),
+        ));
     }
     use std::collections::{HashMap, VecDeque};
 
@@ -1340,9 +1826,14 @@ pub fn import_mermaid_flowchart(input: &str) -> Result<SceneGraph, FormatError> 
         if line.is_empty() || line.starts_with("%%") {
             continue;
         }
-        let lower = line.to_lowercase();
-        if lower.starts_with("flowchart") || lower.starts_with("graph") {
-            let dir = line.split_whitespace().nth(1).unwrap_or("LR").to_uppercase();
+        if strip_ascii_prefix_ignore_case(line, "flowchart").is_some()
+            || strip_ascii_prefix_ignore_case(line, "graph").is_some()
+        {
+            let dir = line
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("LR")
+                .to_ascii_uppercase();
             match dir.as_str() {
                 "TD" | "TB" => {
                     horizontal = false;
@@ -1363,8 +1854,13 @@ pub fn import_mermaid_flowchart(input: &str) -> Result<SceneGraph, FormatError> 
             }
             continue;
         }
-        if lower.starts_with("subgraph ") {
-            let title = line[9..]
+        if let Some(rest) = strip_ascii_prefix_ignore_case(line, "subgraph ") {
+            if subgraphs.len().saturating_add(node_order.len()) >= MAX_NODES_PER_SCENE {
+                return Err(FormatError::InvalidJson(format!(
+                    "Mermaid node count exceeds limit ({MAX_NODES_PER_SCENE})"
+                )));
+            }
+            let title = rest
                 .trim()
                 .trim_matches('"')
                 .trim_matches('[')
@@ -1379,22 +1875,29 @@ pub fn import_mermaid_flowchart(input: &str) -> Result<SceneGraph, FormatError> 
             subgraph_stack.push(sg_idx);
             continue;
         }
-        if lower == "end" {
+        if line.eq_ignore_ascii_case("end") {
             subgraph_stack.pop();
             continue;
         }
-        if lower.starts_with("classdef ")
-            || lower.starts_with("class ")
-            || lower.starts_with("style ")
-            || lower.starts_with("linkstyle ")
+        if strip_ascii_prefix_ignore_case(line, "classdef ").is_some()
+            || strip_ascii_prefix_ignore_case(line, "class ").is_some()
+            || strip_ascii_prefix_ignore_case(line, "style ").is_some()
+            || strip_ascii_prefix_ignore_case(line, "linkstyle ").is_some()
         {
             continue;
         }
 
         let current_sg = subgraph_stack.last().copied();
-        let mut register = |tok: &str| -> Option<String> {
-            let (id, label_opt, shape) = parse_mermaid_node_token(tok)?;
+        let mut register = |tok: &str| -> Result<Option<String>, FormatError> {
+            let Some((id, label_opt, shape)) = parse_mermaid_node_token(tok) else {
+                return Ok(None);
+            };
             if !node_meta.contains_key(&id) {
+                if subgraphs.len().saturating_add(node_order.len()) >= MAX_NODES_PER_SCENE {
+                    return Err(FormatError::InvalidJson(format!(
+                        "Mermaid node count exceeds limit ({MAX_NODES_PER_SCENE})"
+                    )));
+                }
                 let lbl = label_opt.unwrap_or_else(|| id.clone());
                 node_meta.insert(id.clone(), (lbl, shape, current_sg));
                 node_order.push(id.clone());
@@ -1407,21 +1910,27 @@ pub fn import_mermaid_flowchart(input: &str) -> Result<SceneGraph, FormatError> 
                     }
                 }
             }
-            Some(id)
+            Ok(Some(id))
         };
 
         if let Some((lhs, rhs, label, arrow, dashed, thick)) = split_mermaid_edge(line) {
-            if let (Some(src), Some(dst)) = (register(&lhs), register(&rhs)) {
+            if let (Some(src), Some(dst)) = (register(&lhs)?, register(&rhs)?) {
+                if edges_raw.len() >= MAX_EDGES_PER_SCENE {
+                    return Err(FormatError::InvalidJson(format!(
+                        "Mermaid edge count exceeds limit ({MAX_EDGES_PER_SCENE})"
+                    )));
+                }
                 edges_raw.push((src, dst, label, arrow, dashed, thick));
             }
         } else {
-            let _ = register(line);
+            let _ = register(line)?;
         }
     }
 
     if node_order.is_empty() {
         return Err(FormatError::EncodeError(
-            "No Mermaid nodes found (try e.g. `flowchart LR\\n  A[Client] --> B[API]`)".to_string(),
+            "No Mermaid nodes found (try e.g. `flowchart LR\\n  A[Client] --> B[API]`)"
+                .to_string(),
         ));
     }
 
@@ -1480,6 +1989,7 @@ pub fn import_mermaid_flowchart(input: &str) -> Result<SceneGraph, FormatError> 
         sec.style.fill = ColorRgba::new(0.95, 0.97, 1.0, 0.55);
         sec.style.stroke = ColorRgba::new(0.38, 0.55, 0.85, 0.9);
         sec.style.stroke_width = 1.5;
+        sanitize_imported_node(&mut sec);
         scene.insert_node(sec);
         sg_node_ids.push(sid);
     }
@@ -1519,6 +2029,7 @@ pub fn import_mermaid_flowchart(input: &str) -> Result<SceneGraph, FormatError> 
                     node.parent_id = Some(parent_id);
                 }
             }
+            sanitize_imported_node(&mut node);
             scene.insert_node(node);
             id_to_node_id.insert(key.clone(), nid);
         }
@@ -1538,6 +2049,7 @@ pub fn import_mermaid_flowchart(input: &str) -> Result<SceneGraph, FormatError> 
         if let Some(b) = bbox {
             if let Some(sec) = scene.get_node_mut(sid) {
                 sec.bounds = Rect::new(b.x - 28.0, b.y - 44.0, b.width + 56.0, b.height + 72.0);
+                sanitize_imported_node(sec);
             }
         }
     }
@@ -1559,6 +2071,7 @@ pub fn import_mermaid_flowchart(input: &str) -> Result<SceneGraph, FormatError> 
             if thick {
                 edge.stroke_width = 2.8;
             }
+            sanitize_imported_edge(&mut edge);
             scene.insert_edge(edge);
         }
     }
@@ -1580,7 +2093,7 @@ pub fn export_mermaid_flowchart(scene: &SceneGraph) -> String {
         .collect();
 
     let format_node = |n: &Node, key: &str| -> String {
-        let label = n.title.replace('"', "'").replace('\n', " ");
+        let label = sanitize_mermaid_label(&n.title);
         match n.shape {
             ShapeKind::Diamond => format!("{key}{{\"{label}\"}}"),
             ShapeKind::Cylinder => format!("{key}[(\"{label}\")]"),
@@ -1597,7 +2110,7 @@ pub fn export_mermaid_flowchart(scene: &SceneGraph) -> String {
     }
 
     for sec in &sections {
-        let stitle = sec.title.replace('"', "'");
+        let stitle = sanitize_mermaid_label(&sec.title);
         out.push_str(&format!("  subgraph S{}[\"{}\"]\n", sec.id, stitle));
         for n in scene.nodes() {
             if n.parent_id == Some(sec.id) {
@@ -1634,10 +2147,10 @@ pub fn export_mermaid_flowchart(scene: &SceneGraph) -> String {
                     }
                 }
             };
-            if e.label.trim().is_empty() {
+            let lbl = sanitize_mermaid_label(&e.label);
+            if lbl.is_empty() {
                 out.push_str(&format!("  {sk} {op} {tk}\n"));
             } else {
-                let lbl = e.label.replace('|', "/").replace('\n', " ");
                 out.push_str(&format!("  {sk} {op}|{lbl}| {tk}\n"));
             }
         }
@@ -1855,5 +2368,148 @@ mod tests {
         )
         .expect("gif");
         assert!(gif_bytes.starts_with(b"GIF8"));
+    }
+
+    #[test]
+    fn parse_css_hex_rejects_multibyte_utf8_without_panicking() {
+        // 6 bytes of multi-byte UTF-8 would panic on naive &clean[0..2] slicing
+        assert_eq!(parse_css_hex("ééé"), None);
+        assert_eq!(parse_css_hex("#🎉ab"), None);
+        assert_eq!(parse_css_hex("中文"), None);
+        let c = parse_css_hex("#1A2B3C").expect("valid ASCII hex");
+        assert!((c.r - 0x1A as f32 / 255.0).abs() < 1e-4);
+        assert!((c.g - 0x2B as f32 / 255.0).abs() < 1e-4);
+        assert!((c.b - 0x3C as f32 / 255.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn sanitize_imported_node_and_edge_clamp_nan_inf_and_extremes() {
+        let mut node = Node::new_react_flow_card(
+            u64::MAX,
+            "Bad Node",
+            Rect::new(f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e9),
+        );
+        node.rotation_deg = f32::NAN;
+        node.z_index = i32::MAX;
+        node.style.fill = ColorRgba::new(f32::NAN, 2.5, -1.0, f32::INFINITY);
+        node.style.stroke_width = f32::INFINITY;
+        node.text_style.font_size = f32::NAN;
+        node.ports.clear();
+
+        sanitize_imported_node(&mut node);
+        assert!(node.id <= MAX_SAFE_NODE_ID);
+        assert!(node.bounds.x.is_finite() && node.bounds.y.is_finite());
+        assert!((4.0..=50_000.0).contains(&node.bounds.width));
+        assert!((4.0..=50_000.0).contains(&node.bounds.height));
+        assert!(node.rotation_deg.is_finite());
+        assert_eq!(node.z_index, 1_000_000);
+        assert!((0.0..=1.0).contains(&node.style.fill.r));
+        assert!((0.0..=1.0).contains(&node.style.fill.g));
+        assert!((0.0..=1.0).contains(&node.style.fill.b));
+        assert!((0.0..=1.0).contains(&node.style.fill.a));
+        assert!((0.0..=64.0).contains(&node.style.stroke_width));
+        assert!((6.0..=256.0).contains(&node.text_style.font_size));
+        assert!(!node.ports.is_empty());
+
+        let mut edge = Edge::new_bezier(u64::MAX, 1, 2);
+        edge.stroke_width = f32::NAN;
+        edge.animation = EdgeAnimation::PulseParticles {
+            speed: f32::INFINITY,
+            particle_count: 999_999,
+            radius: f32::NAN,
+            color: ColorRgba::new(f32::NAN, 5.0, -2.0, f32::NEG_INFINITY),
+        };
+        edge.waypoints.push(Point::new(f32::NAN, f32::INFINITY));
+
+        sanitize_imported_edge(&mut edge);
+        assert!(edge.id <= MAX_SAFE_NODE_ID);
+        assert!((0.0..=64.0).contains(&edge.stroke_width));
+        assert!(edge.waypoints[0].x.is_finite() && edge.waypoints[0].y.is_finite());
+        match edge.animation {
+            EdgeAnimation::PulseParticles {
+                speed,
+                particle_count,
+                radius,
+                color,
+            } => {
+                assert!((0.0..=1000.0).contains(&speed));
+                assert_eq!(particle_count, 32);
+                assert!((1.0..=32.0).contains(&radius));
+                assert!((0.0..=1.0).contains(&color.r));
+                assert!((0.0..=1.0).contains(&color.a));
+            }
+            _ => panic!("expected PulseParticles"),
+        }
+    }
+
+    #[test]
+    fn drawio_export_uses_html_zero_and_strips_illegal_xml_chars() {
+        let mut scene = SceneGraph::new();
+        let mut n1 = Node::new_react_flow_card(
+            1,
+            "<img src=x onerror=alert(1)>\x00\x0B",
+            Rect::new(10.0, 20.0, 140.0, 60.0),
+        );
+        n1.rotation_deg = f32::NAN;
+        scene.insert_node(n1);
+        scene.insert_node(Node::new_react_flow_card(
+            2,
+            "Target",
+            Rect::new(220.0, 20.0, 140.0, 60.0),
+        ));
+        let mut e = Edge::new_bezier(10, 1, 2);
+        e.label = "<script>alert(1)</script>".into();
+        scene.insert_edge(e);
+
+        let xml = export_drawio_xml(&scene, "XSS Test\x00");
+        assert!(xml.contains("html=0;"));
+        assert!(!xml.contains("html=1;"));
+        assert!(!xml.contains('\x00'));
+        assert!(!xml.contains('\x0B'));
+        assert!(!xml.contains("NaN"));
+        assert!(xml.contains("&lt;img src=x onerror=alert(1)&gt;"));
+        assert!(xml.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    }
+
+    #[test]
+    fn mermaid_export_neutralizes_newline_click_injection_and_import_handles_utf8() {
+        let mut scene = SceneGraph::new();
+        let mut sec = Node::new_shape(
+            1,
+            "Prod\nclick N2 \"javascript:alert(1)\"",
+            Rect::new(0.0, 0.0, 300.0, 200.0),
+            ShapeKind::Section,
+        );
+        sec.is_section = true;
+        scene.insert_node(sec);
+
+        let mut n1 = Node::new_react_flow_card(
+            2,
+            "API\"]\nclick N2 \"javascript:alert(1)\"",
+            Rect::new(20.0, 40.0, 140.0, 60.0),
+        );
+        n1.parent_id = Some(1);
+        scene.insert_node(n1);
+
+        let n2 = Node::new_react_flow_card(3, "DB", Rect::new(220.0, 40.0, 140.0, 60.0));
+        scene.insert_node(n2);
+
+        let mut e = Edge::new_bezier(10, 2, 3);
+        e.label = "req|\nclick N3 \"javascript:alert(2)\"".into();
+        scene.insert_edge(e);
+
+        let mmd = export_mermaid_flowchart(&scene);
+        for line in mmd.lines() {
+            assert!(
+                !line.trim_start().starts_with("click "),
+                "injected click directive found on line: {line}"
+            );
+        }
+
+        // Multi-byte UTF-8 case-folding (e.g. Turkish İ) must not panic in import_mermaid_flowchart
+        let utf8_mmd = "flowchart LR\n  subgraph İİİ\n    A[Alpha] --> B[Beta]\n  end\n";
+        let imported = import_mermaid_flowchart(utf8_mmd).expect("utf8 mermaid import");
+        assert_eq!(imported.nodes().len(), 3);
+        assert_eq!(imported.edges().len(), 1);
     }
 }

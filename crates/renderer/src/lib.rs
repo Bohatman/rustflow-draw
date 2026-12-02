@@ -160,16 +160,44 @@ pub struct PulseParticleInstance {
     pub color: [f32; 4],
 }
 
+/// Maximum allowed width or height of a `HeadlessFramebuffer` to prevent OOM.
+pub const MAX_FRAMEBUFFER_DIM: u32 = 8192;
+
+/// Maximum grid dot iterations per axis in `compute_visible_grid_dots`.
+const MAX_GRID_DOT_SPAN: i64 = 512;
+
 /// Compute visible grid dot screen positions for CPU verification and instanced rendering.
 pub fn compute_visible_grid_dots(vp: &Viewport) -> Vec<Point> {
-    if vp.grid_style == GridStyle::Hidden || vp.grid_size <= 0.0 {
+    if vp.grid_style == GridStyle::Hidden
+        || !vp.grid_size.is_finite()
+        || !vp.zoom.is_finite()
+        || !vp.screen_width.is_finite()
+        || !vp.screen_height.is_finite()
+        || !vp.pan.x.is_finite()
+        || !vp.pan.y.is_finite()
+        || vp.grid_size <= 0.0
+        || vp.zoom <= 0.0
+        || vp.grid_size * vp.zoom < 6.0
+    {
         return Vec::new();
     }
     let world = vp.visible_world_rect();
-    let start_x = (world.x / vp.grid_size).floor() as i32;
-    let end_x = (world.right() / vp.grid_size).ceil() as i32;
-    let start_y = (world.y / vp.grid_size).floor() as i32;
-    let end_y = (world.bottom() / vp.grid_size).ceil() as i32;
+    if !world.x.is_finite()
+        || !world.y.is_finite()
+        || !world.width.is_finite()
+        || !world.height.is_finite()
+    {
+        return Vec::new();
+    }
+    let start_x = (world.x / vp.grid_size).floor() as i64;
+    let end_x = ((world.right() / vp.grid_size).ceil() as i64)
+        .min(start_x.saturating_add(MAX_GRID_DOT_SPAN));
+    let start_y = (world.y / vp.grid_size).floor() as i64;
+    let end_y = ((world.bottom() / vp.grid_size).ceil() as i64)
+        .min(start_y.saturating_add(MAX_GRID_DOT_SPAN));
+    if start_x > end_x || start_y > end_y {
+        return Vec::new();
+    }
 
     let mut dots = Vec::new();
     for gx in start_x..=end_x {
@@ -1013,17 +1041,40 @@ impl RenderFrame {
                 color,
             } = edge.animation
             {
-                let count = particle_count.max(1);
+                let count = particle_count.clamp(1, 32);
+                let safe_speed = if speed.is_finite() {
+                    speed.clamp(-1000.0, 1000.0)
+                } else {
+                    0.5
+                };
+                let safe_time = if time_seconds.is_finite() {
+                    time_seconds
+                } else {
+                    0.0
+                };
+                let safe_radius = if radius.is_finite() {
+                    radius.clamp(1.0, 32.0)
+                } else {
+                    4.0
+                };
+                let safe_zoom = if vp.zoom.is_finite() {
+                    vp.zoom.clamp(Viewport::MIN_ZOOM, Viewport::MAX_ZOOM)
+                } else {
+                    1.0
+                };
                 for idx in 0..count {
                     let phase_offset = idx as f32 / count as f32;
-                    let t = (time_seconds * speed + phase_offset).rem_euclid(1.0);
+                    let t = (safe_time * safe_speed + phase_offset).rem_euclid(1.0);
+                    if !t.is_finite() {
+                        continue;
+                    }
                     if let Some(world_pt) = sample_polyline_at(&pts, t) {
                         let screen_pt = vp.world_to_screen(world_pt);
                         pulse_particles.push(PulseParticleInstance {
                             edge_id: edge.id,
                             world_center: [world_pt.x, world_pt.y],
                             screen_center: [screen_pt.x, screen_pt.y],
-                            radius: radius * vp.zoom,
+                            radius: (safe_radius * safe_zoom).clamp(1.0, 128.0),
                             color: color.to_array(),
                         });
                     }
@@ -1071,22 +1122,32 @@ pub struct HeadlessFramebuffer {
 
 impl HeadlessFramebuffer {
     pub fn new(width: u32, height: u32, clear_rgba: [u8; 4]) -> Self {
+        let w = width.clamp(1, MAX_FRAMEBUFFER_DIM);
+        let h = height.clamp(1, MAX_FRAMEBUFFER_DIM);
+        let len = (w as usize).saturating_mul(h as usize);
         Self {
-            width,
-            height,
-            pixels: vec![clear_rgba; (width * height) as usize],
+            width: w,
+            height: h,
+            pixels: vec![clear_rgba; len],
         }
     }
 
     pub fn set_pixel(&mut self, x: i32, y: i32, color: [u8; 4]) {
         if x >= 0 && y >= 0 && (x as u32) < self.width && (y as u32) < self.height {
-            let idx = (y as u32 * self.width + x as u32) as usize;
-            self.pixels[idx] = color;
+            let idx = (y as usize) * (self.width as usize) + (x as usize);
+            if let Some(slot) = self.pixels.get_mut(idx) {
+                *slot = color;
+            }
         }
     }
 
     pub fn get_pixel(&self, x: u32, y: u32) -> [u8; 4] {
-        self.pixels[(y * self.width + x) as usize]
+        if x < self.width && y < self.height {
+            let idx = (y as usize) * (self.width as usize) + (x as usize);
+            self.pixels.get(idx).copied().unwrap_or([0, 0, 0, 0])
+        } else {
+            [0, 0, 0, 0]
+        }
     }
 
     pub fn render_scene(&mut self, scene: &SceneGraph, vp: &Viewport, time_seconds: f32) {

@@ -12,6 +12,10 @@ use app::BohatDrawApp;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--server") {
+        let host = std::env::var("HOST")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "0.0.0.0".to_string());
         let port: u16 = std::env::var("PORT")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -36,7 +40,7 @@ fn main() {
 
         let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
         if let Err(err) = rt.block_on(rustflow_server::run_server(rustflow_server::ServerConfig {
-            host: "0.0.0.0".to_string(),
+            host,
             port,
             static_dir,
         })) {

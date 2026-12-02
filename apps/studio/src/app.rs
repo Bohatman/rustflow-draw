@@ -177,6 +177,7 @@ pub struct BohatDrawApp {
     pub dragging_layer_id: Option<NodeId>,
     pub custom_stencils: Vec<CustomStencil>,
     pub image_textures: HashMap<NodeId, egui::TextureHandle>,
+    pub image_texture_hashes: HashMap<NodeId, u64>,
     pub bg_tile_tex: Option<(CanvasBgStyle, ThemeMode, egui::TextureHandle)>,
     pub glyph_cache: HashMap<(char, u16, Color32), (std::sync::Arc<egui::Galley>, f32)>,
     pub edge_path_cache: HashMap<EdgeId, (u64, std::sync::Arc<Vec<Point>>, Rect)>,
@@ -197,6 +198,31 @@ pub struct BohatDrawApp {
     pub target_zoom: Option<(f32, f32, f32)>,
     last_cursor_sent: f64,
     theme_applied: bool,
+}
+
+const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+
+fn hash_image_bytes(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.len().hash(&mut h);
+    bytes.hash(&mut h);
+    h.finish()
+}
+
+fn decode_image_bounded(bytes: &[u8]) -> Result<image::DynamicImage, String> {
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err("Image exceeds 16 MiB limit".to_string());
+    }
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    reader.decode().map_err(|e| e.to_string())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -354,6 +380,7 @@ impl BohatDrawApp {
             dragging_layer_id: None,
             custom_stencils: Vec::new(),
             image_textures: HashMap::new(),
+            image_texture_hashes: HashMap::new(),
             bg_tile_tex: None,
             glyph_cache: HashMap::new(),
             edge_path_cache: HashMap::new(),
@@ -698,6 +725,7 @@ impl BohatDrawApp {
         self.bridge.viewport.pan = Point::ZERO;
         self.bridge.sync_active_page_to_document();
         self.image_textures.clear();
+        self.image_texture_hashes.clear();
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.inventory.active_file_id = None;
@@ -1130,13 +1158,14 @@ impl BohatDrawApp {
         bytes: Vec<u8>,
         ctx: &egui::Context,
     ) {
-        let decoded = match image::load_from_memory(&bytes) {
+        let decoded = match decode_image_bounded(&bytes) {
             Ok(img) => img.to_rgba8(),
             Err(err) => {
                 self.set_status(format!("Invalid image: {err}"));
                 return;
             }
         };
+        let img_hash = hash_image_bytes(&bytes);
         let (iw, ih) = decoded.dimensions();
         let color_img = egui::ColorImage::from_rgba_unmultiplied(
             [iw as usize, ih as usize],
@@ -1175,6 +1204,7 @@ impl BohatDrawApp {
         };
         let tex = ctx.load_texture(format!("img_node_{nid}"), color_img, egui::TextureOptions::LINEAR);
         self.image_textures.insert(nid, tex);
+        self.image_texture_hashes.insert(nid, img_hash);
         self.set_status(format!("Loaded image '{name}' ({iw}x{ih})"));
         self.broadcast_scene_snapshot();
     }
@@ -1196,8 +1226,15 @@ impl BohatDrawApp {
                 .iter()
                 .filter_map(|f| {
                     let bytes = if let Some(b) = &f.bytes {
+                        if b.len() > MAX_IMAGE_BYTES {
+                            return None;
+                        }
                         b.to_vec()
                     } else if let Some(p) = &f.path {
+                        let meta = std::fs::metadata(p).ok()?;
+                        if meta.len() > MAX_IMAGE_BYTES as u64 {
+                            return None;
+                        }
                         std::fs::read(p).ok()?
                     } else {
                         return None;
@@ -1231,22 +1268,31 @@ impl BohatDrawApp {
             self.apply_image_bytes(target, name, bytes, ctx);
         }
 
-        let missing: Vec<(NodeId, Vec<u8>)> = self
+        // Prune textures & hashes for nodes that no longer exist or no longer have image_data
+        let scene = &self.bridge.scene;
+        self.image_textures
+            .retain(|nid, _| scene.get_node(*nid).is_some_and(|n| n.image_data.is_some()));
+        self.image_texture_hashes
+            .retain(|nid, _| scene.get_node(*nid).is_some_and(|n| n.image_data.is_some()));
+
+        let missing: Vec<(NodeId, u64, Vec<u8>)> = self
             .bridge
             .scene
             .nodes()
             .iter()
             .filter_map(|n| {
                 let data = n.image_data.as_ref()?;
-                if !self.image_textures.contains_key(&n.id) {
-                    Some((n.id, data.clone()))
+                let h = hash_image_bytes(data);
+                if self.image_texture_hashes.get(&n.id) != Some(&h) {
+                    Some((n.id, h, data.clone()))
                 } else {
                     None
                 }
             })
             .collect();
-        for (nid, data) in missing {
-            if let Ok(img) = image::load_from_memory(&data) {
+        for (nid, img_hash, data) in missing {
+            self.image_texture_hashes.insert(nid, img_hash);
+            if let Ok(img) = decode_image_bounded(&data) {
                 let rgba = img.to_rgba8();
                 let (iw, ih) = rgba.dimensions();
                 let ci = egui::ColorImage::from_rgba_unmultiplied(
@@ -1255,6 +1301,8 @@ impl BohatDrawApp {
                 );
                 let tex = ctx.load_texture(format!("img_node_{nid}"), ci, egui::TextureOptions::LINEAR);
                 self.image_textures.insert(nid, tex);
+            } else {
+                self.image_textures.remove(&nid);
             }
         }
     }
@@ -1471,6 +1519,7 @@ impl BohatDrawApp {
     }
 
     fn poll_collab(&mut self) {
+        let mut latest_snapshot: Option<String> = None;
         for msg in self.collab.poll() {
             match msg {
                 ServerMsg::Welcome {
@@ -1480,9 +1529,7 @@ impl BohatDrawApp {
                 | ServerMsg::Snapshot {
                     scene_json: json, ..
                 } => {
-                    if let Ok(scene) = import_scene_serde_json(&json) {
-                        self.bridge.scene = scene;
-                    }
+                    latest_snapshot = Some(json);
                 }
                 ServerMsg::DuelEnded {
                     winner_name,
@@ -1495,6 +1542,19 @@ impl BohatDrawApp {
                     );
                 }
                 _ => {}
+            }
+        }
+        if let Some(json) = latest_snapshot {
+            if let Ok(scene) = import_scene_serde_json(&json) {
+                if !self.bridge.scene.nodes().is_empty() || !self.bridge.scene.edges().is_empty() {
+                    self.undo_stack.push(self.bridge.scene.clone());
+                    if self.undo_stack.len() > 80 {
+                        self.undo_stack.remove(0);
+                    }
+                }
+                self.bridge.scene = scene;
+                self.image_textures.clear();
+                self.image_texture_hashes.clear();
             }
         }
     }

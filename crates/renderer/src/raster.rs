@@ -166,12 +166,70 @@ fn rounded_rect_polygon(x: f32, y: f32, w: f32, h: f32, radius: f32) -> Vec<Poin
     pts
 }
 
+/// Liang-Barsky segment clipping against `[min_x, max_x] × [min_y, max_y]`.
+/// Returns `(clipped_a, clipped_b, t0)` where `t0 in 0.0..=1.0` is the start parameter along `(a, b)`.
+fn clip_segment_to_rect(
+    a: Point,
+    b: Point,
+    min_x: f32,
+    min_y: f32,
+    max_x: f32,
+    max_y: f32,
+) -> Option<(Point, Point, f32)> {
+    if !a.x.is_finite() || !a.y.is_finite() || !b.x.is_finite() || !b.y.is_finite() {
+        return None;
+    }
+    let x0 = a.x as f64;
+    let y0 = a.y as f64;
+    let dx = b.x as f64 - x0;
+    let dy = b.y as f64 - y0;
+    let mut t0 = 0.0_f64;
+    let mut t1 = 1.0_f64;
+
+    let edges = [
+        (-dx, x0 - min_x as f64),
+        (dx, max_x as f64 - x0),
+        (-dy, y0 - min_y as f64),
+        (dy, max_y as f64 - y0),
+    ];
+    for (p, q) in edges {
+        if p.abs() < 1e-12 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                if r > t1 {
+                    return None;
+                }
+                if r > t0 {
+                    t0 = r;
+                }
+            } else {
+                if r < t0 {
+                    return None;
+                }
+                if r < t1 {
+                    t1 = r;
+                }
+            }
+        }
+    }
+    let ca = Point::new((x0 + t0 * dx) as f32, (y0 + t0 * dy) as f32);
+    let cb = Point::new((x0 + t1 * dx) as f32, (y0 + t1 * dy) as f32);
+    Some((ca, cb, t0 as f32))
+}
+
 impl HeadlessFramebuffer {
     pub fn blend_pixel(&mut self, x: i32, y: i32, src: [u8; 4]) {
         if x < 0 || y < 0 || (x as u32) >= self.width || (y as u32) >= self.height || src[3] == 0 {
             return;
         }
-        let idx = (y as u32 * self.width + x as u32) as usize;
+        let idx = (y as usize) * (self.width as usize) + (x as usize);
+        if idx >= self.pixels.len() {
+            return;
+        }
         if src[3] == 255 {
             self.pixels[idx] = src;
             return;
@@ -1546,10 +1604,27 @@ impl HeadlessFramebuffer {
     }
 
     fn fill_circle_aa(&mut self, cx: i32, cy: i32, r: i32, color: [u8; 4]) {
-        for dy in -r..=r {
-            for dx in -r..=r {
-                if dx * dx + dy * dy <= r * r {
-                    self.blend_pixel(cx + dx, cy + dy, color);
+        if r < 0 || color[3] == 0 || self.width == 0 || self.height == 0 {
+            return;
+        }
+        let r = (r as i64).min(crate::MAX_FRAMEBUFFER_DIM as i64);
+        let cx = cx as i64;
+        let cy = cy as i64;
+        let r2 = r * r;
+        let x0 = (cx - r).max(0);
+        let x1 = (cx + r).min(self.width as i64 - 1);
+        let y0 = (cy - r).max(0);
+        let y1 = (cy + r).min(self.height as i64 - 1);
+        if x0 > x1 || y0 > y1 {
+            return;
+        }
+        for y in y0..=y1 {
+            let dy = y - cy;
+            let dy2 = dy * dy;
+            for x in x0..=x1 {
+                let dx = x - cx;
+                if dx * dx + dy2 <= r2 {
+                    self.blend_pixel(x as i32, y as i32, color);
                 }
             }
         }
@@ -1568,20 +1643,45 @@ impl HeadlessFramebuffer {
     }
 
     fn draw_thick_line_aa(&mut self, a: Point, b: Point, color: [u8; 4], thickness: i32) {
+        if color[3] == 0 || self.width == 0 || self.height == 0 {
+            return;
+        }
+        let thickness = thickness.clamp(1, 64);
         let half = (thickness - 1) / 2;
-        let mut x0 = a.x.round() as i32;
-        let mut y0 = a.y.round() as i32;
-        let x1 = b.x.round() as i32;
-        let y1 = b.y.round() as i32;
+        let margin = half as f32 + 2.0;
+        let Some((ca, cb, _)) = clip_segment_to_rect(
+            a,
+            b,
+            -margin,
+            -margin,
+            self.width as f32 + margin,
+            self.height as f32 + margin,
+        ) else {
+            return;
+        };
+        let mut x0 = ca.x.round() as i64;
+        let mut y0 = ca.y.round() as i64;
+        let x1 = cb.x.round() as i64;
+        let y1 = cb.y.round() as i64;
         let dx = (x1 - x0).abs();
-        let sx = if x0 < x1 { 1 } else { -1 };
+        let sx: i64 = if x0 < x1 { 1 } else { -1 };
         let dy = -(y1 - y0).abs();
-        let sy = if y0 < y1 { 1 } else { -1 };
+        let sy: i64 = if y0 < y1 { 1 } else { -1 };
         let mut err = dx + dy;
+        let half64 = half as i64;
+        let max_x = self.width as i64;
+        let max_y = self.height as i64;
         loop {
-            for oy in -half..=half {
-                for ox in -half..=half {
-                    self.blend_pixel(x0 + ox, y0 + oy, color);
+            for oy in -half64..=half64 {
+                let py = y0 + oy;
+                if py < 0 || py >= max_y {
+                    continue;
+                }
+                for ox in -half64..=half64 {
+                    let px = x0 + ox;
+                    if px >= 0 && px < max_x {
+                        self.blend_pixel(px as i32, py as i32, color);
+                    }
                 }
             }
             if x0 == x1 && y0 == y1 {
@@ -1608,31 +1708,68 @@ impl HeadlessFramebuffer {
         gap: f32,
         offset: f32,
     ) {
+        if color[3] == 0 || self.width == 0 || self.height == 0 {
+            return;
+        }
+        let dash = if dash.is_finite() {
+            dash.clamp(0.5, 500.0)
+        } else {
+            8.0
+        };
+        let gap = if gap.is_finite() {
+            gap.clamp(0.5, 500.0)
+        } else {
+            5.0
+        };
         let period = (dash + gap).max(2.0);
-        let mut acc = offset.rem_euclid(period);
+        let safe_offset = if offset.is_finite() { offset } else { 0.0 };
+        let mut acc = safe_offset.rem_euclid(period);
+        let thickness = thickness.clamp(1, 64);
+        let margin = ((thickness - 1) / 2) as f32 + 2.0;
+        let min_x = -margin;
+        let min_y = -margin;
+        let max_x = self.width as f32 + margin;
+        let max_y = self.height as f32 + margin;
+
         for seg in pts.windows(2) {
-            let a = seg[0];
-            let b = seg[1];
-            let len = a.distance_to(b);
-            if len < 0.1 {
+            let raw_a = seg[0];
+            let raw_b = seg[1];
+            if !raw_a.x.is_finite()
+                || !raw_a.y.is_finite()
+                || !raw_b.x.is_finite()
+                || !raw_b.y.is_finite()
+            {
                 continue;
             }
-            let ux = (b.x - a.x) / len;
-            let uy = (b.y - a.y) / len;
-            let mut pos = 0.0;
-            while pos < len {
-                let phase = (acc + pos).rem_euclid(period);
-                if phase < dash {
-                    let step = (dash - phase).min(len - pos);
-                    let p0 = Point::new(a.x + ux * pos, a.y + uy * pos);
-                    let p1 = Point::new(a.x + ux * (pos + step), a.y + uy * (pos + step));
-                    self.draw_thick_line_aa(p0, p1, color, thickness);
-                    pos += step;
-                } else {
-                    pos += (period - phase).min(len - pos);
+            let full_len = (raw_b.x as f64 - raw_a.x as f64).hypot(raw_b.y as f64 - raw_a.y as f64);
+            if !full_len.is_finite() || full_len < 0.1 {
+                continue;
+            }
+            if let Some((a, b, t0)) = clip_segment_to_rect(raw_a, raw_b, min_x, min_y, max_x, max_y) {
+                let len = a.distance_to(b);
+                if len.is_finite() && len >= 0.1 {
+                    let seg_acc = ((acc as f64 + (t0 as f64 * full_len))
+                        .rem_euclid(period as f64)) as f32;
+                    let ux = (b.x - a.x) / len;
+                    let uy = (b.y - a.y) / len;
+                    let mut pos = 0.0_f32;
+                    while pos < len {
+                        let phase = (seg_acc + pos).rem_euclid(period);
+                        if phase < dash {
+                            let step = (dash - phase).max(0.5);
+                            let next_pos = (pos + step).min(len);
+                            let p0 = Point::new(a.x + ux * pos, a.y + uy * pos);
+                            let p1 = Point::new(a.x + ux * next_pos, a.y + uy * next_pos);
+                            self.draw_thick_line_aa(p0, p1, color, thickness);
+                            pos = next_pos;
+                        } else {
+                            let step = (period - phase).max(0.5);
+                            pos = (pos + step).min(len);
+                        }
+                    }
                 }
             }
-            acc += len;
+            acc = ((acc as f64 + full_len).rem_euclid(period as f64)) as f32;
         }
     }
 
@@ -1733,11 +1870,38 @@ impl HeadlessFramebuffer {
         let ell_w = self.measure_text_width(ellipsis, font_px);
         let budget = (max_width - ell_w).max(0.0);
         let mut out = String::new();
-        for ch in text.chars() {
-            out.push(ch);
-            if self.measure_text_width(&out, font_px) > budget {
-                out.pop();
-                break;
+        if ui_fonts().is_empty() {
+            let char_w = (font_px * 0.55).max(1e-3);
+            let mut w = 0.0_f32;
+            for ch in text.chars() {
+                if w + char_w > budget {
+                    break;
+                }
+                out.push(ch);
+                w += char_w;
+            }
+        } else {
+            let mut w = 0.0_f32;
+            let mut prev: Option<(*const FontArc, GlyphId)> = None;
+            for ch in text.chars() {
+                let Some((font, gid)) = pick_font_for_char(ch) else {
+                    out.push(ch);
+                    continue;
+                };
+                let scaled = font.as_scaled(px_scale_for_em(font, font_px));
+                let fptr = font as *const FontArc;
+                let mut delta = scaled.h_advance(gid);
+                if let Some((pf, pg)) = prev {
+                    if pf == fptr {
+                        delta += scaled.kern(pg, gid);
+                    }
+                }
+                if w + delta > budget {
+                    break;
+                }
+                w += delta;
+                out.push(ch);
+                prev = Some((fptr, gid));
             }
         }
         if out.is_empty() {

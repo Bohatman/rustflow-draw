@@ -1,4 +1,4 @@
-fn sanitize_room_id(room: &str) -> String {
+pub fn sanitize_room_id(room: &str) -> String {
     let clean: String = room
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
@@ -9,6 +9,80 @@ fn sanitize_room_id(room: &str) -> String {
     } else {
         clean
     }
+}
+
+fn format_room_id_bytes(bytes: &[u8; 16]) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(34);
+    out.push_str("r-");
+    for b in bytes {
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_LOCAL_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn ensure_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_private_new_file(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    file.write_all(data)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn private_temp_dir() -> Option<std::path::PathBuf> {
+    if let Ok(runtime) = std::env::var("XDG_RUNTIME_DIR") {
+        let trimmed = runtime.trim();
+        if !trimmed.is_empty() {
+            return Some(std::path::PathBuf::from(trimmed).join("bohat-draw/tmp"));
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let trimmed = home.trim();
+        if !trimmed.is_empty() {
+            return Some(std::path::PathBuf::from(trimmed).join(".cache/bohat-draw/tmp"));
+        }
+    }
+    if let Ok(appdata) = std::env::var("LOCALAPPDATA").or_else(|_| std::env::var("APPDATA")) {
+        let trimmed = appdata.trim();
+        if !trimmed.is_empty() {
+            return Some(std::path::PathBuf::from(trimmed).join("bohat-draw/tmp"));
+        }
+    }
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_private_temp_file(prefix: &str, ext: &str, data: &[u8]) -> Result<std::path::PathBuf, String> {
+    let dir = private_temp_dir()
+        .ok_or_else(|| "No private user directory available (HOME/XDG_RUNTIME_DIR unset)".to_string())?;
+    ensure_private_dir(&dir).map_err(|e| format!("Private temp dir failed: {e}"))?;
+    let suffix = generate_unique_room_id();
+    let path = dir.join(format!("{prefix}-{suffix}.{ext}"));
+    write_private_new_file(&path, data).map_err(|e| format!("Private temp file write failed: {e}"))?;
+    Ok(path)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -43,14 +117,14 @@ pub fn copy_png_to_clipboard(png_bytes: &[u8]) -> Result<String, String> {
 pub fn copy_png_to_system_clipboard(png_bytes: &[u8]) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let path = std::env::temp_dir().join("bohat-draw-clipboard.png");
-        std::fs::write(&path, png_bytes).map_err(|e| format!("Temp PNG write failed: {e}"))?;
+        let path = write_private_temp_file("clipboard", "png", png_bytes)?;
         let escaped = path.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
         let script = format!("set the clipboard to (read (POSIX file \"{escaped}\") as «class PNGf»)");
         let ok = std::process::Command::new("osascript")
             .args(["-e", &script])
             .status()
             .is_ok_and(|s| s.success());
+        let _ = std::fs::remove_file(&path);
         if ok {
             return Ok(());
         }
@@ -59,8 +133,7 @@ pub fn copy_png_to_system_clipboard(png_bytes: &[u8]) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     {
-        let path = std::env::temp_dir().join("bohat-draw-clipboard.png");
-        std::fs::write(&path, png_bytes).map_err(|e| format!("Temp PNG write failed: {e}"))?;
+        let path = write_private_temp_file("clipboard", "png", png_bytes)?;
         let escaped = path.to_string_lossy().replace('\'', "''");
         let ps = format!(
             "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; \
@@ -71,6 +144,7 @@ pub fn copy_png_to_system_clipboard(png_bytes: &[u8]) -> Result<(), String> {
             .args(["-NoProfile", "-STA", "-Command", &ps])
             .status()
             .is_ok_and(|s| s.success());
+        let _ = std::fs::remove_file(&path);
         if ok {
             return Ok(());
         }
@@ -89,19 +163,19 @@ pub fn copy_png_to_system_clipboard(png_bytes: &[u8]) -> Result<(), String> {
         if !on_wayland && pipe_to_command("wl-copy", &["--type", "image/png"], png_bytes) {
             return Ok(());
         }
-        let fallback = std::env::temp_dir().join("bohat-draw-clipboard.png");
-        let _ = std::fs::write(&fallback, png_bytes);
-        Err(format!(
-            "Install wl-copy or xclip for clipboard copy (saved PNG to {})",
-            fallback.display()
-        ))
+        match write_private_temp_file("clipboard", "png", png_bytes) {
+            Ok(fallback) => Err(format!(
+                "Install wl-copy or xclip for clipboard copy (saved PNG to {})",
+                fallback.display()
+            )),
+            Err(_) => Err("Install wl-copy or xclip for clipboard copy".to_string()),
+        }
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn copy_animated_gif_or_save(gif_bytes: &[u8]) -> Result<String, String> {
-    let path = std::env::temp_dir().join("bohat-draw-animation.gif");
-    std::fs::write(&path, gif_bytes).map_err(|e| format!("Write GIF failed: {e}"))?;
+    let path = write_private_temp_file("animation", "gif", gif_bytes)?;
     let html = format!(
         "<img src=\"data:image/gif;base64,{}\" alt=\"Bohat Draw Animation\"/>",
         base64::Engine::encode(&base64::engine::general_purpose::STANDARD, gif_bytes)
@@ -142,6 +216,10 @@ pub fn pick_image_file_sync() -> Option<(String, Vec<u8>)> {
     let path = rfd::FileDialog::new()
         .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"])
         .pick_file()?;
+    let meta = std::fs::metadata(&path).ok()?;
+    if meta.len() > MAX_LOCAL_FILE_BYTES {
+        return None;
+    }
     let bytes = std::fs::read(&path).ok()?;
     let name = path
         .file_name()
@@ -163,6 +241,10 @@ pub fn open_text_dialog() -> Option<(String, String)> {
     let path = rfd::FileDialog::new()
         .add_filter("Diagram", &["json", "drawio", "xml"])
         .pick_file()?;
+    let meta = std::fs::metadata(&path).ok()?;
+    if meta.len() > MAX_LOCAL_FILE_BYTES {
+        return None;
+    }
     let content = std::fs::read_to_string(&path).ok()?;
     let name = path
         .file_name()
@@ -191,50 +273,92 @@ pub fn share_room_url(room: &str) -> String {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub fn is_page_https() -> bool {
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn generate_unique_room_id() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
-    static COUNTER: AtomicU64 = AtomicU64::new(1);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0x9e37_79b9_7f4a_7c15);
-    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let pid = std::process::id() as u64;
-    let mut x = nanos ^ (pid << 21) ^ seq.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    x ^= x >> 30;
-    x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    x ^= x >> 27;
-    x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
-    x ^= x >> 31;
-    format!("r-{:08x}{:02x}", (x & 0xffff_ffff) as u32, ((x >> 32) & 0xff) as u8)
+    let mut bytes = [0u8; 16];
+    let mut filled = false;
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+            if f.read_exact(&mut bytes).is_ok() {
+                filled = true;
+            }
+        }
+    }
+    if !filled {
+        use std::collections::hash_map::RandomState;
+        use std::hash::{BuildHasher, Hasher};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::{SystemTime, UNIX_EPOCH};
+        static COUNTER: AtomicU64 = AtomicU64::new(1);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9e37_79b9_7f4a_7c15);
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let mut h1 = RandomState::new().build_hasher();
+        h1.write_u64(nanos);
+        h1.write_u64(seq);
+        let mut h2 = RandomState::new().build_hasher();
+        h2.write_u64(std::process::id() as u64);
+        h2.write_u64(seq.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        bytes[..8].copy_from_slice(&h1.finish().to_le_bytes());
+        bytes[8..].copy_from_slice(&h2.finish().to_le_bytes());
+    }
+    format_room_id_bytes(&bytes)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn initial_room_from_url() -> Option<String> {
-    std::env::var("BOHAT_ROOM").ok().filter(|s| !s.is_empty())
+    std::env::var("BOHAT_ROOM")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(|s| sanitize_room_id(&s))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn native_autosave_path() -> std::path::PathBuf {
+fn native_autosave_path() -> Option<std::path::PathBuf> {
     let base = std::env::var("HOME")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir());
-    base.join(".local/share/bohat-draw/autosave.json")
+        .or_else(|_| std::env::var("APPDATA"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)?;
+    Some(base.join(".local/share/bohat-draw/autosave.json"))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn save_local_autosave(json: &str) {
-    let path = native_autosave_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+    let Some(path) = native_autosave_path() else {
+        return;
+    };
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    if ensure_private_dir(parent).is_err() {
+        return;
     }
-    let _ = std::fs::write(path, json);
+    let tmp_path = parent.join(format!(".autosave-{}.tmp", generate_unique_room_id()));
+    if write_private_new_file(&tmp_path, json.as_bytes()).is_ok() {
+        if std::fs::rename(&tmp_path, &path).is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_local_autosave() -> Option<String> {
-    let content = std::fs::read_to_string(native_autosave_path()).ok()?;
+    let path = native_autosave_path()?;
+    let meta = std::fs::metadata(&path).ok()?;
+    if meta.len() > MAX_LOCAL_FILE_BYTES {
+        return None;
+    }
+    let content = std::fs::read_to_string(path).ok()?;
     if content.trim().is_empty() {
         None
     } else {
@@ -244,7 +368,9 @@ pub fn load_local_autosave() -> Option<String> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn clear_local_autosave() {
-    let _ = std::fs::remove_file(native_autosave_path());
+    if let Some(path) = native_autosave_path() {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -256,6 +382,22 @@ pub fn hide_browser_splash() {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn is_page_hidden() -> bool {
     false
+}
+
+#[cfg(target_arch = "wasm32")]
+use base64 as _;
+
+#[cfg(target_arch = "wasm32")]
+struct ActiveWasmPicker {
+    _input: web_sys::HtmlInputElement,
+    _onchange: wasm_bindgen::closure::Closure<dyn FnMut()>,
+    reader: Option<(web_sys::FileReader, wasm_bindgen::closure::Closure<dyn FnMut()>)>,
+}
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static ACTIVE_IMAGE_PICKER: std::cell::RefCell<Option<ActiveWasmPicker>> = const { std::cell::RefCell::new(None) };
+    static ACTIVE_TEXT_PICKER: std::cell::RefCell<Option<ActiveWasmPicker>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -285,60 +427,16 @@ fn trigger_browser_download(filename: &str, mime: &str, bytes: &[u8]) -> Result<
 
 #[cfg(target_arch = "wasm32")]
 pub fn copy_png_to_system_clipboard(png_bytes: &[u8]) -> Result<(), String> {
-    let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png_bytes);
-    let data_url = format!("data:image/png;base64,{b64}");
+    use wasm_bindgen::JsCast;
+    let win = web_sys::window().ok_or("no window")?;
     let u8_array = js_sys::Uint8Array::from(png_bytes);
-    let data_url_js = wasm_bindgen::JsValue::from_str(&data_url);
-    let func = js_sys::Function::new_with_args(
-        "bytes, dataUrl",
-        "try {
-            const html = '<img src=\"' + dataUrl + '\" alt=\"Bohat Draw Diagram\"/>';
-            window.__bohatLastCopiedHtml = html;
-            if (!window.__bohatCopyHooked) {
-                window.__bohatCopyHooked = true;
-                window.addEventListener('copy', function(e) {
-                    if (window.__bohatLastCopiedHtml && e.clipboardData) {
-                        e.clipboardData.setData('text/html', window.__bohatLastCopiedHtml);
-                        e.preventDefault();
-                    }
-                }, true);
-            }
-            if (navigator.clipboard && window.ClipboardItem) {
-                const blob = new Blob([bytes], { type: 'image/png' });
-                const htmlBlob = new Blob([html], { type: 'text/html' });
-                navigator.clipboard.write([
-                    new ClipboardItem({ 'image/png': blob, 'text/html': htmlBlob })
-                ]).catch(function() {
-                    navigator.clipboard.write([
-                        new ClipboardItem({ 'image/png': blob })
-                    ]).catch(function() {});
-                });
-            } else {
-                const holder = document.createElement('div');
-                holder.contentEditable = 'true';
-                holder.style.position = 'fixed';
-                holder.style.left = '-9999px';
-                holder.style.top = '0';
-                holder.innerHTML = html;
-                document.body.appendChild(holder);
-                const range = document.createRange();
-                range.selectNodeContents(holder);
-                const sel = window.getSelection();
-                if (sel) {
-                    sel.removeAllRanges();
-                    sel.addRange(range);
-                    document.execCommand('copy');
-                    sel.removeAllRanges();
-                }
-                document.body.removeChild(holder);
-            }
-            return true;
-        } catch (_) {
-            return false;
-        }",
-    );
-    let _ = func.call2(&wasm_bindgen::JsValue::NULL, &u8_array, &data_url_js);
-    Ok(())
+    if let Ok(val) = js_sys::Reflect::get(&win, &wasm_bindgen::JsValue::from_str("__bohatCopyPng")) {
+        if let Ok(func) = val.dyn_into::<js_sys::Function>() {
+            let _ = func.call1(&win, &u8_array);
+            return Ok(());
+        }
+    }
+    Err("Clipboard helper unavailable".to_string())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -410,12 +508,23 @@ pub fn trigger_wasm_image_picker(
             }
         });
         reader.set_onload(Some(onload.as_ref().unchecked_ref()));
-        onload.forget();
         let _ = reader.read_as_array_buffer(&file);
+        ACTIVE_IMAGE_PICKER.with(|cell| {
+            if let Some(active) = cell.borrow_mut().as_mut() {
+                active.reader = Some((reader, onload));
+            }
+        });
     });
     input.set_onchange(Some(onchange.as_ref().unchecked_ref()));
-    onchange.forget();
-    input.click();
+    let click_input = input.clone();
+    ACTIVE_IMAGE_PICKER.with(|cell| {
+        *cell.borrow_mut() = Some(ActiveWasmPicker {
+            _input: input,
+            _onchange: onchange,
+            reader: None,
+        });
+    });
+    click_input.click();
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -456,12 +565,23 @@ pub fn trigger_wasm_text_picker(
             }
         });
         reader.set_onload(Some(onload.as_ref().unchecked_ref()));
-        onload.forget();
         let _ = reader.read_as_text(&file);
+        ACTIVE_TEXT_PICKER.with(|cell| {
+            if let Some(active) = cell.borrow_mut().as_mut() {
+                active.reader = Some((reader, onload));
+            }
+        });
     });
     input.set_onchange(Some(onchange.as_ref().unchecked_ref()));
-    onchange.forget();
-    input.click();
+    let click_input = input.clone();
+    ACTIVE_TEXT_PICKER.with(|cell| {
+        *cell.borrow_mut() = Some(ActiveWasmPicker {
+            _input: input,
+            _onchange: onchange,
+            reader: None,
+        });
+    });
+    click_input.click();
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -490,10 +610,39 @@ pub fn share_room_url(room: &str) -> String {
 }
 
 #[cfg(target_arch = "wasm32")]
+pub fn is_page_https() -> bool {
+    web_sys::window()
+        .and_then(|w| w.location().protocol().ok())
+        .as_deref()
+        == Some("https:")
+}
+
+#[cfg(target_arch = "wasm32")]
 pub fn generate_unique_room_id() -> String {
-    let a = (js_sys::Math::random() * 4_294_967_295.0) as u32;
-    let b = ((js_sys::Date::now() as u64) ^ ((js_sys::Math::random() * 65535.0) as u64)) & 0xffff;
-    format!("r-{a:08x}{b:04x}")
+    use wasm_bindgen::JsCast;
+    let mut bytes = [0u8; 16];
+    let mut filled = false;
+    if let Some(win) = web_sys::window() {
+        if let Ok(crypto) = js_sys::Reflect::get(&win, &wasm_bindgen::JsValue::from_str("crypto")) {
+            if let Ok(get_rv) =
+                js_sys::Reflect::get(&crypto, &wasm_bindgen::JsValue::from_str("getRandomValues"))
+            {
+                if let Ok(func) = get_rv.dyn_into::<js_sys::Function>() {
+                    let arr = js_sys::Uint8Array::new_with_length(16);
+                    if func.call1(&crypto, &arr).is_ok() {
+                        arr.copy_to(&mut bytes);
+                        filled = true;
+                    }
+                }
+            }
+        }
+    }
+    if !filled {
+        for b in &mut bytes {
+            *b = (js_sys::Math::random() * 256.0) as u8;
+        }
+    }
+    format_room_id_bytes(&bytes)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -542,19 +691,23 @@ pub fn clear_local_autosave() {
 
 #[cfg(target_arch = "wasm32")]
 pub fn set_browser_dirty_flag(dirty: bool) {
-    let func = js_sys::Function::new_with_args("d", "window.__bohatDirty = !!d;");
-    let _ = func.call1(
-        &wasm_bindgen::JsValue::NULL,
-        &wasm_bindgen::JsValue::from_bool(dirty),
-    );
+    if let Some(win) = web_sys::window() {
+        let _ = js_sys::Reflect::set(
+            &win,
+            &wasm_bindgen::JsValue::from_str("__bohatDirty"),
+            &wasm_bindgen::JsValue::from_bool(dirty),
+        );
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
 pub fn hide_browser_splash() {
-    let func = js_sys::Function::new_no_args(
-        "if (typeof window.__bohatHideSplash === 'function') window.__bohatHideSplash();",
-    );
-    let _ = func.call0(&wasm_bindgen::JsValue::NULL);
+    if let Some(el) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id("bohat_splash"))
+    {
+        el.remove();
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

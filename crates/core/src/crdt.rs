@@ -60,7 +60,7 @@ impl CrdtReplica {
     }
 
     pub fn next_timestamp(&mut self) -> HlcTimestamp {
-        self.clock += 1;
+        self.clock = self.clock.saturating_add(1);
         HlcTimestamp::new(self.clock, self.peer_id)
     }
 
@@ -98,7 +98,14 @@ impl CrdtReplica {
 
     /// Apply a local or remote `CrdtOp` idempotently and commutatively.
     pub fn apply_remote_op(&mut self, scene: &mut SceneGraph, op: CrdtOp) -> bool {
-        self.clock = self.clock.max(op.timestamp().logical_time);
+        const MAX_CLOCK_JUMP: u64 = 1_000_000;
+        const MAX_LOGICAL_TIME: u64 = u64::MAX / 2;
+        let remote_time = op.timestamp().logical_time;
+        if remote_time > MAX_LOGICAL_TIME || remote_time > self.clock.saturating_add(MAX_CLOCK_JUMP)
+        {
+            return false;
+        }
+        self.clock = self.clock.max(remote_time);
         match &op {
             CrdtOp::UpsertNode { ts, node } => {
                 if let Some(entry) = self
@@ -271,5 +278,38 @@ mod tests {
             scene_b.get_node(1).unwrap().title
         );
         assert_eq!(scene_a.get_node(1).unwrap().title, "Peer B Concurrent Edit");
+    }
+
+    #[test]
+    fn crdt_rejects_malicious_u64_max_clock_poisoning() {
+        let mut scene = SceneGraph::new();
+        let mut peer = CrdtReplica::new(1);
+
+        peer.local_upsert_node(
+            &mut scene,
+            Node::new_react_flow_card(1, "Legit v1", Rect::new(0.0, 0.0, 100.0, 60.0)),
+        );
+        assert_eq!(peer.clock, 1);
+
+        let malicious_op = CrdtOp::UpsertNode {
+            ts: HlcTimestamp::new(u64::MAX, 999),
+            node: Node::new_react_flow_card(1, "Poisoned", Rect::new(0.0, 0.0, 100.0, 60.0)),
+        };
+        assert!(!peer.apply_remote_op(&mut scene, malicious_op));
+        assert_eq!(peer.clock, 1);
+        assert_eq!(scene.get_node(1).unwrap().title, "Legit v1");
+
+        // Subsequent legitimate edits still advance clock cleanly without wrapping
+        peer.local_upsert_node(
+            &mut scene,
+            Node::new_react_flow_card(1, "Legit v2", Rect::new(10.0, 10.0, 100.0, 60.0)),
+        );
+        assert_eq!(peer.clock, 2);
+        assert_eq!(scene.get_node(1).unwrap().title, "Legit v2");
+
+        // next_timestamp saturates at u64::MAX instead of panicking/wrapping
+        peer.clock = u64::MAX;
+        let ts = peer.next_timestamp();
+        assert_eq!(ts.logical_time, u64::MAX);
     }
 }

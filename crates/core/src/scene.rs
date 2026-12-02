@@ -784,7 +784,7 @@ impl Node {
             PortDensity::Auto => auto_count(self.bounds.height),
             PortDensity::Fixed(n) => n.clamp(1, 7),
         };
-        let base_port = self.id * 100;
+        let base_port = self.id.wrapping_mul(100);
         let mut ports = Vec::with_capacity((horiz_count as usize + vert_count as usize) * 2);
         for (side_idx, (side, dir, prefix, count)) in [
             (PortSide::Top, PortDirection::Input, "top", horiz_count),
@@ -798,7 +798,7 @@ impl Node {
             for i in 0..count {
                 let t = (i as f32 + 1.0) / (count as f32 + 1.0);
                 ports.push(Port {
-                    id: base_port + (side_idx as u64) * 16 + (i as u64) + 1,
+                    id: base_port.wrapping_add((side_idx as u64) * 16 + (i as u64) + 1),
                     name: format!("{prefix}-{i}"),
                     direction: dir,
                     side,
@@ -981,6 +981,7 @@ pub struct SceneGraph {
     nodes: Vec<Node>,
     edges: Vec<Edge>,
     node_index: std::collections::HashMap<NodeId, usize>,
+    edge_index: std::collections::HashMap<EdgeId, usize>,
     node_rtree: RTree<NodeId>,
     edge_rtree: RTree<EdgeId>,
     next_id: u64,
@@ -992,6 +993,7 @@ impl SceneGraph {
             nodes: Vec::new(),
             edges: Vec::new(),
             node_index: std::collections::HashMap::new(),
+            edge_index: std::collections::HashMap::new(),
             node_rtree: RTree::new(16),
             edge_rtree: RTree::new(16),
             next_id: 1,
@@ -1000,7 +1002,7 @@ impl SceneGraph {
 
     pub fn allocate_id(&mut self) -> u64 {
         let id = self.next_id.max(1);
-        self.next_id = id + 1;
+        self.next_id = id.saturating_add(1);
         id
     }
 
@@ -1030,15 +1032,24 @@ impl SceneGraph {
     }
 
     pub fn get_edge(&self, id: EdgeId) -> Option<&Edge> {
-        self.edges.iter().find(|e| e.id == id)
+        self.edge_index
+            .get(&id)
+            .and_then(|&idx| self.edges.get(idx))
+            .filter(|e| e.id == id)
+            .or_else(|| self.edges.iter().find(|e| e.id == id))
     }
 
     pub fn get_edge_mut(&mut self, id: EdgeId) -> Option<&mut Edge> {
+        if let Some(&idx) = self.edge_index.get(&id) {
+            if self.edges.get(idx).is_some_and(|e| e.id == id) {
+                return self.edges.get_mut(idx);
+            }
+        }
         self.edges.iter_mut().find(|e| e.id == id)
     }
 
     pub fn insert_node(&mut self, node: Node) {
-        self.next_id = self.next_id.max(node.id + 1);
+        self.next_id = self.next_id.max(node.id.saturating_add(1));
         self.node_rtree.upsert(node.id, node.bounds);
         if let Some(&idx) = self.node_index.get(&node.id) {
             if let Some(existing) = self.nodes.get_mut(idx) {
@@ -1123,19 +1134,42 @@ impl SceneGraph {
     }
 
     pub fn insert_edge(&mut self, edge: Edge) {
-        self.next_id = self.next_id.max(edge.id + 1);
+        self.next_id = self.next_id.max(edge.id.saturating_add(1));
         let bounds = self.compute_edge_bounds(&edge);
         self.edge_rtree.upsert(edge.id, bounds);
-        if let Some(existing) = self.edges.iter_mut().find(|e| e.id == edge.id) {
+        if let Some(&idx) = self.edge_index.get(&edge.id) {
+            if let Some(existing) = self.edges.get_mut(idx) {
+                if existing.id == edge.id {
+                    *existing = edge;
+                    return;
+                }
+            }
+        }
+        if let Some((idx, existing)) = self
+            .edges
+            .iter_mut()
+            .enumerate()
+            .find(|(_, e)| e.id == edge.id)
+        {
             *existing = edge;
+            self.edge_index.insert(existing.id, idx);
         } else {
+            let idx = self.edges.len();
+            self.edge_index.insert(edge.id, idx);
             self.edges.push(edge);
         }
     }
 
     pub fn remove_edge(&mut self, id: EdgeId) -> Option<Edge> {
-        let idx = self.edges.iter().position(|e| e.id == id)?;
+        let idx = self
+            .edge_index
+            .remove(&id)
+            .filter(|&i| self.edges.get(i).is_some_and(|e| e.id == id))
+            .or_else(|| self.edges.iter().position(|e| e.id == id))?;
         let removed = self.edges.remove(idx);
+        for (i, e) in self.edges.iter().enumerate().skip(idx) {
+            self.edge_index.insert(e.id, i);
+        }
         self.edge_rtree.remove(id);
         Some(removed)
     }
@@ -1286,35 +1320,127 @@ impl SceneGraph {
             .map(|n| n.id)
     }
 
-    pub fn normalize_layer_order(&mut self) {
-        let mut order: Vec<(i32, NodeId)> = self.nodes.iter().map(|n| (n.z_index, n.id)).collect();
-        order.sort_by_key(|&(z, id)| (z, id));
-        let mut z_map: HashMap<NodeId, i32> = HashMap::new();
-        for (idx, &(_, id)) in order.iter().enumerate() {
-            z_map.insert(id, idx as i32);
+    /// Clears dangling, self-referential, and cyclic `parent_id` links in `O(N)` time
+    /// using iterative 3-color cycle detection (no call-stack recursion).
+    pub fn sanitize_parent_links(&mut self) {
+        let n = self.nodes.len();
+        if n == 0 {
+            return;
         }
-        let parent_of: HashMap<NodeId, Option<NodeId>> =
-            self.nodes.iter().map(|n| (n.id, n.parent_id)).collect();
-        for _ in 0..self.nodes.len().max(1) {
-            let mut changed = false;
-            for (&nid, &pid_opt) in &parent_of {
-                if let Some(pid) = pid_opt {
-                    let cz = z_map.get(&nid).copied().unwrap_or(0);
-                    let pz = z_map.get(&pid).copied().unwrap_or(0);
-                    if cz <= pz {
-                        z_map.insert(nid, pz + 1);
-                        changed = true;
+        let id_to_idx: HashMap<NodeId, usize> = self
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(idx, node)| (node.id, idx))
+            .collect();
+
+        // First clear dangling and self-referential parent links.
+        for node in &mut self.nodes {
+            if let Some(pid) = node.parent_id {
+                if pid == node.id || !id_to_idx.contains_key(&pid) {
+                    node.parent_id = None;
+                }
+            }
+        }
+
+        // Iterative 3-color cycle detection: 0 = unvisited, 1 = visiting, 2 = done.
+        let mut state = vec![0u8; n];
+        let mut path: Vec<usize> = Vec::new();
+        for start in 0..n {
+            if state[start] != 0 {
+                continue;
+            }
+            path.clear();
+            let mut curr = start;
+            loop {
+                state[curr] = 1;
+                path.push(curr);
+                let next_opt = self.nodes[curr]
+                    .parent_id
+                    .and_then(|pid| id_to_idx.get(&pid).copied());
+                match next_opt {
+                    None => break,
+                    Some(next) => {
+                        if state[next] == 1 {
+                            // Cycle detected: sever back-edge from `curr` to `next`.
+                            self.nodes[curr].parent_id = None;
+                            break;
+                        } else if state[next] == 2 {
+                            break;
+                        } else {
+                            curr = next;
+                        }
                     }
                 }
             }
-            if !changed {
-                break;
+            for &idx in &path {
+                state[idx] = 2;
             }
         }
-        for node in &mut self.nodes {
-            if let Some(&z) = z_map.get(&node.id) {
-                node.z_index = z;
+    }
+
+    pub fn normalize_layer_order(&mut self) {
+        self.sanitize_parent_links();
+        let n = self.nodes.len();
+        if n == 0 {
+            return;
+        }
+
+        let mut order: Vec<(i32, NodeId, usize)> = self
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(idx, node)| (node.z_index, node.id, idx))
+            .collect();
+        order.sort_by_key(|&(z, id, _)| (z, id));
+
+        let mut z_vals = vec![0i32; n];
+        for (rank, &(_, _, idx)) in order.iter().enumerate() {
+            z_vals[idx] = i32::try_from(rank).unwrap_or(i32::MAX);
+        }
+
+        let id_to_idx: HashMap<NodeId, usize> = self
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(idx, node)| (node.id, idx))
+            .collect();
+
+        // Iterative memoized parent-before-child propagation in O(N) time.
+        let mut resolved = vec![false; n];
+        let mut chain: Vec<usize> = Vec::new();
+        for start in 0..n {
+            if resolved[start] {
+                continue;
             }
+            chain.clear();
+            let mut curr = start;
+            while !resolved[curr] {
+                chain.push(curr);
+                match self.nodes[curr]
+                    .parent_id
+                    .and_then(|pid| id_to_idx.get(&pid).copied())
+                {
+                    Some(parent_idx) => curr = parent_idx,
+                    None => break,
+                }
+            }
+            for &idx in chain.iter().rev() {
+                if let Some(parent_idx) = self.nodes[idx]
+                    .parent_id
+                    .and_then(|pid| id_to_idx.get(&pid).copied())
+                {
+                    let min_child_z = z_vals[parent_idx].saturating_add(1);
+                    if z_vals[idx] < min_child_z {
+                        z_vals[idx] = min_child_z;
+                    }
+                }
+                resolved[idx] = true;
+            }
+        }
+
+        for (idx, node) in self.nodes.iter_mut().enumerate() {
+            node.z_index = z_vals[idx];
         }
     }
 
@@ -1322,45 +1448,65 @@ impl SceneGraph {
         let mut children_map: HashMap<Option<NodeId>, Vec<&Node>> = HashMap::new();
         let existing: HashSet<NodeId> = self.nodes.iter().map(|n| n.id).collect();
         for node in &self.nodes {
-            let parent = node.parent_id.filter(|pid| existing.contains(pid));
+            let parent = node
+                .parent_id
+                .filter(|&pid| pid != node.id && existing.contains(&pid));
             children_map.entry(parent).or_default().push(node);
         }
         for list in children_map.values_mut() {
             list.sort_by(|a, b| b.z_index.cmp(&a.z_index).then_with(|| b.id.cmp(&a.id)));
         }
         let mut out = Vec::with_capacity(self.nodes.len());
-        fn dfs(
-            parent: Option<NodeId>,
-            depth: usize,
-            map: &HashMap<Option<NodeId>, Vec<&Node>>,
-            visited: &mut HashSet<NodeId>,
-            out: &mut Vec<LayerRow>,
-        ) {
-            if let Some(list) = map.get(&parent) {
-                for node in list {
-                    if visited.insert(node.id) {
-                        out.push(LayerRow {
-                            node_id: node.id,
-                            depth,
-                        });
-                        dfs(Some(node.id), depth + 1, map, visited, out);
+        let mut visited = HashSet::with_capacity(self.nodes.len());
+        let mut stack: Vec<(NodeId, usize)> = Vec::new();
+
+        if let Some(roots) = children_map.get(&None) {
+            for node in roots.iter().rev() {
+                stack.push((node.id, 0));
+            }
+        }
+
+        while let Some((node_id, depth)) = stack.pop() {
+            if visited.insert(node_id) {
+                out.push(LayerRow { node_id, depth });
+                if let Some(children) = children_map.get(&Some(node_id)) {
+                    for child in children.iter().rev() {
+                        if !visited.contains(&child.id) {
+                            stack.push((child.id, depth + 1));
+                        }
                     }
                 }
             }
         }
-        let mut visited = HashSet::new();
-        dfs(None, 0, &children_map, &mut visited, &mut out);
+
+        // Fallback: append any unvisited nodes (e.g. from pure parent cycles) at depth 0.
+        if visited.len() < self.nodes.len() {
+            let mut unvisited: Vec<&Node> = self
+                .nodes
+                .iter()
+                .filter(|n| !visited.contains(&n.id))
+                .collect();
+            unvisited.sort_by(|a, b| b.z_index.cmp(&a.z_index).then_with(|| b.id.cmp(&a.id)));
+            for node in unvisited {
+                if visited.insert(node.id) {
+                    out.push(LayerRow {
+                        node_id: node.id,
+                        depth: 0,
+                    });
+                }
+            }
+        }
         out
     }
 
     pub fn bring_to_front(&mut self, ids: &[NodeId]) {
         let max_z = self.nodes.iter().map(|n| n.z_index).max().unwrap_or(0);
         let set: HashSet<NodeId> = ids.iter().copied().collect();
-        let mut next = max_z + 1;
+        let mut next = max_z.saturating_add(1);
         for node in &mut self.nodes {
             if set.contains(&node.id) {
                 node.z_index = next;
-                next += 1;
+                next = next.saturating_add(1);
             }
         }
         self.normalize_layer_order();
@@ -1369,11 +1515,12 @@ impl SceneGraph {
     pub fn send_to_back(&mut self, ids: &[NodeId]) {
         let min_z = self.nodes.iter().map(|n| n.z_index).min().unwrap_or(0);
         let set: HashSet<NodeId> = ids.iter().copied().collect();
-        let mut next = min_z - (ids.len() as i32) - 1;
+        let count = i32::try_from(ids.len()).unwrap_or(i32::MAX);
+        let mut next = min_z.saturating_sub(count).saturating_sub(1);
         for node in &mut self.nodes {
             if set.contains(&node.id) {
                 node.z_index = next;
-                next += 1;
+                next = next.saturating_add(1);
             }
         }
         self.normalize_layer_order();
@@ -1383,7 +1530,7 @@ impl SceneGraph {
         let set: HashSet<NodeId> = ids.iter().copied().collect();
         for node in &mut self.nodes {
             if set.contains(&node.id) {
-                node.z_index += 2;
+                node.z_index = node.z_index.saturating_add(2);
             }
         }
         self.normalize_layer_order();
@@ -1393,7 +1540,7 @@ impl SceneGraph {
         let set: HashSet<NodeId> = ids.iter().copied().collect();
         for node in &mut self.nodes {
             if set.contains(&node.id) {
-                node.z_index -= 2;
+                node.z_index = node.z_index.saturating_sub(2);
             }
         }
         self.normalize_layer_order();
@@ -1442,7 +1589,13 @@ impl SceneGraph {
         let section_bounds = Rect::new(bounds.x, bounds.y - 22.0, bounds.width, bounds.height + 22.0);
         let sid = self.allocate_id();
         let mut section = Node::new_shape(sid, title, section_bounds, ShapeKind::Section);
-        section.z_index = self.nodes.iter().map(|n| n.z_index).min().unwrap_or(0) - 1;
+        section.z_index = self
+            .nodes
+            .iter()
+            .map(|n| n.z_index)
+            .min()
+            .unwrap_or(0)
+            .saturating_sub(1);
         self.insert_node(section);
         let id_set: HashSet<NodeId> = ids.iter().copied().collect();
         for node in &mut self.nodes {
@@ -1651,7 +1804,7 @@ impl SceneGraph {
 
     /// Replace an edge's custom routing waypoints and update its spatial index envelope.
     pub fn set_edge_waypoints(&mut self, edge_id: EdgeId, waypoints: Vec<Point>) -> bool {
-        let Some(edge) = self.edges.iter_mut().find(|e| e.id == edge_id) else {
+        let Some(edge) = self.get_edge_mut(edge_id) else {
             return false;
         };
         edge.waypoints = waypoints;
@@ -1663,7 +1816,7 @@ impl SceneGraph {
 
     /// Move a single waypoint `index` on `edge_id` to `new_pos` (or insert if empty).
     pub fn move_edge_waypoint(&mut self, edge_id: EdgeId, index: usize, new_pos: Point) -> bool {
-        let Some(edge) = self.edges.iter_mut().find(|e| e.id == edge_id) else {
+        let Some(edge) = self.get_edge_mut(edge_id) else {
             return false;
         };
         if index < edge.waypoints.len() {
@@ -1684,7 +1837,7 @@ impl SceneGraph {
         new_source: (NodeId, Option<PortId>),
         new_target: (NodeId, Option<PortId>),
     ) -> bool {
-        let Some(edge) = self.edges.iter_mut().find(|e| e.id == edge_id) else {
+        let Some(edge) = self.get_edge_mut(edge_id) else {
             return false;
         };
         edge.source_node = new_source.0;
@@ -1789,5 +1942,72 @@ mod tests {
             graph.get_edge(e1_id).unwrap().waypoints,
             vec![Point::new(320.0, 60.0)]
         );
+    }
+
+    #[test]
+    fn cyclic_and_deep_parent_chains_do_not_overflow_or_drop_nodes() {
+        // 1. Pure cycle + dangling + self-referential links
+        let mut graph = SceneGraph::new();
+        let mut a = Node::new_react_flow_card(1, "A", Rect::new(0.0, 0.0, 80.0, 40.0));
+        let mut b = Node::new_react_flow_card(2, "B", Rect::new(0.0, 0.0, 80.0, 40.0));
+        let mut c = Node::new_react_flow_card(3, "C", Rect::new(0.0, 0.0, 80.0, 40.0));
+        let mut d = Node::new_react_flow_card(4, "D", Rect::new(0.0, 0.0, 80.0, 40.0));
+        a.parent_id = Some(2);
+        b.parent_id = Some(1);
+        c.parent_id = Some(3); // self-ref
+        d.parent_id = Some(999); // dangling
+        graph.insert_node(a);
+        graph.insert_node(b);
+        graph.insert_node(c);
+        graph.insert_node(d);
+
+        // Even before sanitize, hierarchical_layers_for_panel must return all 4 nodes
+        let rows_before = graph.hierarchical_layers_for_panel();
+        assert_eq!(rows_before.len(), 4);
+
+        graph.normalize_layer_order();
+        assert_eq!(graph.get_node(3).unwrap().parent_id, None);
+        assert_eq!(graph.get_node(4).unwrap().parent_id, None);
+        // At least one edge of the 1<->2 cycle must be broken
+        assert!(
+            graph.get_node(1).unwrap().parent_id.is_none()
+                || graph.get_node(2).unwrap().parent_id.is_none()
+        );
+        let rows_after = graph.hierarchical_layers_for_panel();
+        assert_eq!(rows_after.len(), 4);
+
+        // 2. 10,000-deep parent chain must not stack-overflow
+        let mut deep = SceneGraph::new();
+        let depth = 10_000u64;
+        for id in 1..=depth {
+            let mut n = Node::new_react_flow_card(id, "N", Rect::new(0.0, 0.0, 40.0, 40.0));
+            if id > 1 {
+                n.parent_id = Some(id - 1);
+            }
+            deep.insert_node(n);
+        }
+        deep.normalize_layer_order();
+        let deep_rows = deep.hierarchical_layers_for_panel();
+        assert_eq!(deep_rows.len(), depth as usize);
+        assert_eq!(deep_rows.first().unwrap().depth, 0);
+        assert_eq!(deep_rows.last().unwrap().depth, (depth - 1) as usize);
+    }
+
+    #[test]
+    fn u64_max_node_id_and_z_index_saturation_do_not_panic() {
+        let mut graph = SceneGraph::new();
+        let mut max_node =
+            Node::new_react_flow_card(u64::MAX, "Max", Rect::new(0.0, 0.0, 120.0, 60.0));
+        max_node.z_index = i32::MAX;
+        graph.insert_node(max_node);
+        let _ = graph.allocate_id();
+        graph.bring_to_front(&[u64::MAX]);
+        graph.bring_forward(&[u64::MAX]);
+        if let Some(n) = graph.get_node_mut(u64::MAX) {
+            n.z_index = i32::MIN;
+        }
+        graph.send_to_back(&[u64::MAX]);
+        graph.send_backward(&[u64::MAX]);
+        assert!(graph.get_node(u64::MAX).is_some());
     }
 }

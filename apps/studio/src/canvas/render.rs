@@ -242,12 +242,14 @@ pub(super) fn draw_canvas_background(
             _ => Color32::from_rgba_unmultiplied(130, 142, 168, 44),
         };
         let line_stroke = Stroke::new(1.0_f32, minor_col);
-        let iso_step = step * 1.6;
+        let iso_step = (step * 1.6).max(1.0);
         let h = canvas_rect.height();
         let w = canvas_rect.width();
         let diag = w + h * 2.0;
         let mut d = -h * 1.8 + pan.x.rem_euclid(iso_step);
-        while d < diag {
+        let mut iso_iters = 0usize;
+        while d.is_finite() && diag.is_finite() && d < diag && iso_iters < 4096 {
+            iso_iters += 1;
             let p0 = Pos2::new(canvas_rect.min.x + d, canvas_rect.min.y);
             let p1 = Pos2::new(canvas_rect.min.x + d + h * 1.732, canvas_rect.max.y);
             painter.line_segment([p0, p1], line_stroke);
@@ -266,7 +268,7 @@ pub(super) fn draw_stroked_polyline(
     style: BorderStyle,
     dash_offset: f32,
 ) {
-    if pts.len() < 2 || matches!(style, BorderStyle::None) {
+    if pts.len() < 2 || matches!(style, BorderStyle::None) || !dash_offset.is_finite() {
         return;
     }
     match style {
@@ -284,11 +286,12 @@ pub(super) fn draw_stroked_polyline(
             ));
         }
         BorderStyle::Dashed | BorderStyle::Dotted | BorderStyle::DashDot => {
+            const MAX_STEPS_PER_SEGMENT: usize = 2048;
             let (dash, gap) = match style {
-                BorderStyle::Dashed => (8.0, 5.0),
-                BorderStyle::Dotted => (2.5, 4.0),
-                BorderStyle::DashDot => (9.0, 4.0),
-                _ => (8.0, 5.0),
+                BorderStyle::Dashed => (8.0_f32, 5.0_f32),
+                BorderStyle::Dotted => (2.5_f32, 4.0_f32),
+                BorderStyle::DashDot => (9.0_f32, 4.0_f32),
+                _ => (8.0_f32, 5.0_f32),
             };
             let period = dash + gap;
             let mut dist_acc = dash_offset.rem_euclid(period);
@@ -296,30 +299,44 @@ pub(super) fn draw_stroked_polyline(
             for w in pts.windows(2) {
                 let a = w[0];
                 let b = w[1];
+                if !a.x.is_finite() || !a.y.is_finite() || !b.x.is_finite() || !b.y.is_finite() {
+                    continue;
+                }
                 let seg = b - a;
                 let len = seg.length();
-                if len < 0.001 {
+                if !len.is_finite() || len < 0.001 {
                     continue;
                 }
                 let dir = seg / len;
-                let mut pos = 0.0;
-                while pos < len {
+                let mut pos = 0.0_f32;
+                let mut steps = 0usize;
+                while pos < len && steps < MAX_STEPS_PER_SEGMENT {
+                    steps += 1;
                     let phase = (dist_acc + pos).rem_euclid(period);
-                    if phase < dash {
-                        let step = (dash - phase).min(len - pos);
+                    let remaining = len - pos;
+                    let step = if phase < dash {
+                        let s = (dash - phase).max(1.0).min(remaining);
                         push_mesh_segment(
                             &mut mesh,
                             a + dir * pos,
-                            a + dir * (pos + step),
+                            a + dir * (pos + s),
                             stroke.width,
                             stroke.color,
                         );
-                        pos += step;
+                        s
                     } else {
-                        pos += (period - phase).min(len - pos);
+                        (period - phase).max(1.0).min(remaining)
+                    };
+                    if !step.is_finite() || step <= 0.0 {
+                        break;
                     }
+                    let next_pos = pos + step;
+                    if next_pos <= pos {
+                        break;
+                    }
+                    pos = next_pos;
                 }
-                dist_acc += len;
+                dist_acc = (dist_acc + len).rem_euclid(period);
             }
             if !mesh.vertices.is_empty() {
                 painter.add(egui::Shape::mesh(mesh));
@@ -2397,12 +2414,22 @@ fn draw_curved_edge_label(
     show_bg: bool,
     fast_mode: bool,
 ) {
-    if screen_pts.len() < 2 || label.is_empty() {
+    if screen_pts.len() < 2
+        || label.is_empty()
+        || !font_px.is_finite()
+        || !t_pos.is_finite()
+        || !offset_y.is_finite()
+    {
         return;
     }
     let mut path: Vec<Pos2> = screen_pts.to_vec();
     let first = path[0];
-    let last = *path.last().unwrap();
+    let Some(&last) = path.last() else {
+        return;
+    };
+    if !first.x.is_finite() || !first.y.is_finite() || !last.x.is_finite() || !last.y.is_finite() {
+        return;
+    }
     let reversed = last.x < first.x - 1.0 || ((last.x - first.x).abs() <= 1.0 && last.y > first.y);
     if reversed {
         path.reverse();
@@ -2410,7 +2437,7 @@ fn draw_curved_edge_label(
     let effective_t = if reversed { 1.0 - t_pos } else { t_pos };
 
     let total_len: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
-    if total_len < 12.0 {
+    if !total_len.is_finite() || total_len < 12.0 {
         return;
     }
 

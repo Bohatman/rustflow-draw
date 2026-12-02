@@ -16,9 +16,65 @@ use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 pub const SESSION_COOKIE: &str = "bohat_session";
+pub const HOST_SESSION_COOKIE: &str = "__Host-bohat_session";
+pub const OAUTH_NONCE_COOKIE: &str = "bohat_oauth_nonce";
+pub const HOST_OAUTH_NONCE_COOKIE: &str = "__Host-bohat_oauth_nonce";
+const SESSION_TTL_SECS: u64 = 30 * 86_400;
+const MAX_SESSIONS: usize = 5_000;
+const MAX_UPSTREAM_ERR_BYTES: usize = 4096;
+const MAX_OAUTH_JSON_BYTES: usize = 256 * 1024;
+
+pub(crate) enum ReadBoundedError {
+    TooLarge,
+    Network(String),
+}
+
+pub(crate) async fn read_response_bounded(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, ReadBoundedError> {
+    if let Some(len) = resp.content_length() {
+        if len > max_bytes as u64 {
+            return Err(ReadBoundedError::TooLarge);
+        }
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| ReadBoundedError::Network(e.to_string()))?
+    {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(ReadBoundedError::TooLarge);
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
+
+pub(crate) async fn read_error_body_bounded(resp: reqwest::Response) -> String {
+    match read_response_bounded(resp, MAX_UPSTREAM_ERR_BYTES).await {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(ReadBoundedError::TooLarge) => {
+            format!("<upstream error body exceeded {MAX_UPSTREAM_ERR_BYTES} bytes>")
+        }
+        Err(ReadBoundedError::Network(e)) => format!("<failed to read upstream error: {e}>"),
+    }
+}
+
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
 
 #[derive(Debug, Clone)]
 pub struct GoogleOAuthConfig {
@@ -63,14 +119,27 @@ pub struct StoredSession {
     pub access_token: String,
     pub refresh_token: Option<String>,
     pub expires_at: u64,
+    #[serde(default)]
+    pub session_expires_at: u64,
     pub root_folder_id: Option<String>,
     #[serde(default)]
     pub root_folder_name: Option<String>,
 }
 
+impl StoredSession {
+    pub fn effective_session_expires_at(&self) -> u64 {
+        if self.session_expires_at == 0 {
+            self.expires_at.saturating_add(SESSION_TTL_SECS)
+        } else {
+            self.session_expires_at
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PendingOAuthState {
     pub code_verifier: String,
+    pub browser_nonce: String,
     pub native_port: Option<u16>,
     pub created_at: u64,
 }
@@ -81,6 +150,8 @@ pub struct AuthStore {
     pub sessions: RwLock<HashMap<String, StoredSession>>,
     pub pending: RwLock<HashMap<String, PendingOAuthState>>,
     pub store_path: PathBuf,
+    persist_lock: Mutex<()>,
+    refresh_lock: Mutex<()>,
 }
 
 impl AuthStore {
@@ -93,6 +164,7 @@ impl AuthStore {
             .and_then(|raw| serde_json::from_str::<HashMap<String, StoredSession>>(&raw).ok())
             .unwrap_or_default();
         let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(std::time::Duration::from_secs(5))
             .timeout(std::time::Duration::from_secs(15))
             .build()
@@ -103,21 +175,31 @@ impl AuthStore {
             sessions: RwLock::new(loaded),
             pending: RwLock::new(HashMap::new()),
             store_path,
+            persist_lock: Mutex::new(()),
+            refresh_lock: Mutex::new(()),
         }
     }
 
     pub async fn persist(&self) {
-        let guard = self.sessions.read().await;
-        if let Some(parent) = self.store_path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+        let _lock = self.persist_lock.lock().await;
+        let snapshot_raw = {
+            let guard = self.sessions.read().await;
+            serde_json::to_string_pretty(&*guard).ok()
+        };
+        let Some(raw) = snapshot_raw else {
+            return;
+        };
+        let store_path = self.store_path.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Some(parent) = store_path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+                }
             }
-        }
-        if let Ok(raw) = serde_json::to_string_pretty(&*guard) {
-            let tmp_path = self.store_path.with_extension("json.tmp");
+            let tmp_path = store_path.with_extension("json.tmp");
             #[cfg(unix)]
             {
                 use std::io::Write;
@@ -130,7 +212,7 @@ impl AuthStore {
                     .open(&tmp_path)
                 {
                     if f.write_all(raw.as_bytes()).is_ok() && f.sync_all().is_ok() {
-                        let _ = std::fs::rename(&tmp_path, &self.store_path);
+                        let _ = std::fs::rename(&tmp_path, &store_path);
                     } else {
                         let _ = std::fs::remove_file(&tmp_path);
                     }
@@ -138,11 +220,17 @@ impl AuthStore {
             }
             #[cfg(not(unix))]
             {
-                if std::fs::write(&tmp_path, raw).is_ok() {
-                    let _ = std::fs::rename(&tmp_path, &self.store_path);
+                use std::io::Write;
+                if let Ok(mut f) = std::fs::File::create(&tmp_path) {
+                    if f.write_all(raw.as_bytes()).is_ok() && f.sync_all().is_ok() {
+                        let _ = std::fs::rename(&tmp_path, &store_path);
+                    } else {
+                        let _ = std::fs::remove_file(&tmp_path);
+                    }
                 }
             }
-        }
+        })
+        .await;
     }
 
     pub async fn get_valid_session(&self, token: &str) -> Option<StoredSession> {
@@ -151,9 +239,31 @@ impl AuthStore {
             guard.get(token).cloned()?
         };
         let now = unix_now();
+        if current.effective_session_expires_at() <= now {
+            self.sessions.write().await.remove(token);
+            self.persist().await;
+            return None;
+        }
         if current.expires_at > now + 60 {
             return Some(current);
         }
+
+        let _refresh_guard = self.refresh_lock.lock().await;
+        let current = {
+            let guard = self.sessions.read().await;
+            guard.get(token).cloned()?
+        };
+        let now = unix_now();
+        if current.effective_session_expires_at() <= now {
+            self.sessions.write().await.remove(token);
+            drop(_refresh_guard);
+            self.persist().await;
+            return None;
+        }
+        if current.expires_at > now + 60 {
+            return Some(current);
+        }
+
         let refresh = current.refresh_token.clone()?;
         let cfg = self.oauth.as_ref()?;
         let refreshed = self.refresh_access_token(cfg, &refresh).await.ok()?;
@@ -167,6 +277,7 @@ impl AuthStore {
             }
             entry.clone()
         };
+        drop(_refresh_guard);
         self.persist().await;
         Some(updated)
     }
@@ -203,13 +314,23 @@ impl AuthStore {
             ])
             .send()
             .await
-            .map_err(|e| format!("token refresh request failed: {e}"))?;
+            .map_err(|e| {
+                eprintln!("[auth] token refresh request failed: {e}");
+                "token refresh failed".to_string()
+            })?;
         if !resp.status().is_success() {
-            return Err(format!("token refresh status {}", resp.status()));
+            let st = resp.status();
+            let txt = read_error_body_bounded(resp).await;
+            eprintln!("[auth] token refresh failed ({st}): {txt}");
+            return Err("token refresh failed".to_string());
         }
-        resp.json::<GoogleTokenResponse>()
+        let body = read_response_bounded(resp, MAX_OAUTH_JSON_BYTES)
             .await
-            .map_err(|e| format!("token refresh decode failed: {e}"))
+            .map_err(|_| "token refresh response error".to_string())?;
+        serde_json::from_slice::<GoogleTokenResponse>(&body).map_err(|e| {
+            eprintln!("[auth] token refresh decode failed: {e}");
+            "token refresh decode failed".to_string()
+        })
     }
 }
 
@@ -246,6 +367,26 @@ pub fn pkce_code_challenge(verifier: &str) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
 }
 
+fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+    for hdr in headers.get_all(header::COOKIE) {
+        let Ok(cookie_hdr) = hdr.to_str() else {
+            continue;
+        };
+        for part in cookie_hdr.split(';') {
+            let kv = part.trim();
+            if let Some((k, v)) = kv.split_once('=') {
+                if k.trim() == name {
+                    let trimmed = v.trim();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 pub fn extract_session_token(headers: &HeaderMap) -> Option<String> {
     if let Some(auth) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
         if let Some(tok) = auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("bearer ")) {
@@ -255,17 +396,23 @@ pub fn extract_session_token(headers: &HeaderMap) -> Option<String> {
             }
         }
     }
-    let cookie_hdr = headers.get(header::COOKIE)?.to_str().ok()?;
-    for part in cookie_hdr.split(';') {
-        let kv = part.trim();
-        if let Some(val) = kv.strip_prefix(&format!("{SESSION_COOKIE}=")) {
-            let trimmed = val.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_string());
-            }
+    extract_cookie(headers, HOST_SESSION_COOKIE)
+        .or_else(|| extract_cookie(headers, SESSION_COOKIE))
+}
+
+fn clear_oauth_nonce_cookies(resp: &mut Response, is_https: bool) {
+    if is_https {
+        if let Ok(val) = HeaderValue::from_str(&format!(
+            "{HOST_OAUTH_NONCE_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0"
+        )) {
+            resp.headers_mut().append(header::SET_COOKIE, val);
         }
     }
-    None
+    if let Ok(val) = HeaderValue::from_str(&format!(
+        "{OAUTH_NONCE_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
+    )) {
+        resp.headers_mut().append(header::SET_COOKIE, val);
+    }
 }
 
 #[derive(Deserialize)]
@@ -293,6 +440,7 @@ pub async fn google_login(
 
     let state_tok = random_token_b64(24);
     let verifier = random_token_b64(32);
+    let browser_nonce = random_token_b64(24);
     let challenge = pkce_code_challenge(&verifier);
 
     let allow_native_loopback = !cfg.is_https()
@@ -314,6 +462,7 @@ pub async fn google_login(
             state_tok.clone(),
             PendingOAuthState {
                 code_verifier: verifier,
+                browser_nonce: browser_nonce.clone(),
                 native_port: safe_native_port,
                 created_at: unix_now(),
             },
@@ -329,7 +478,20 @@ pub async fn google_login(
         urlencoding::encode(&state_tok),
         urlencoding::encode(&challenge),
     );
-    Redirect::temporary(&auth_url).into_response()
+    let nonce_cookie = if cfg.is_https() {
+        format!(
+            "{HOST_OAUTH_NONCE_COOKIE}={browser_nonce}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600"
+        )
+    } else {
+        format!(
+            "{OAUTH_NONCE_COOKIE}={browser_nonce}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600"
+        )
+    };
+    let mut resp = Redirect::temporary(&auth_url).into_response();
+    if let Ok(val) = HeaderValue::from_str(&nonce_cookie) {
+        resp.headers_mut().append(header::SET_COOKIE, val);
+    }
+    resp
 }
 
 #[derive(Deserialize)]
@@ -361,28 +523,61 @@ struct GoogleUserInfo {
 
 pub async fn google_callback(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Query(query): Query<CallbackQuery>,
 ) -> Response {
+    let is_https = state.auth.oauth.as_ref().is_some_and(|c| c.is_https());
     if let Some(err) = query.error {
         let clean_err: String = err.chars().take(160).collect();
         let safe_err = escape_html(&clean_err);
-        return (
+        let mut resp = (
             StatusCode::BAD_REQUEST,
             Html(format!(
                 "<html><body style='font-family:sans-serif;padding:24px'><h2>Google Sign-In Cancelled</h2><p>{safe_err}</p><p><a href='/'>Return to Bohat Draw.io</a></p></body></html>"
             )),
         )
             .into_response();
+        clear_oauth_nonce_cookies(&mut resp, is_https);
+        return resp;
     }
     let Some(cfg) = state.auth.oauth.as_ref() else {
         return (StatusCode::SERVICE_UNAVAILABLE, "Google OAuth not configured").into_response();
     };
     let (Some(code), Some(state_tok)) = (query.code, query.state) else {
-        return (StatusCode::BAD_REQUEST, "Missing code or state").into_response();
+        let mut resp = (StatusCode::BAD_REQUEST, "Missing code or state").into_response();
+        clear_oauth_nonce_cookies(&mut resp, is_https);
+        return resp;
     };
     let Some(pending) = state.auth.pending.write().await.remove(&state_tok) else {
-        return (StatusCode::BAD_REQUEST, "Invalid or expired OAuth state").into_response();
+        let mut resp = (StatusCode::BAD_REQUEST, "Invalid or expired OAuth state").into_response();
+        clear_oauth_nonce_cookies(&mut resp, is_https);
+        return resp;
     };
+
+    let nonce_cookie_name = if cfg.is_https() {
+        HOST_OAUTH_NONCE_COOKIE
+    } else {
+        OAUTH_NONCE_COOKIE
+    };
+    let cookie_nonce = extract_cookie(&headers, nonce_cookie_name);
+    let nonce_valid = cookie_nonce
+        .as_deref()
+        .is_some_and(|v| constant_time_eq(v.as_bytes(), pending.browser_nonce.as_bytes()));
+    if !nonce_valid {
+        let mut resp = (
+            StatusCode::BAD_REQUEST,
+            Html(
+                "<html><body style='font-family:sans-serif;padding:24px'>\
+                 <h2>Sign-In Session Verification Failed</h2>\
+                 <p>Your browser sign-in verification cookie was missing or mismatched. Please start Google Sign-In again.</p>\
+                 <p><a href='/'>Return to Bohat Draw.io</a></p>\
+                 </body></html>",
+            ),
+        )
+            .into_response();
+        clear_oauth_nonce_cookies(&mut resp, is_https);
+        return resp;
+    }
 
     let redirect_uri = cfg.redirect_uri();
     let tok_resp = match state
@@ -400,24 +595,42 @@ pub async fn google_callback(
         .send()
         .await
     {
-        Ok(r) if r.status().is_success() => match r.json::<GoogleTokenResponse>().await {
-            Ok(parsed) => parsed,
-            Err(e) => {
-                return (StatusCode::BAD_GATEWAY, format!("Token decode error: {e}")).into_response()
+        Ok(r) if r.status().is_success() => match read_response_bounded(r, MAX_OAUTH_JSON_BYTES).await {
+            Ok(bytes) => match serde_json::from_slice::<GoogleTokenResponse>(&bytes) {
+                Ok(parsed) => parsed,
+                Err(e) => {
+                    eprintln!("[auth] Google token decode error: {e}");
+                    let mut resp =
+                        (StatusCode::BAD_GATEWAY, "Authentication provider response error")
+                            .into_response();
+                    clear_oauth_nonce_cookies(&mut resp, is_https);
+                    return resp;
+                }
+            },
+            Err(_) => {
+                eprintln!("[auth] Google token response read error or oversized");
+                let mut resp = (StatusCode::BAD_GATEWAY, "Authentication provider response error")
+                    .into_response();
+                clear_oauth_nonce_cookies(&mut resp, is_https);
+                return resp;
             }
         },
         Ok(r) => {
             let status = r.status();
-            let txt = r.text().await.unwrap_or_default();
-            return (
-                StatusCode::BAD_GATEWAY,
-                format!("Google token exchange failed ({status}): {txt}"),
-            )
-                .into_response();
+            let txt = read_error_body_bounded(r).await;
+            eprintln!("[auth] Google token exchange failed ({status}): {txt}");
+            let mut resp =
+                (StatusCode::BAD_GATEWAY, "Google sign-in token exchange failed").into_response();
+            clear_oauth_nonce_cookies(&mut resp, is_https);
+            return resp;
         }
         Err(e) => {
-            return (StatusCode::BAD_GATEWAY, format!("Google token request error: {e}"))
-                .into_response()
+            eprintln!("[auth] Google token request error: {e}");
+            let mut resp =
+                (StatusCode::BAD_GATEWAY, "Failed to contact authentication provider")
+                    .into_response();
+            clear_oauth_nonce_cookies(&mut resp, is_https);
+            return resp;
         }
     };
 
@@ -429,23 +642,41 @@ pub async fn google_callback(
         .send()
         .await
     {
-        Ok(r) if r.status().is_success() => match r.json::<GoogleUserInfo>().await {
-            Ok(u) => u,
-            Err(e) => {
-                return (StatusCode::BAD_GATEWAY, format!("Userinfo decode error: {e}"))
-                    .into_response()
+        Ok(r) if r.status().is_success() => match read_response_bounded(r, MAX_OAUTH_JSON_BYTES).await {
+            Ok(bytes) => match serde_json::from_slice::<GoogleUserInfo>(&bytes) {
+                Ok(u) => u,
+                Err(e) => {
+                    eprintln!("[auth] Google userinfo decode error: {e}");
+                    let mut resp =
+                        (StatusCode::BAD_GATEWAY, "Failed to read Google profile").into_response();
+                    clear_oauth_nonce_cookies(&mut resp, is_https);
+                    return resp;
+                }
+            },
+            Err(_) => {
+                eprintln!("[auth] Google userinfo read error or oversized");
+                let mut resp =
+                    (StatusCode::BAD_GATEWAY, "Failed to read Google profile").into_response();
+                clear_oauth_nonce_cookies(&mut resp, is_https);
+                return resp;
             }
         },
         Ok(r) => {
-            return (
-                StatusCode::BAD_GATEWAY,
-                format!("Google userinfo failed ({})", r.status()),
-            )
-                .into_response()
+            let status = r.status();
+            let txt = read_error_body_bounded(r).await;
+            eprintln!("[auth] Google userinfo failed ({status}): {txt}");
+            let mut resp =
+                (StatusCode::BAD_GATEWAY, "Failed to load Google profile").into_response();
+            clear_oauth_nonce_cookies(&mut resp, is_https);
+            return resp;
         }
         Err(e) => {
-            return (StatusCode::BAD_GATEWAY, format!("Userinfo request error: {e}"))
-                .into_response()
+            eprintln!("[auth] Google userinfo request error: {e}");
+            let mut resp =
+                (StatusCode::BAD_GATEWAY, "Failed to contact Google profile service")
+                    .into_response();
+            clear_oauth_nonce_cookies(&mut resp, is_https);
+            return resp;
         }
     };
 
@@ -457,6 +688,7 @@ pub async fn google_callback(
         "Google User".to_string()
     };
 
+    let now = unix_now();
     let session_token = random_token_b64(32);
     let sess = StoredSession {
         token: session_token.clone(),
@@ -468,16 +700,32 @@ pub async fn google_callback(
         },
         access_token: tok_resp.access_token,
         refresh_token: tok_resp.refresh_token,
-        expires_at: unix_now() + tok_resp.expires_in.unwrap_or(3500),
+        expires_at: now + tok_resp.expires_in.unwrap_or(3500),
+        session_expires_at: now + SESSION_TTL_SECS,
         root_folder_id: None,
         root_folder_name: None,
     };
 
+    let old_token = extract_session_token(&headers);
     {
         let mut sessions = state.auth.sessions.write().await;
-        let now = unix_now();
-        if sessions.len() >= 5_000 {
-            sessions.retain(|_, v| v.refresh_token.is_some() || v.expires_at > now);
+        if let Some(old_tok) = old_token {
+            sessions.remove(&old_tok);
+        }
+        if sessions.len() >= MAX_SESSIONS {
+            sessions.retain(|_, v| v.effective_session_expires_at() > now);
+        }
+        while sessions.len() >= MAX_SESSIONS {
+            let oldest_key = sessions
+                .iter()
+                .min_by_key(|(_, v)| v.effective_session_expires_at())
+                .map(|(k, _)| k.clone());
+            match oldest_key {
+                Some(k) => {
+                    sessions.remove(&k);
+                }
+                None => break,
+            }
         }
         sessions.insert(session_token.clone(), sess);
     }
@@ -488,16 +736,24 @@ pub async fn google_callback(
             "http://127.0.0.1:{native_port}/callback?token={}",
             urlencoding::encode(&session_token)
         );
-        return Redirect::temporary(&url).into_response();
+        let mut resp = Redirect::temporary(&url).into_response();
+        clear_oauth_nonce_cookies(&mut resp, is_https);
+        return resp;
     }
 
-    let secure_flag = if cfg.is_https() { "; Secure" } else { "" };
-    let cookie = format!(
-        "{SESSION_COOKIE}={session_token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000{secure_flag}"
-    );
+    let cookie = if cfg.is_https() {
+        format!(
+            "{HOST_SESSION_COOKIE}={session_token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=2592000"
+        )
+    } else {
+        format!(
+            "{SESSION_COOKIE}={session_token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000"
+        )
+    };
     let mut resp = Redirect::temporary("/").into_response();
+    clear_oauth_nonce_cookies(&mut resp, is_https);
     if let Ok(val) = HeaderValue::from_str(&cookie) {
-        resp.headers_mut().insert(header::SET_COOKIE, val);
+        resp.headers_mut().append(header::SET_COOKIE, val);
     }
     resp
 }
@@ -535,10 +791,16 @@ pub async fn auth_logout(
         state.auth.sessions.write().await.remove(&tok);
         state.auth.persist().await;
     }
-    let cookie = format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
     let mut resp = (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response();
-    if let Ok(val) = HeaderValue::from_str(&cookie) {
-        resp.headers_mut().insert(header::SET_COOKIE, val);
+    if let Ok(val) = HeaderValue::from_str(&format!(
+        "{HOST_SESSION_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0"
+    )) {
+        resp.headers_mut().append(header::SET_COOKIE, val);
+    }
+    if let Ok(val) = HeaderValue::from_str(&format!(
+        "{SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
+    )) {
+        resp.headers_mut().append(header::SET_COOKIE, val);
     }
     resp
 }

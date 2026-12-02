@@ -1,5 +1,8 @@
 use crate::{
-    auth::{extract_session_token, StoredSession},
+    auth::{
+        extract_session_token, read_error_body_bounded, read_response_bounded, ReadBoundedError,
+        StoredSession,
+    },
     AppState,
 };
 use axum::{
@@ -20,6 +23,7 @@ const FOLDER_MIME: &str = "application/vnd.google-apps.folder";
 const DIAGRAM_MIME: &str = "application/json";
 const ROOT_FOLDER_NAME: &str = "Bohat Draw.io";
 const MAX_DIAGRAM_JSON_BYTES: usize = 8 * 1024 * 1024;
+const MAX_DRIVE_META_BYTES: usize = 2 * 1024 * 1024;
 
 pub(crate) fn is_valid_drive_id(id: &str) -> bool {
     !id.is_empty()
@@ -27,6 +31,23 @@ pub(crate) fn is_valid_drive_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+pub(crate) fn sanitize_drive_name(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(180)
+        .collect();
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
 }
 
 fn invalid_id_response() -> Response {
@@ -38,6 +59,7 @@ fn invalid_id_response() -> Response {
 }
 
 fn drive_err_response(status: reqwest::StatusCode, context: &str, body: &str) -> Response {
+    eprintln!("[drive] {context} ({status}): {body}");
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
         return (
             StatusCode::FORBIDDEN,
@@ -47,20 +69,41 @@ fn drive_err_response(status: reqwest::StatusCode, context: &str, body: &str) ->
         )
             .into_response();
     }
-    let clean: String = body.chars().take(240).collect();
     (
-        StatusCode::BAD_REQUEST,
-        Json(serde_json::json!({ "error": format!("{context} ({status}): {clean}") })),
+        StatusCode::BAD_GATEWAY,
+        Json(serde_json::json!({ "error": format!("{context} (upstream status {})", status.as_u16()) })),
     )
         .into_response()
 }
 
-fn drive_net_err_response(msg: String) -> Response {
+fn drive_net_err_response(context: &str, err: impl std::fmt::Display) -> Response {
+    eprintln!("[drive] {context}: {err}");
     (
-        StatusCode::BAD_REQUEST,
-        Json(serde_json::json!({ "error": msg })),
+        StatusCode::BAD_GATEWAY,
+        Json(serde_json::json!({ "error": context })),
     )
         .into_response()
+}
+
+async fn parse_json_bounded<T: serde::de::DeserializeOwned>(
+    resp: reqwest::Response,
+    max_bytes: usize,
+    context: &str,
+) -> Result<T, String> {
+    let bytes = read_response_bounded(resp, max_bytes).await.map_err(|e| match e {
+        ReadBoundedError::TooLarge => {
+            eprintln!("[drive] {context}: response exceeded {max_bytes} bytes");
+            format!("{context}: upstream response too large")
+        }
+        ReadBoundedError::Network(err) => {
+            eprintln!("[drive] {context}: read error: {err}");
+            context.to_string()
+        }
+    })?;
+    serde_json::from_slice::<T>(&bytes).map_err(|e| {
+        eprintln!("[drive] {context}: JSON parse error: {e}");
+        context.to_string()
+    })
 }
 
 async fn require_session(
@@ -126,16 +169,22 @@ async fn ensure_root_folder(
         .bearer_auth(&sess.access_token)
         .send()
         .await
-        .map_err(|e| format!("Drive query error: {e}"))?;
+        .map_err(|e| {
+            eprintln!("[drive] root query error: {e}");
+            "Failed to query Google Drive root folder".to_string()
+        })?;
     if !resp.status().is_success() {
         let st = resp.status();
-        let txt = resp.text().await.unwrap_or_default();
-        return Err(format!("Drive list root failed ({st}): {txt}"));
+        let txt = read_error_body_bounded(resp).await;
+        eprintln!("[drive] list root failed ({st}): {txt}");
+        return Err("Failed to access Google Drive root folder".to_string());
     }
-    let list = resp
-        .json::<DriveFilesList>()
-        .await
-        .map_err(|e| format!("Drive parse error: {e}"))?;
+    let list = parse_json_bounded::<DriveFilesList>(
+        resp,
+        MAX_DRIVE_META_BYTES,
+        "Failed to parse Google Drive root folder list",
+    )
+    .await?;
     if let Some(existing) = list.files.first() {
         state
             .auth
@@ -159,16 +208,22 @@ async fn ensure_root_folder(
         }))
         .send()
         .await
-        .map_err(|e| format!("Drive create root error: {e}"))?;
+        .map_err(|e| {
+            eprintln!("[drive] create root error: {e}");
+            "Failed to create Google Drive root folder".to_string()
+        })?;
     if !create_resp.status().is_success() {
         let st = create_resp.status();
-        let txt = create_resp.text().await.unwrap_or_default();
-        return Err(format!("Drive create root failed ({st}): {txt}"));
+        let txt = read_error_body_bounded(create_resp).await;
+        eprintln!("[drive] create root failed ({st}): {txt}");
+        return Err("Failed to create Google Drive root folder".to_string());
     }
-    let created = create_resp
-        .json::<DriveFileObj>()
-        .await
-        .map_err(|e| format!("Drive root parse error: {e}"))?;
+    let created = parse_json_bounded::<DriveFileObj>(
+        create_resp,
+        MAX_DRIVE_META_BYTES,
+        "Failed to parse created Google Drive root folder",
+    )
+    .await?;
     state
         .auth
         .set_root_folder(
@@ -196,7 +251,13 @@ pub async fn drive_list(
     };
     let root_id = match ensure_root_folder(&state, &tok, &sess).await {
         Ok(id) => id,
-        Err(err) => return drive_net_err_response(err),
+        Err(err) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response()
+        }
     };
     let current_id = query
         .folder_id
@@ -222,14 +283,26 @@ pub async fn drive_list(
         Ok(r) if r.status().is_success() => r,
         Ok(r) => {
             let st = r.status();
-            let txt = r.text().await.unwrap_or_default();
+            let txt = read_error_body_bounded(r).await;
             return drive_err_response(st, "Drive list failed", &txt);
         }
-        Err(e) => return drive_net_err_response(format!("Drive list error: {e}")),
+        Err(e) => return drive_net_err_response("Failed to list Google Drive items", e),
     };
-    let parsed = match resp.json::<DriveFilesList>().await {
+    let parsed = match parse_json_bounded::<DriveFilesList>(
+        resp,
+        MAX_DRIVE_META_BYTES,
+        "Failed to parse Google Drive list",
+    )
+    .await
+    {
         Ok(l) => l,
-        Err(e) => return drive_net_err_response(format!("Drive parse error: {e}")),
+        Err(msg) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": msg })),
+            )
+                .into_response()
+        }
     };
 
     let items: Vec<DriveItem> = parsed
@@ -298,14 +371,26 @@ pub async fn drive_browse_folders(
         Ok(r) if r.status().is_success() => r,
         Ok(r) => {
             let st = r.status();
-            let txt = r.text().await.unwrap_or_default();
+            let txt = read_error_body_bounded(r).await;
             return drive_err_response(st, "Browse folders failed", &txt);
         }
-        Err(e) => return drive_net_err_response(format!("Browse folders error: {e}")),
+        Err(e) => return drive_net_err_response("Failed to browse Google Drive folders", e),
     };
-    let parsed = match resp.json::<DriveFilesList>().await {
+    let parsed = match parse_json_bounded::<DriveFilesList>(
+        resp,
+        MAX_DRIVE_META_BYTES,
+        "Failed to parse Google Drive folders",
+    )
+    .await
+    {
         Ok(l) => l,
-        Err(e) => return drive_net_err_response(format!("Browse parse error: {e}")),
+        Err(msg) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": msg })),
+            )
+                .into_response()
+        }
     };
     let folders: Vec<DriveItem> = parsed
         .files
@@ -336,10 +421,7 @@ pub async fn drive_set_root(
         Err(resp) => return resp,
     };
     let folder_id = req.folder_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    let folder_name = req
-        .folder_name
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let folder_name = req.folder_name.as_deref().and_then(sanitize_drive_name);
 
     if let Some(fid) = folder_id {
         if !is_valid_drive_id(&fid) {
@@ -374,7 +456,7 @@ pub async fn drive_set_root(
         }))
         .into_response(),
         Err(err) => (
-            StatusCode::BAD_REQUEST,
+            StatusCode::BAD_GATEWAY,
             Json(serde_json::json!({ "error": err })),
         )
             .into_response(),
@@ -390,14 +472,13 @@ pub async fn drive_create_folder(
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let name = req.name.trim();
-    if name.is_empty() {
+    let Some(name) = sanitize_drive_name(&req.name) else {
         return (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": "Folder name required" })),
         )
             .into_response();
-    }
+    };
     let parent_id = match req.parent_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
         Some(pid) => {
             if !is_valid_drive_id(&pid) {
@@ -409,7 +490,7 @@ pub async fn drive_create_folder(
             Ok(id) => id,
             Err(err) => {
                 return (
-                    StatusCode::BAD_REQUEST,
+                    StatusCode::BAD_GATEWAY,
                     Json(serde_json::json!({ "error": err })),
                 )
                     .into_response()
@@ -432,22 +513,18 @@ pub async fn drive_create_folder(
         Ok(r) if r.status().is_success() => r,
         Ok(r) => {
             let st = r.status();
-            let txt = r.text().await.unwrap_or_default();
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Create folder failed ({st}): {txt}") })),
-            )
-                .into_response();
+            let txt = read_error_body_bounded(r).await;
+            return drive_err_response(st, "Create folder failed", &txt);
         }
-        Err(e) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Create folder error: {e}") })),
-            )
-                .into_response()
-        }
+        Err(e) => return drive_net_err_response("Failed to create folder in Google Drive", e),
     };
-    match resp.json::<DriveFileObj>().await {
+    match parse_json_bounded::<DriveFileObj>(
+        resp,
+        MAX_DRIVE_META_BYTES,
+        "Failed to parse created folder",
+    )
+    .await
+    {
         Ok(f) => Json(DriveItem {
             id: f.id,
             name: f.name,
@@ -457,9 +534,9 @@ pub async fn drive_create_folder(
             size_bytes: None,
         })
         .into_response(),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": format!("Parse folder error: {e}") })),
+        Err(msg) => (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "error": msg })),
         )
             .into_response(),
     }
@@ -474,14 +551,13 @@ pub async fn drive_save_diagram(
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let raw_name = req.name.trim();
-    if raw_name.is_empty() {
+    let Some(clean_name) = sanitize_drive_name(&req.name) else {
         return (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": "Diagram name required" })),
         )
             .into_response();
-    }
+    };
     if req.scene_json.len() > MAX_DIAGRAM_JSON_BYTES {
         return (
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -489,7 +565,6 @@ pub async fn drive_save_diagram(
         )
             .into_response();
     }
-    let clean_name: String = raw_name.chars().take(180).collect();
     let file_name = if clean_name.ends_with(".bohat.json") {
         clean_name
     } else {
@@ -506,7 +581,7 @@ pub async fn drive_save_diagram(
             Ok(id) => id,
             Err(err) => {
                 return (
-                    StatusCode::BAD_REQUEST,
+                    StatusCode::BAD_GATEWAY,
                     Json(serde_json::json!({ "error": err })),
                 )
                     .into_response()
@@ -562,23 +637,19 @@ pub async fn drive_save_diagram(
         Ok(r) if r.status().is_success() => r,
         Ok(r) => {
             let st = r.status();
-            let txt = r.text().await.unwrap_or_default();
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Save diagram failed ({st}): {txt}") })),
-            )
-                .into_response();
+            let txt = read_error_body_bounded(r).await;
+            return drive_err_response(st, "Save diagram failed", &txt);
         }
-        Err(e) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Save diagram error: {e}") })),
-            )
-                .into_response()
-        }
+        Err(e) => return drive_net_err_response("Failed to save diagram to Google Drive", e),
     };
 
-    match resp.json::<DriveFileObj>().await {
+    match parse_json_bounded::<DriveFileObj>(
+        resp,
+        MAX_DRIVE_META_BYTES,
+        "Failed to parse saved diagram response",
+    )
+    .await
+    {
         Ok(f) => Json(DriveSaveDiagramResp {
             id: f.id,
             name: f.name,
@@ -588,9 +659,9 @@ pub async fn drive_save_diagram(
                 .unwrap_or(parent_id),
         })
         .into_response(),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": format!("Parse saved file error: {e}") })),
+        Err(msg) => (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "error": msg })),
         )
             .into_response(),
     }
@@ -609,7 +680,7 @@ pub async fn drive_load_diagram(
         return invalid_id_response();
     }
     let meta_url = format!(
-        "https://www.googleapis.com/drive/v3/files/{}?fields=id,name,parents",
+        "https://www.googleapis.com/drive/v3/files/{}?fields=id,name,parents,size",
         urlencoding::encode(&id)
     );
     let meta = match state
@@ -620,31 +691,44 @@ pub async fn drive_load_diagram(
         .send()
         .await
     {
-        Ok(r) if r.status().is_success() => match r.json::<DriveFileObj>().await {
-            Ok(m) => m,
-            Err(e) => {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(serde_json::json!({ "error": format!("Metadata parse error: {e}") })),
-                )
-                    .into_response()
+        Ok(r) if r.status().is_success() => {
+            match parse_json_bounded::<DriveFileObj>(
+                r,
+                MAX_DRIVE_META_BYTES,
+                "Failed to parse diagram metadata",
+            )
+            .await
+            {
+                Ok(m) => m,
+                Err(msg) => {
+                    return (
+                        StatusCode::BAD_GATEWAY,
+                        Json(serde_json::json!({ "error": msg })),
+                    )
+                        .into_response()
+                }
             }
-        },
+        }
         Ok(r) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Load metadata failed ({})", r.status()) })),
-            )
-                .into_response()
+            let st = r.status();
+            let txt = read_error_body_bounded(r).await;
+            return drive_err_response(st, "Load diagram metadata failed", &txt);
         }
-        Err(e) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Load metadata error: {e}") })),
-            )
-                .into_response()
-        }
+        Err(e) => return drive_net_err_response("Failed to load diagram metadata", e),
     };
+
+    if meta
+        .size
+        .as_deref()
+        .and_then(|s| s.parse::<u64>().ok())
+        .is_some_and(|sz| sz > MAX_DIAGRAM_JSON_BYTES as u64)
+    {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(serde_json::json!({ "error": "Diagram exceeds 8 MB limit" })),
+        )
+            .into_response();
+    }
 
     let media_url = format!(
         "https://www.googleapis.com/drive/v3/files/{}?alt=media",
@@ -658,21 +742,27 @@ pub async fn drive_load_diagram(
         .send()
         .await
     {
-        Ok(r) if r.status().is_success() => r.text().await.unwrap_or_default(),
+        Ok(r) if r.status().is_success() => {
+            match read_response_bounded(r, MAX_DIAGRAM_JSON_BYTES).await {
+                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                Err(ReadBoundedError::TooLarge) => {
+                    return (
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        Json(serde_json::json!({ "error": "Diagram exceeds 8 MB limit" })),
+                    )
+                        .into_response();
+                }
+                Err(ReadBoundedError::Network(e)) => {
+                    return drive_net_err_response("Failed to download diagram from Google Drive", e);
+                }
+            }
+        }
         Ok(r) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Download failed ({})", r.status()) })),
-            )
-                .into_response()
+            let st = r.status();
+            let txt = read_error_body_bounded(r).await;
+            return drive_err_response(st, "Download diagram failed", &txt);
         }
-        Err(e) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Download error: {e}") })),
-            )
-                .into_response()
-        }
+        Err(e) => return drive_net_err_response("Failed to download diagram from Google Drive", e),
     };
 
     Json(DriveLoadDiagramResp {
@@ -712,7 +802,14 @@ pub async fn drive_update_item(
         ));
     }
     let mut body = serde_json::Map::new();
-    if let Some(name) = req.name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+    if let Some(raw_name) = req.name {
+        let Some(name) = sanitize_drive_name(&raw_name) else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": "Invalid item name" })),
+            )
+                .into_response();
+        };
         body.insert("name".to_string(), serde_json::Value::String(name));
     }
     let resp = match state
@@ -727,22 +824,18 @@ pub async fn drive_update_item(
         Ok(r) if r.status().is_success() => r,
         Ok(r) => {
             let st = r.status();
-            let txt = r.text().await.unwrap_or_default();
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Update failed ({st}): {txt}") })),
-            )
-                .into_response();
+            let txt = read_error_body_bounded(r).await;
+            return drive_err_response(st, "Update item failed", &txt);
         }
-        Err(e) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Update error: {e}") })),
-            )
-                .into_response()
-        }
+        Err(e) => return drive_net_err_response("Failed to update Google Drive item", e),
     };
-    match resp.json::<DriveFileObj>().await {
+    match parse_json_bounded::<DriveFileObj>(
+        resp,
+        MAX_DRIVE_META_BYTES,
+        "Failed to parse updated item",
+    )
+    .await
+    {
         Ok(f) => Json(DriveItem {
             id: f.id,
             name: f.name,
@@ -752,9 +845,9 @@ pub async fn drive_update_item(
             size_bytes: None,
         })
         .into_response(),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": format!("Parse update error: {e}") })),
+        Err(msg) => (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "error": msg })),
         )
             .into_response(),
     }
@@ -790,17 +883,9 @@ pub async fn drive_delete_item(
         }
         Ok(r) => {
             let st = r.status();
-            let txt = r.text().await.unwrap_or_default();
-            (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Delete failed ({st}): {txt}") })),
-            )
-                .into_response()
+            let txt = read_error_body_bounded(r).await;
+            drive_err_response(st, "Delete item failed", &txt)
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": format!("Delete error: {e}") })),
-        )
-            .into_response(),
+        Err(e) => drive_net_err_response("Failed to delete Google Drive item", e),
     }
 }

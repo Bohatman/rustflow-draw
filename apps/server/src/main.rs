@@ -3,6 +3,11 @@ use std::path::PathBuf;
 
 #[tokio::main]
 async fn main() {
+    let host = std::env::var("HOST")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "0.0.0.0".to_string());
     let port: u16 = std::env::var("PORT")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -12,7 +17,7 @@ async fn main() {
         .unwrap_or_else(|_| PathBuf::from("apps/studio/dist"));
 
     let config = ServerConfig {
-        host: "0.0.0.0".to_string(),
+        host,
         port,
         static_dir,
     };

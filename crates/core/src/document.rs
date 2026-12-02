@@ -86,7 +86,7 @@ impl Document {
 
     pub fn add_page(&mut self, name: impl Into<String>) -> PageId {
         let id = self.next_page_id;
-        self.next_page_id += 1;
+        self.next_page_id = self.next_page_id.saturating_add(1);
         let (w, h) = self.default_size;
         self.pages.push(Page::new(id, name, w, h));
         self.active_page_id = id;

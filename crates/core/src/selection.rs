@@ -115,7 +115,7 @@ impl SelectionState {
                 copy.style = orig.style;
                 copy.text_style = orig.text_style;
                 copy.rotation_deg = orig.rotation_deg;
-                copy.z_index = orig.z_index + 1;
+                copy.z_index = orig.z_index.saturating_add(1);
                 cmds.push(Command::AddNode(copy));
                 new_ids.push(new_id);
             }
@@ -222,10 +222,11 @@ impl SelectionState {
         let mut cmds = Vec::new();
         for (idx, &nid) in self.selected_nodes.iter().enumerate() {
             if let Some(node) = scene.get_node(nid) {
+                let offset = i32::try_from(idx).unwrap_or(i32::MAX);
                 cmds.push(Command::ChangeZIndex {
                     id: nid,
                     from: node.z_index,
-                    to: max_z + 1 + idx as i32,
+                    to: max_z.saturating_add(1).saturating_add(offset),
                 });
             }
         }
@@ -239,10 +240,11 @@ impl SelectionState {
         let mut cmds = Vec::new();
         for (idx, &nid) in self.selected_nodes.iter().enumerate() {
             if let Some(node) = scene.get_node(nid) {
+                let offset = i32::try_from(idx).unwrap_or(i32::MAX);
                 cmds.push(Command::ChangeZIndex {
                     id: nid,
                     from: node.z_index,
-                    to: min_z - 1 - idx as i32,
+                    to: min_z.saturating_sub(1).saturating_sub(offset),
                 });
             }
         }

@@ -48,23 +48,45 @@ pub fn render_collab_and_duel_modals(app: &mut BohatDrawApp, ctx: &egui::Context
                 });
                 ui.horizontal(|ui| {
                     if ui.button("Connect").clicked() {
-                        let room = app.collab_room_input.trim().to_string();
-                        let url = if app.collab_ws_url.contains("?room=") {
-                            app.collab_ws_url.clone()
+                        let room = crate::platform::sanitize_room_id(app.collab_room_input.trim());
+                        app.collab_room_input = room.clone();
+                        let raw_ws = app.collab_ws_url.trim();
+                        let url_res: Result<String, &'static str> = if raw_ws.is_empty() {
+                            Ok(crate::platform::default_ws_url(&room))
+                        } else if !(raw_ws.starts_with("ws://") || raw_ws.starts_with("wss://")) {
+                            Err("WebSocket URL must start with ws:// or wss://")
+                        } else if crate::platform::is_page_https() && raw_ws.starts_with("ws://") {
+                            Err("HTTPS pages require a wss:// WebSocket URL")
                         } else {
-                            crate::platform::default_ws_url(&room)
+                            let updated = match raw_ws.split_once('?') {
+                                Some((base, query)) => {
+                                    let mut params: Vec<String> = query
+                                        .split('&')
+                                        .filter(|p| !p.is_empty() && !p.starts_with("room="))
+                                        .map(|p| p.to_string())
+                                        .collect();
+                                    params.push(format!("room={room}"));
+                                    format!("{base}?{}", params.join("&"))
+                                }
+                                None => format!("{raw_ws}?room={room}"),
+                            };
+                            Ok(updated)
                         };
-                        app.collab.connect(&url, &room, ctx.clone());
+                        match url_res {
+                            Ok(url) => {
+                                app.collab_ws_url = url.clone();
+                                app.collab.connect(&url, &room, ctx.clone());
+                            }
+                            Err(msg) => {
+                                app.set_status(msg);
+                            }
+                        }
                     }
                     if app.collab.connected && ui.button("Disconnect").clicked() {
                         app.collab.disconnect();
                     }
                     if ui.button("Copy Link").clicked() {
-                        let room = if app.collab_room_input.trim().is_empty() {
-                            "lobby".to_string()
-                        } else {
-                            app.collab_room_input.trim().to_string()
-                        };
+                        let room = crate::platform::sanitize_room_id(app.collab_room_input.trim());
                         let share_url = crate::platform::share_room_url(&room);
                         ctx.copy_text(share_url.clone());
                         app.set_status(format!("Copied link: {share_url}"));
@@ -84,47 +106,80 @@ pub fn render_collab_and_duel_modals(app: &mut BohatDrawApp, ctx: &egui::Context
     }
 
     if let Some(duel) = app.collab.active_duel.clone() {
-        let mash_key =
-            ctx.input(|i| i.key_pressed(egui::Key::Space) || i.key_pressed(egui::Key::Enter));
-        if mash_key {
-            app.collab.send(&ClientMsg::DuelMash {
-                item_id: duel.item_id,
-            });
-        }
-        egui::Window::new("[DUEL] OWNERSHIP DUEL!")
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.heading(format!("Contesting: {}", duel.item_label));
-                ui.label(format!("Time left: {:.1}s", duel.remaining_ms as f32 / 1000.0));
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.strong(format!("{}: {}", duel.challenger_name, duel.challenger_taps));
-                    ui.label("  VS  ");
-                    ui.strong(format!("{}: {}", duel.defender_name, duel.defender_taps));
+        let is_participant = app
+            .collab
+            .client_id
+            .as_deref()
+            .is_some_and(|cid| cid == duel.challenger_id || cid == duel.defender_id);
+        if is_participant {
+            let mash_key =
+                ctx.input(|i| i.key_pressed(egui::Key::Space) || i.key_pressed(egui::Key::Enter));
+            if mash_key {
+                app.collab.send(&ClientMsg::DuelMash {
+                    item_id: duel.item_id,
                 });
-                let total = (duel.challenger_taps + duel.defender_taps).max(1) as f32;
-                let ratio = duel.challenger_taps as f32 / total;
-                ui.add(egui::ProgressBar::new(ratio).text("Tug-of-War"));
-                ui.add_space(6.0);
-                if ui
-                    .add_sized(
-                        [240.0, 44.0],
-                        egui::Button::new(
-                            RichText::new("MASH! (Space / Enter / Click)")
-                                .strong()
-                                .color(Color32::WHITE),
-                        )
-                        .fill(Color32::from_rgb(220, 38, 38)),
-                    )
-                    .clicked()
-                {
-                    app.collab.send(&ClientMsg::DuelMash {
-                        item_id: duel.item_id,
+            }
+            egui::Window::new("[DUEL] OWNERSHIP DUEL!")
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .collapsible(false)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.heading(format!("Contesting: {}", duel.item_label));
+                    ui.label(format!("Time left: {:.1}s", duel.remaining_ms as f32 / 1000.0));
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.strong(format!("{}: {}", duel.challenger_name, duel.challenger_taps));
+                        ui.label("  VS  ");
+                        ui.strong(format!("{}: {}", duel.defender_name, duel.defender_taps));
                     });
-                }
-            });
+                    let total = (duel.challenger_taps + duel.defender_taps).max(1) as f32;
+                    let ratio = duel.challenger_taps as f32 / total;
+                    ui.add(egui::ProgressBar::new(ratio).text("Tug-of-War"));
+                    ui.add_space(6.0);
+                    if ui
+                        .add_sized(
+                            [240.0, 44.0],
+                            egui::Button::new(
+                                RichText::new("MASH! (Space / Enter / Click)")
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            )
+                            .fill(Color32::from_rgb(220, 38, 38)),
+                        )
+                        .clicked()
+                    {
+                        app.collab.send(&ClientMsg::DuelMash {
+                            item_id: duel.item_id,
+                        });
+                    }
+                });
+        } else {
+            egui::Area::new(egui::Id::new("duel_spectator_banner"))
+                .anchor(egui::Align2::CENTER_TOP, [0.0, 56.0])
+                .interactable(false)
+                .show(ctx, |ui| {
+                    Frame::new()
+                        .fill(Color32::from_rgba_unmultiplied(24, 24, 36, 228))
+                        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(220, 38, 38)))
+                        .corner_radius(6)
+                        .inner_margin(Margin::symmetric(12, 6))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "[DUEL] {} ({}) vs {} ({}) — {} ({:.1}s)",
+                                    duel.challenger_name,
+                                    duel.challenger_taps,
+                                    duel.defender_name,
+                                    duel.defender_taps,
+                                    duel.item_label,
+                                    duel.remaining_ms as f32 / 1000.0
+                                ))
+                                .small()
+                                .color(Color32::WHITE),
+                            );
+                        });
+                });
+        }
         ctx.request_repaint();
     }
 }

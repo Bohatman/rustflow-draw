@@ -1,6 +1,8 @@
 //! Spatial R-Tree index for 60-120 FPS frustum culling, hit-testing, and magnetic snapping.
 
 use crate::{Point, Rect};
+use std::collections::HashMap;
+use std::hash::Hash;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpatialEntry<T: Copy + PartialEq> {
@@ -31,23 +33,25 @@ impl<T: Copy + PartialEq> RTreeNode<T> {
 
 /// Hierarchical R-Tree spatial index using Sort-Tile-Recursive (STR) packing and dynamic updates.
 #[derive(Debug, Clone)]
-pub struct RTree<T: Copy + PartialEq> {
+pub struct RTree<T: Copy + Eq + Hash> {
     entries: Vec<SpatialEntry<T>>,
+    index: HashMap<T, usize>,
     root: Option<RTreeNode<T>>,
     max_node_capacity: usize,
     dirty: bool,
 }
 
-impl<T: Copy + PartialEq> Default for RTree<T> {
+impl<T: Copy + Eq + Hash> Default for RTree<T> {
     fn default() -> Self {
         Self::new(16)
     }
 }
 
-impl<T: Copy + PartialEq> RTree<T> {
+impl<T: Copy + Eq + Hash> RTree<T> {
     pub fn new(max_node_capacity: usize) -> Self {
         Self {
             entries: Vec::new(),
+            index: HashMap::new(),
             root: None,
             max_node_capacity: max_node_capacity.max(4),
             dirty: false,
@@ -64,31 +68,54 @@ impl<T: Copy + PartialEq> RTree<T> {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.index.clear();
         self.root = None;
         self.dirty = false;
     }
 
     pub fn upsert(&mut self, id: T, bounds: Rect) {
-        if let Some(existing) = self.entries.iter_mut().find(|e| e.id == id) {
-            existing.bounds = bounds;
-        } else {
-            self.entries.push(SpatialEntry { id, bounds });
+        if let Some(&idx) = self.index.get(&id) {
+            if let Some(existing) = self.entries.get_mut(idx) {
+                existing.bounds = bounds;
+                self.dirty = true;
+                return;
+            }
         }
+        let idx = self.entries.len();
+        self.entries.push(SpatialEntry { id, bounds });
+        self.index.insert(id, idx);
         self.dirty = true;
     }
 
     pub fn remove(&mut self, id: T) -> bool {
-        let before = self.entries.len();
-        self.entries.retain(|e| e.id != id);
-        let removed = self.entries.len() != before;
-        if removed {
-            self.dirty = true;
+        let Some(idx) = self.index.remove(&id) else {
+            return false;
+        };
+        if idx >= self.entries.len() {
+            return false;
         }
-        removed
+        self.entries.swap_remove(idx);
+        if let Some(swapped) = self.entries.get(idx) {
+            self.index.insert(swapped.id, idx);
+        }
+        self.dirty = true;
+        true
     }
 
     pub fn bulk_load(&mut self, entries: Vec<SpatialEntry<T>>) {
-        self.entries = entries;
+        self.entries.clear();
+        self.index.clear();
+        self.entries.reserve(entries.len());
+        self.index.reserve(entries.len());
+        for entry in entries {
+            if let Some(&idx) = self.index.get(&entry.id) {
+                self.entries[idx].bounds = entry.bounds;
+            } else {
+                let idx = self.entries.len();
+                self.index.insert(entry.id, idx);
+                self.entries.push(entry);
+            }
+        }
         self.rebuild();
     }
 
@@ -268,5 +295,25 @@ mod tests {
 
         let hit = tree.query_point(Point::new(110.0, 110.0));
         assert_eq!(hit, vec![26]);
+    }
+
+    #[test]
+    fn rtree_o1_upsert_and_swap_remove_consistency() {
+        let mut tree = RTree::new(4);
+        for i in 1..=20u64 {
+            tree.upsert(i, Rect::new(i as f32 * 10.0, 0.0, 5.0, 5.0));
+        }
+        assert_eq!(tree.len(), 20);
+        // Update existing entry in-place
+        tree.upsert(5, Rect::new(500.0, 500.0, 10.0, 10.0));
+        assert_eq!(tree.len(), 20);
+        assert!(tree.remove(1));
+        assert!(tree.remove(10));
+        assert!(tree.remove(20));
+        assert!(!tree.remove(999));
+        assert_eq!(tree.len(), 17);
+        tree.ensure_built();
+        assert_eq!(tree.query_point(Point::new(505.0, 505.0)), vec![5]);
+        assert!(tree.query_point(Point::new(12.0, 2.0)).is_empty());
     }
 }

@@ -2,6 +2,10 @@ use ewebsock::{WsEvent, WsMessage, WsReceiver, WsSender};
 use rustflow_collab_protocol::{ClientMsg, DuelInfo, PeerInfo, ServerMsg};
 use std::collections::HashMap;
 
+const MAX_WS_TEXT_BYTES: usize = 2 * 1024 * 1024;
+const MAX_PEERS: usize = 64;
+const MAX_LOCKS: usize = 4096;
+
 pub struct CollabClient {
     pub room_id: String,
     pub display_name: String,
@@ -77,6 +81,9 @@ impl CollabClient {
                         self.connected = false;
                     }
                     WsEvent::Message(WsMessage::Text(txt)) => {
+                        if txt.len() > MAX_WS_TEXT_BYTES {
+                            continue;
+                        }
                         if let Ok(msg) = serde_json::from_str::<ServerMsg>(&txt) {
                             match &msg {
                                 ServerMsg::Welcome {
@@ -86,19 +93,29 @@ impl CollabClient {
                                     ..
                                 } => {
                                     self.client_id = Some(client_id.clone());
-                                    self.peers = peers.clone();
-                                    self.locks = locks.clone();
+                                    self.peers = peers.iter().take(MAX_PEERS).cloned().collect();
+                                    self.locks = locks
+                                        .iter()
+                                        .take(MAX_LOCKS)
+                                        .map(|(&k, v)| (k, v.clone()))
+                                        .collect();
                                 }
                                 ServerMsg::Peers { peers } => {
-                                    self.peers = peers.clone();
+                                    self.peers = peers.iter().take(MAX_PEERS).cloned().collect();
                                 }
                                 ServerMsg::Cursor { client_id, x, y } => {
-                                    if let Some(p) = self.peers.iter_mut().find(|p| p.id == *client_id) {
-                                        p.cursor = Some([*x, *y]);
+                                    if x.is_finite() && y.is_finite() {
+                                        if let Some(p) = self.peers.iter_mut().find(|p| p.id == *client_id) {
+                                            p.cursor = Some([*x, *y]);
+                                        }
                                     }
                                 }
                                 ServerMsg::Locks { locks } => {
-                                    self.locks = locks.clone();
+                                    self.locks = locks
+                                        .iter()
+                                        .take(MAX_LOCKS)
+                                        .map(|(&k, v)| (k, v.clone()))
+                                        .collect();
                                 }
                                 ServerMsg::DuelStarted { duel } | ServerMsg::DuelTick { duel } => {
                                     self.active_duel = Some(duel.clone());
