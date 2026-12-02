@@ -1408,6 +1408,19 @@ pub fn symbol_icon_accent(icon: SymbolIcon) -> Color32 {
         SymbolIcon::Api | SymbolIcon::Webhook => Color32::from_rgb(15, 118, 110),
         SymbolIcon::Monitor | SymbolIcon::Terminal => Color32::from_rgb(51, 65, 85),
         SymbolIcon::AiModel => Color32::from_rgb(124, 58, 237),
+        // Microsoft 365 & Products
+        SymbolIcon::MsTeams => Color32::from_rgb(98, 100, 167),
+        SymbolIcon::MsOutlook => Color32::from_rgb(0, 120, 212),
+        SymbolIcon::MsSharePoint => Color32::from_rgb(3, 131, 135),
+        SymbolIcon::MsOneDrive => Color32::from_rgb(0, 120, 212),
+        SymbolIcon::MsExcel => Color32::from_rgb(33, 115, 70),
+        SymbolIcon::MsWord => Color32::from_rgb(43, 87, 154),
+        SymbolIcon::MsPowerPoint => Color32::from_rgb(210, 71, 38),
+        SymbolIcon::MsPowerBi => Color32::from_rgb(230, 168, 0),
+        SymbolIcon::MsPowerAutomate => Color32::from_rgb(0, 102, 255),
+        SymbolIcon::MsDefender => Color32::from_rgb(15, 108, 189),
+        SymbolIcon::MsCopilot => Color32::from_rgb(124, 58, 237),
+        SymbolIcon::MsSqlServer => Color32::from_rgb(204, 41, 39),
     }
 }
 
@@ -2206,6 +2219,139 @@ pub fn draw_symbol_icon_glyph(painter: &Painter, rect: Rect, icon: SymbolIcon) {
             ];
             painter.add(egui::Shape::closed_line(star, st));
             painter.circle_filled(c, (u * 0.24).max(2.0), white);
+        }
+        SymbolIcon::MsTeams => {
+            // Iconic MS Teams: bold "T" badge on left + two teammate silhouettes on right
+            let t_box = Rect::from_center_size(
+                Pos2::new(c.x - u * 0.34, c.y + u * 0.04),
+                Vec2::new(u * 0.96, u * 0.96),
+            );
+            painter.rect_stroke(t_box, (u * 0.14).max(1.5), st, egui::StrokeKind::Inside);
+            // Bold T inside box
+            painter.line_segment(
+                [Pos2::new(t_box.center().x - u * 0.28, t_box.center().y - u * 0.24), Pos2::new(t_box.center().x + u * 0.28, t_box.center().y - u * 0.24)],
+                st,
+            );
+            painter.line_segment(
+                [Pos2::new(t_box.center().x, t_box.center().y - u * 0.24), Pos2::new(t_box.center().x, t_box.center().y + u * 0.30)],
+                st,
+            );
+            // Primary teammate head + body on upper-right
+            painter.circle_filled(Pos2::new(c.x + u * 0.38, c.y - u * 0.44), (u * 0.23).max(2.0), white);
+            let p1_body = Rect::from_min_max(
+                Pos2::new(c.x + u * 0.14, c.y - u * 0.12),
+                Pos2::new(c.x + u * 0.72, c.y + u * 0.56),
+            );
+            painter.rect_stroke(p1_body, (u * 0.18).max(1.5), thin, egui::StrokeKind::Inside);
+            // Secondary teammate head on far right
+            painter.circle_stroke(Pos2::new(c.x + u * 0.74, c.y - u * 0.28), (u * 0.15).max(1.6), thin);
+        }
+        SymbolIcon::MsOutlook => {
+            // Envelope body + V flap + O accent
+            let env = Rect::from_center_size(Pos2::new(c.x, c.y + u * 0.06), Vec2::new(u * 1.56, u * 1.12));
+            painter.rect_stroke(env, 2.0, st, egui::StrokeKind::Inside);
+            painter.line_segment([env.left_top(), Pos2::new(c.x, env.center().y + u * 0.06)], st);
+            painter.line_segment([env.right_top(), Pos2::new(c.x, env.center().y + u * 0.06)], st);
+            painter.line_segment([Pos2::new(env.min.x + u * 0.10, env.max.y), Pos2::new(c.x - u * 0.22, env.center().y)], thin);
+            painter.line_segment([Pos2::new(env.max.x - u * 0.10, env.max.y), Pos2::new(c.x + u * 0.22, env.center().y)], thin);
+        }
+        SymbolIcon::MsSharePoint => {
+            // Iconic 3-circle cluster
+            painter.circle_stroke(Pos2::new(c.x - u * 0.22, c.y - u * 0.28), u * 0.42, st);
+            painter.circle_stroke(Pos2::new(c.x + u * 0.36, c.y + u * 0.04), u * 0.34, st);
+            painter.circle_stroke(Pos2::new(c.x - u * 0.14, c.y + u * 0.40), u * 0.28, thin);
+            painter.circle_filled(Pos2::new(c.x - u * 0.22, c.y - u * 0.28), (u * 0.13).max(1.5), white);
+        }
+        SymbolIcon::MsOneDrive => {
+            // Twin layered cloud silhouette
+            let base = Rect::from_center_size(Pos2::new(c.x, c.y + u * 0.22), Vec2::new(u * 1.56, u * 0.62));
+            painter.rect_stroke(base, u * 0.30, st, egui::StrokeKind::Inside);
+            painter.circle_stroke(Pos2::new(c.x - u * 0.24, c.y - u * 0.10), u * 0.38, st);
+            painter.circle_stroke(Pos2::new(c.x + u * 0.28, c.y - u * 0.02), u * 0.30, thin);
+        }
+        SymbolIcon::MsExcel => {
+            // Bold X on left + spreadsheet grid on right
+            painter.line_segment([Pos2::new(c.x - u * 0.74, c.y - u * 0.56), Pos2::new(c.x - u * 0.08, c.y + u * 0.56)], st);
+            painter.line_segment([Pos2::new(c.x - u * 0.08, c.y - u * 0.56), Pos2::new(c.x - u * 0.74, c.y + u * 0.56)], st);
+            let grid = Rect::from_min_max(Pos2::new(c.x + u * 0.10, c.y - u * 0.56), Pos2::new(c.x + u * 0.78, c.y + u * 0.56));
+            painter.rect_stroke(grid, 1.5, thin, egui::StrokeKind::Inside);
+            painter.line_segment([Pos2::new(grid.min.x, c.y - u * 0.18), Pos2::new(grid.max.x, c.y - u * 0.18)], thin);
+            painter.line_segment([Pos2::new(grid.min.x, c.y + u * 0.18), Pos2::new(grid.max.x, c.y + u * 0.18)], thin);
+            painter.line_segment([Pos2::new(grid.center().x, grid.min.y), Pos2::new(grid.center().x, grid.max.y)], thin);
+        }
+        SymbolIcon::MsWord => {
+            // Bold W on left + document lines on right
+            let w_pts = vec![
+                Pos2::new(c.x - u * 0.78, c.y - u * 0.54),
+                Pos2::new(c.x - u * 0.58, c.y + u * 0.54),
+                Pos2::new(c.x - u * 0.36, c.y - u * 0.08),
+                Pos2::new(c.x - u * 0.14, c.y + u * 0.54),
+                Pos2::new(c.x + u * 0.04, c.y - u * 0.54),
+            ];
+            for seg in w_pts.windows(2) {
+                painter.line_segment([seg[0], seg[1]], st);
+            }
+            for dy in [-0.42_f32, -0.14, 0.14, 0.42] {
+                painter.line_segment([Pos2::new(c.x + u * 0.22, c.y + u * dy), Pos2::new(c.x + u * 0.78, c.y + u * dy)], thin);
+            }
+        }
+        SymbolIcon::MsPowerPoint => {
+            // Pie chart circle with upper-right wedge cut
+            painter.circle_stroke(c, u * 0.74, st);
+            painter.line_segment([c, Pos2::new(c.x, c.y - u * 0.74)], st);
+            painter.line_segment([c, Pos2::new(c.x + u * 0.74, c.y)], st);
+            painter.circle_filled(Pos2::new(c.x + u * 0.28, c.y - u * 0.28), (u * 0.16).max(1.8), white);
+        }
+        SymbolIcon::MsPowerBi => {
+            // 3 ascending analytics bar columns
+            for (dx, h) in [(-0.46_f32, 0.56_f32), (0.0, 0.96), (0.46, 1.38)] {
+                let bar = Rect::from_min_max(
+                    Pos2::new(c.x + u * (dx - 0.16), c.y + u * 0.68 - u * h),
+                    Pos2::new(c.x + u * (dx + 0.16), c.y + u * 0.68),
+                );
+                painter.rect_filled(bar, 1.5, white);
+            }
+        }
+        SymbolIcon::MsPowerAutomate => {
+            // Double right-pointing flow chevrons (>>)
+            for off in [-0.34_f32, 0.20] {
+                let top = Pos2::new(c.x + u * (off - 0.30), c.y - u * 0.62);
+                let tip = Pos2::new(c.x + u * (off + 0.36), c.y);
+                let bot = Pos2::new(c.x + u * (off - 0.30), c.y + u * 0.62);
+                painter.line_segment([top, tip], st);
+                painter.line_segment([tip, bot], st);
+            }
+        }
+        SymbolIcon::MsDefender => {
+            // Security shield outline + bold checkmark
+            let sh = vec![
+                Pos2::new(c.x, c.y - u * 0.84),
+                Pos2::new(c.x + u * 0.68, c.y - u * 0.50),
+                Pos2::new(c.x + u * 0.56, c.y + u * 0.30),
+                Pos2::new(c.x, c.y + u * 0.84),
+                Pos2::new(c.x - u * 0.56, c.y + u * 0.30),
+                Pos2::new(c.x - u * 0.68, c.y - u * 0.50),
+            ];
+            painter.add(egui::Shape::closed_line(sh, st));
+            painter.line_segment([Pos2::new(c.x - u * 0.30, c.y + u * 0.04), Pos2::new(c.x - u * 0.06, c.y + u * 0.30)], st);
+            painter.line_segment([Pos2::new(c.x - u * 0.06, c.y + u * 0.30), Pos2::new(c.x + u * 0.36, c.y - u * 0.26)], st);
+        }
+        SymbolIcon::MsCopilot => {
+            // Interlocking Copilot ribbon loops + center sparkle
+            let l_loop = Rect::from_center_size(Pos2::new(c.x - u * 0.36, c.y), Vec2::new(u * 0.72, u * 0.92));
+            let r_loop = Rect::from_center_size(Pos2::new(c.x + u * 0.36, c.y), Vec2::new(u * 0.72, u * 0.92));
+            painter.rect_stroke(l_loop, u * 0.32, st, egui::StrokeKind::Inside);
+            painter.rect_stroke(r_loop, u * 0.32, st, egui::StrokeKind::Inside);
+            painter.circle_filled(c, (u * 0.18).max(2.0), white);
+        }
+        SymbolIcon::MsSqlServer => {
+            // Stacked database cylinder rings with bold data bars
+            let top = Rect::from_center_size(Pos2::new(c.x, c.y - u * 0.46), Vec2::new(u * 1.32, u * 0.42));
+            painter.rect_stroke(top, u * 0.20, st, egui::StrokeKind::Inside);
+            painter.line_segment([Pos2::new(top.min.x, top.center().y), Pos2::new(top.min.x, c.y + u * 0.56)], st);
+            painter.line_segment([Pos2::new(top.max.x, top.center().y), Pos2::new(top.max.x, c.y + u * 0.56)], st);
+            painter.line_segment([Pos2::new(top.min.x, c.y + u * 0.06), Pos2::new(top.max.x, c.y + u * 0.06)], thin);
+            painter.line_segment([Pos2::new(top.min.x, c.y + u * 0.56), Pos2::new(top.max.x, c.y + u * 0.56)], st);
         }
     }
 }

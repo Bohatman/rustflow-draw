@@ -9,6 +9,7 @@ pub enum StencilCategory {
     Aws,
     Gcp,
     Azure,
+    Microsoft,
     InfraDevOps,
     Standard,
     Uml,
@@ -262,6 +263,20 @@ impl PaletteCatalog {
             icon_item("tool.jira", "Jira", StencilCategory::Standard, "", SymbolIcon::Jira, &["jira", "atlassian", "tickets", "agile", "scrum", "kanban"]),
             icon_item("tool.slack", "Slack", StencilCategory::Standard, "", SymbolIcon::Slack, &["slack", "chat", "alerts", "webhook", "team", "notify"]),
             icon_item("tool.figma", "Figma", StencilCategory::Standard, "", SymbolIcon::Figma, &["figma", "design", "ui", "ux", "prototype"]),
+
+            // Microsoft 365 & Products
+            icon_item("ms.teams", "Microsoft Teams", StencilCategory::Microsoft, "Collab", SymbolIcon::MsTeams, &["microsoft", "ms", "teams", "msteams", "ms team", "chat", "meeting", "video", "collab", "m365", "office"]),
+            icon_item("ms.outlook", "Outlook", StencilCategory::Microsoft, "Collab", SymbolIcon::MsOutlook, &["microsoft", "ms", "outlook", "email", "mail", "calendar", "exchange", "m365", "office"]),
+            icon_item("ms.sharepoint", "SharePoint", StencilCategory::Microsoft, "Collab", SymbolIcon::MsSharePoint, &["microsoft", "ms", "sharepoint", "intranet", "docs", "portal", "wiki", "m365"]),
+            icon_item("ms.onedrive", "OneDrive", StencilCategory::Microsoft, "Collab", SymbolIcon::MsOneDrive, &["microsoft", "ms", "onedrive", "cloud", "storage", "files", "sync", "m365"]),
+            icon_item("ms.excel", "Excel", StencilCategory::Microsoft, "Office", SymbolIcon::MsExcel, &["microsoft", "ms", "excel", "spreadsheet", "xls", "xlsx", "data", "table", "m365", "office"]),
+            icon_item("ms.word", "Word", StencilCategory::Microsoft, "Office", SymbolIcon::MsWord, &["microsoft", "ms", "word", "doc", "docx", "document", "text", "m365", "office"]),
+            icon_item("ms.powerpoint", "PowerPoint", StencilCategory::Microsoft, "Office", SymbolIcon::MsPowerPoint, &["microsoft", "ms", "powerpoint", "ppt", "pptx", "slides", "presentation", "m365", "office"]),
+            icon_item("ms.powerbi", "Power BI", StencilCategory::Microsoft, "Power Platform", SymbolIcon::MsPowerBi, &["microsoft", "ms", "powerbi", "power bi", "bi", "analytics", "dashboard", "report", "m365"]),
+            icon_item("ms.powerautomate", "Power Automate", StencilCategory::Microsoft, "Power Platform", SymbolIcon::MsPowerAutomate, &["microsoft", "ms", "power", "automate", "flow", "workflow", "rpa", "m365"]),
+            icon_item("ms.copilot", "Microsoft Copilot", StencilCategory::Microsoft, "AI & Security", SymbolIcon::MsCopilot, &["microsoft", "ms", "copilot", "ai", "llm", "assistant", "agent", "m365"]),
+            icon_item("ms.defender", "Microsoft Defender", StencilCategory::Microsoft, "AI & Security", SymbolIcon::MsDefender, &["microsoft", "ms", "defender", "security", "edr", "siem", "sentinel", "intune", "m365"]),
+            icon_item("ms.sqlserver", "SQL Server", StencilCategory::Microsoft, "Data", SymbolIcon::MsSqlServer, &["microsoft", "ms", "sql", "sqlserver", "mssql", "database", "db", "rdbms"]),
 
             // Standard System Icons
             icon_item("std.user", "User", StencilCategory::Standard, "", SymbolIcon::User, &["user", "person", "client", "actor"]),

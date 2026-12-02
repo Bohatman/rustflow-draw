@@ -62,10 +62,11 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                 ui.set_min_size(ui.available_size());
                 ui.vertical(|ui| {
                     let query = app.palette_search.trim().to_lowercase();
-                    let all_cats: [(StencilCategory, &str, &str, Option<Color32>); 11] = [
+                    let all_cats: [(StencilCategory, &str, &str, Option<Color32>); 12] = [
                         (StencilCategory::Isometric25D, "2.5D Isometric Models", "2.5D", Some(Color32::from_rgb(99, 102, 241))),
                         (StencilCategory::Aws, "AWS Cloud", "AWS", Some(Color32::from_rgb(237, 113, 0))),
                         (StencilCategory::Azure, "Microsoft Azure", "Azure", Some(Color32::from_rgb(0, 120, 212))),
+                        (StencilCategory::Microsoft, "Microsoft 365 & Products", "M365", Some(Color32::from_rgb(98, 100, 167))),
                         (StencilCategory::Gcp, "Google Cloud (GCP)", "GCP", Some(Color32::from_rgb(66, 133, 244))),
                         (StencilCategory::InfraDevOps, "Infra & DevOps", "Infra", Some(Color32::from_rgb(50, 108, 229))),
                         (StencilCategory::Standard, "Standard Icons", "Std", Some(Color32::from_rgb(15, 118, 110))),
@@ -531,10 +532,11 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                             }
                         }
 
-                        let sections: [(StencilCategory, &'static str, Option<Color32>); 11] = [
+                        let sections: [(StencilCategory, &'static str, Option<Color32>); 12] = [
                             (StencilCategory::Isometric25D, "2.5D Isometric Models", Some(Color32::from_rgb(99, 102, 241))),
                             (StencilCategory::Aws, "AWS Cloud", Some(Color32::from_rgb(237, 113, 0))),
                             (StencilCategory::Azure, "Microsoft Azure", Some(Color32::from_rgb(0, 120, 212))),
+                            (StencilCategory::Microsoft, "Microsoft 365 & Products", Some(Color32::from_rgb(98, 100, 167))),
                             (StencilCategory::Gcp, "Google Cloud (GCP)", Some(Color32::from_rgb(66, 133, 244))),
                             (StencilCategory::InfraDevOps, "Infra & DevOps", Some(Color32::from_rgb(50, 108, 229))),
                             (StencilCategory::Standard, "Standard Icons", Some(Color32::from_rgb(15, 118, 110))),

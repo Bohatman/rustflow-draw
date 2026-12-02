@@ -277,6 +277,19 @@ pub enum SymbolIcon {
     Slack,
     Figma,
     Swagger,
+    // Microsoft 365 & Products
+    MsTeams,
+    MsOutlook,
+    MsSharePoint,
+    MsOneDrive,
+    MsExcel,
+    MsWord,
+    MsPowerPoint,
+    MsPowerBi,
+    MsPowerAutomate,
+    MsDefender,
+    MsCopilot,
+    MsSqlServer,
 }
 
 /// Canonical silhouette shared by 2D symbol badges, 3D extruded symbols, and PNG/GIF exports
@@ -329,7 +342,8 @@ impl SymbolIcon {
             | SymbolIcon::Disk
             | SymbolIcon::Cache
             | SymbolIcon::Storage
-            | SymbolIcon::Elasticsearch => SymbolShape::Cylinder,
+            | SymbolIcon::Elasticsearch
+            | SymbolIcon::MsSqlServer => SymbolShape::Cylinder,
 
             // Servers, Compute, Containers, Brokers -> Square (2D) / Server Rack Tower (3D)
             SymbolIcon::AwsEc2
@@ -378,13 +392,15 @@ impl SymbolIcon {
             | SymbolIcon::Firewall
             | SymbolIcon::Vpn
             | SymbolIcon::Lock
-            | SymbolIcon::Key => SymbolShape::Shield,
+            | SymbolIcon::Key
+            | SymbolIcon::MsDefender => SymbolShape::Shield,
 
             // Clouds, CDNs, Global Edge -> Cloud (2D & 3D)
             SymbolIcon::AwsCloudFront
             | SymbolIcon::AzureFrontDoor
             | SymbolIcon::Cdn
-            | SymbolIcon::Globe => SymbolShape::Cloud,
+            | SymbolIcon::Globe
+            | SymbolIcon::MsOneDrive => SymbolShape::Cloud,
 
             // Networking, Gateways, Load Balancers, APIs, Serverless -> Hexagon (2D & 3D)
             SymbolIcon::AwsVpc
@@ -418,7 +434,8 @@ impl SymbolIcon {
             | SymbolIcon::Api
             | SymbolIcon::Webhook
             | SymbolIcon::Postman
-            | SymbolIcon::Swagger => SymbolShape::Hexagon,
+            | SymbolIcon::Swagger
+            | SymbolIcon::MsPowerAutomate => SymbolShape::Hexagon,
 
             // AI / ML / Analytics / Monitoring -> Diamond (2D & 3D)
             SymbolIcon::AwsBedrock
@@ -444,10 +461,15 @@ impl SymbolIcon {
             | SymbolIcon::AwsXRay
             | SymbolIcon::Grafana
             | SymbolIcon::Prometheus
-            | SymbolIcon::AzureMonitor => SymbolShape::Diamond,
+            | SymbolIcon::AzureMonitor
+            | SymbolIcon::MsPowerBi
+            | SymbolIcon::MsCopilot => SymbolShape::Diamond,
 
             // Users / Actors -> Circle (2D & 3D Disc)
-            SymbolIcon::User | SymbolIcon::Users => SymbolShape::Circle,
+            SymbolIcon::User
+            | SymbolIcon::Users
+            | SymbolIcon::MsSharePoint
+            | SymbolIcon::MsPowerPoint => SymbolShape::Circle,
 
             // IDEs, Browsers, Dev Tools, Mobile, Ops -> Rounded Square (2D & 3D)
             _ => SymbolShape::RoundedSquare,

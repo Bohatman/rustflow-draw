@@ -2817,6 +2817,106 @@ impl HeadlessFramebuffer {
                 self.draw_polyline_aa(&star, white, sw);
                 self.fill_circle_aa(cx.round() as i32, cy.round() as i32, (u * 0.24).round().max(2.0) as i32, white);
             }
+            SymbolIcon::MsTeams => {
+                stroke_rect(self, cx - u * 0.82, cy - u * 0.44, u * 0.96, u * 0.96, 2.0, sw);
+                let tx = cx - u * 0.34;
+                let ty = cy + u * 0.04;
+                self.draw_thick_line_aa(Point::new(tx - u * 0.28, ty - u * 0.24), Point::new(tx + u * 0.28, ty - u * 0.24), white, sw);
+                self.draw_thick_line_aa(Point::new(tx, ty - u * 0.24), Point::new(tx, ty + u * 0.30), white, sw);
+                self.fill_circle_aa((cx + u * 0.38).round() as i32, (cy - u * 0.44).round() as i32, (u * 0.23).round().max(2.0) as i32, white);
+                stroke_rect(self, cx + u * 0.14, cy - u * 0.12, u * 0.58, u * 0.68, 2.0, thin);
+                stroke_circle(self, cx + u * 0.74, cy - u * 0.28, (u * 0.15).max(1.6), thin);
+            }
+            SymbolIcon::MsOutlook => {
+                let x0 = cx - u * 0.78;
+                let y0 = cy - u * 0.50;
+                stroke_rect(self, x0, y0, u * 1.56, u * 1.12, 2.0, sw);
+                self.draw_thick_line_aa(Point::new(x0, y0), Point::new(cx, cy + u * 0.12), white, sw);
+                self.draw_thick_line_aa(Point::new(x0 + u * 1.56, y0), Point::new(cx, cy + u * 0.12), white, sw);
+            }
+            SymbolIcon::MsSharePoint => {
+                stroke_circle(self, cx - u * 0.22, cy - u * 0.28, u * 0.42, sw);
+                stroke_circle(self, cx + u * 0.36, cy + u * 0.04, u * 0.34, sw);
+                stroke_circle(self, cx - u * 0.14, cy + u * 0.40, u * 0.28, thin);
+                self.fill_circle_aa((cx - u * 0.22).round() as i32, (cy - u * 0.28).round() as i32, (u * 0.13).round().max(1.5) as i32, white);
+            }
+            SymbolIcon::MsOneDrive => {
+                stroke_rect(self, cx - u * 0.78, cy - u * 0.09, u * 1.56, u * 0.62, u * 0.28, sw);
+                stroke_circle(self, cx - u * 0.24, cy - u * 0.10, u * 0.38, sw);
+                stroke_circle(self, cx + u * 0.28, cy - u * 0.02, u * 0.30, thin);
+            }
+            SymbolIcon::MsExcel => {
+                self.draw_thick_line_aa(Point::new(cx - u * 0.74, cy - u * 0.56), Point::new(cx - u * 0.08, cy + u * 0.56), white, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.08, cy - u * 0.56), Point::new(cx - u * 0.74, cy + u * 0.56), white, sw);
+                stroke_rect(self, cx + u * 0.10, cy - u * 0.56, u * 0.68, u * 1.12, 1.5, thin);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.10, cy - u * 0.18), Point::new(cx + u * 0.78, cy - u * 0.18), white, thin);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.10, cy + u * 0.18), Point::new(cx + u * 0.78, cy + u * 0.18), white, thin);
+            }
+            SymbolIcon::MsWord => {
+                let w_pts = vec![
+                    Point::new(cx - u * 0.78, cy - u * 0.54),
+                    Point::new(cx - u * 0.58, cy + u * 0.54),
+                    Point::new(cx - u * 0.36, cy - u * 0.08),
+                    Point::new(cx - u * 0.14, cy + u * 0.54),
+                    Point::new(cx + u * 0.04, cy - u * 0.54),
+                ];
+                self.draw_polyline_aa(&w_pts, white, sw);
+                for dy in [-0.42_f32, -0.14, 0.14, 0.42] {
+                    self.draw_thick_line_aa(Point::new(cx + u * 0.22, cy + u * dy), Point::new(cx + u * 0.78, cy + u * dy), white, thin);
+                }
+            }
+            SymbolIcon::MsPowerPoint => {
+                stroke_circle(self, cx, cy, u * 0.74, sw);
+                self.draw_thick_line_aa(Point::new(cx, cy), Point::new(cx, cy - u * 0.74), white, sw);
+                self.draw_thick_line_aa(Point::new(cx, cy), Point::new(cx + u * 0.74, cy), white, sw);
+                self.fill_circle_aa((cx + u * 0.28).round() as i32, (cy - u * 0.28).round() as i32, (u * 0.16).round().max(1.8) as i32, white);
+            }
+            SymbolIcon::MsPowerBi => {
+                for (dx, h) in [(-0.46_f32, 0.56_f32), (0.0, 0.96), (0.46, 1.38)] {
+                    self.fill_rect_aa(
+                        (cx + u * (dx - 0.16)).round() as i32,
+                        (cy + u * 0.68 - u * h).round() as i32,
+                        (cx + u * (dx + 0.16)).round() as i32,
+                        (cy + u * 0.68).round() as i32,
+                        white,
+                    );
+                }
+            }
+            SymbolIcon::MsPowerAutomate => {
+                for off in [-0.34_f32, 0.20] {
+                    let top = Point::new(cx + u * (off - 0.30), cy - u * 0.62);
+                    let tip = Point::new(cx + u * (off + 0.36), cy);
+                    let bot = Point::new(cx + u * (off - 0.30), cy + u * 0.62);
+                    self.draw_thick_line_aa(top, tip, white, sw);
+                    self.draw_thick_line_aa(tip, bot, white, sw);
+                }
+            }
+            SymbolIcon::MsDefender => {
+                let sh = vec![
+                    Point::new(cx, cy - u * 0.84),
+                    Point::new(cx + u * 0.68, cy - u * 0.50),
+                    Point::new(cx + u * 0.56, cy + u * 0.30),
+                    Point::new(cx, cy + u * 0.84),
+                    Point::new(cx - u * 0.56, cy + u * 0.30),
+                    Point::new(cx - u * 0.68, cy - u * 0.50),
+                    Point::new(cx, cy - u * 0.84),
+                ];
+                self.draw_polyline_aa(&sh, white, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.30, cy + u * 0.04), Point::new(cx - u * 0.06, cy + u * 0.30), white, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.06, cy + u * 0.30), Point::new(cx + u * 0.36, cy - u * 0.26), white, sw);
+            }
+            SymbolIcon::MsCopilot => {
+                stroke_rect(self, cx - u * 0.72, cy - u * 0.46, u * 0.72, u * 0.92, u * 0.28, sw);
+                stroke_rect(self, cx, cy - u * 0.46, u * 0.72, u * 0.92, u * 0.28, sw);
+                self.fill_circle_aa(cx.round() as i32, cy.round() as i32, (u * 0.18).round().max(2.0) as i32, white);
+            }
+            SymbolIcon::MsSqlServer => {
+                stroke_rect(self, cx - u * 0.66, cy - u * 0.67, u * 1.32, u * 0.42, u * 0.18, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.66, cy - u * 0.46), Point::new(cx - u * 0.66, cy + u * 0.56), white, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.66, cy - u * 0.46), Point::new(cx + u * 0.66, cy + u * 0.56), white, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.66, cy + u * 0.06), Point::new(cx + u * 0.66, cy + u * 0.06), white, thin);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.66, cy + u * 0.56), Point::new(cx + u * 0.66, cy + u * 0.56), white, sw);
+            }
         }
     }
 }
@@ -2984,6 +3084,18 @@ fn raster_icon_accent(icon: rustflow_core::SymbolIcon) -> [u8; 4] {
         SymbolIcon::Api | SymbolIcon::Webhook => [15, 118, 110, 255],
         SymbolIcon::Monitor | SymbolIcon::Terminal => [51, 65, 85, 255],
         SymbolIcon::AiModel => [124, 58, 237, 255],
+        SymbolIcon::MsTeams => [98, 100, 167, 255],
+        SymbolIcon::MsOutlook => [0, 120, 212, 255],
+        SymbolIcon::MsSharePoint => [3, 131, 135, 255],
+        SymbolIcon::MsOneDrive => [0, 120, 212, 255],
+        SymbolIcon::MsExcel => [33, 115, 70, 255],
+        SymbolIcon::MsWord => [43, 87, 154, 255],
+        SymbolIcon::MsPowerPoint => [210, 71, 38, 255],
+        SymbolIcon::MsPowerBi => [230, 168, 0, 255],
+        SymbolIcon::MsPowerAutomate => [0, 102, 255, 255],
+        SymbolIcon::MsDefender => [15, 108, 189, 255],
+        SymbolIcon::MsCopilot => [124, 58, 237, 255],
+        SymbolIcon::MsSqlServer => [204, 41, 39, 255],
     }
 }
 
