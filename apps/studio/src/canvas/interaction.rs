@@ -411,8 +411,13 @@ pub(super) fn handle_canvas_input(
                 }
             }
             if let Some(nid) = hit_nid {
-                app.start_inline_edit(nid, false);
+                let is_locked = app.bridge.scene.get_node(nid).is_some_and(|n| n.locked);
                 app.bridge.selection.select_node(nid, false);
+                if is_locked {
+                    app.set_status("Item is locked — right-click to Unlock");
+                } else {
+                    app.start_inline_edit(nid, false);
+                }
                 return;
             }
         }
@@ -1491,6 +1496,39 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
     if app.rmb_panning || app.suppress_context_menu {
         return;
     }
+    if response.secondary_clicked() {
+        if let Some(pos) = response.interact_pointer_pos() {
+            let is_3d = app.camera_3d.is_active();
+            let wp = if is_3d {
+                render3d::unproject_3d_plane(canvas_rect, app, pos, 0.0)
+                    .unwrap_or_else(|| screen_to_world(canvas_rect, app, pos))
+            } else {
+                screen_to_world(canvas_rect, app, pos)
+            };
+            let hit_nid = if is_3d {
+                render3d::hit_test_node_3d(canvas_rect, app, pos)
+            } else {
+                app.bridge.scene.hit_test_node(wp)
+            };
+            let edge_tol = (10.0 / app.bridge.viewport.zoom).max(6.0);
+            let hit_edge_over_bg = (hit_nid.is_none()
+                || hit_nid.is_some_and(|nid| is_background_container(app, nid)))
+            .then(|| hit_test_edge(app, wp, edge_tol))
+            .flatten();
+            if let Some(eid) = hit_edge_over_bg {
+                if !app.bridge.selection.selected_edges.contains(&eid) {
+                    app.bridge.selection.clear();
+                    app.bridge.selection.selected_edges.push(eid);
+                }
+            } else if let Some(nid) = hit_nid {
+                if !app.bridge.selection.selected_nodes.contains(&nid) {
+                    app.bridge.selection.select_node(nid, false);
+                }
+            } else {
+                app.bridge.selection.clear();
+            }
+        }
+    }
     response.context_menu(|ui| {
         if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
             let is_3d = app.camera_3d.is_active();
@@ -1523,10 +1561,40 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
 
         if !app.bridge.selection.selected_nodes.is_empty() {
             let ids = app.bridge.selection.selected_nodes.clone();
-            ui.label(format!("Item ({})", ids.len()));
+            let any_unlocked = ids
+                .iter()
+                .any(|&id| app.bridge.scene.get_node(id).is_some_and(|n| !n.locked));
+            let all_locked = !any_unlocked;
+            if all_locked {
+                ui.label(format!("Item ({}) — Locked", ids.len()));
+            } else {
+                ui.label(format!("Item ({})", ids.len()));
+            }
             ui.separator();
-            if ids.len() == 1 && ui.button("Edit Text").clicked() {
+            if ids.len() == 1 && !all_locked && ui.button("Edit Text").clicked() {
                 app.start_inline_edit(ids[0], false);
+                ui.close_menu();
+            }
+            let lock_label = match (ids.len(), any_unlocked) {
+                (1, true) => "Lock Symbol",
+                (1, false) => "Unlock Symbol",
+                (_, true) => "Lock Selected",
+                (_, false) => "Unlock Selected",
+            };
+            if ui.button(lock_label).clicked() {
+                app.push_undo();
+                let target_lock = any_unlocked;
+                for &id in &ids {
+                    if let Some(n) = app.bridge.scene.get_node_mut(id) {
+                        n.locked = target_lock;
+                    }
+                }
+                app.broadcast_scene_snapshot();
+                app.set_status(if target_lock {
+                    "Symbol locked"
+                } else {
+                    "Symbol unlocked"
+                });
                 ui.close_menu();
             }
             ui.menu_button("Layer Order", |ui| {

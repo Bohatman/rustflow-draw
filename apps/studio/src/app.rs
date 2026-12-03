@@ -1618,9 +1618,20 @@ impl BohatDrawApp {
     }
 
     pub fn delete_selection(&mut self) {
-        let nids = self.bridge.selection.selected_nodes.clone();
+        let nids: Vec<NodeId> = self
+            .bridge
+            .selection
+            .selected_nodes
+            .iter()
+            .copied()
+            .filter(|&id| self.bridge.scene.get_node(id).is_some_and(|n| !n.locked))
+            .collect();
+        let skipped_locked = nids.len() < self.bridge.selection.selected_nodes.len();
         let eids = self.bridge.selection.selected_edges.clone();
         if nids.is_empty() && eids.is_empty() {
+            if skipped_locked {
+                self.set_status("Locked items cannot be deleted — right-click to Unlock");
+            }
             return;
         }
         self.push_undo();
@@ -1630,7 +1641,16 @@ impl BohatDrawApp {
         for id in eids {
             self.bridge.scene.remove_edge(id);
         }
-        self.bridge.selection.clear();
+        if skipped_locked {
+            self.bridge
+                .selection
+                .selected_nodes
+                .retain(|&id| self.bridge.scene.get_node(id).is_some_and(|n| n.locked));
+            self.bridge.selection.selected_edges.clear();
+            self.set_status("Locked items were kept — right-click to Unlock");
+        } else {
+            self.bridge.selection.clear();
+        }
         self.broadcast_scene_snapshot();
     }
 

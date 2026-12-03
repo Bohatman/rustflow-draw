@@ -1365,8 +1365,45 @@ pub(super) fn draw_node(
         );
     }
 
+    if node.locked {
+        let badge_r = (7.5 * app.bridge.viewport.zoom.sqrt()).clamp(6.0, 9.5);
+        let bc = Pos2::new(srect.max.x - badge_r * 0.4, srect.min.y + badge_r * 0.4);
+        painter.circle_filled(bc, badge_r, Color32::from_rgba_unmultiplied(15, 23, 42, 220));
+        painter.circle_stroke(
+            bc,
+            badge_r,
+            Stroke::new(1.0_f32, Color32::from_rgb(245, 158, 11)),
+        );
+        let bw = badge_r * 0.92;
+        let bh = badge_r * 0.68;
+        let body = EguiRect::from_center_size(
+            Pos2::new(bc.x, bc.y + badge_r * 0.22),
+            Vec2::new(bw, bh),
+        );
+        painter.rect_filled(body, CornerRadius::same(1), Color32::from_rgb(251, 191, 36));
+        let shackle_w = bw * 0.56;
+        let shackle_top = body.min.y - bh * 0.62;
+        let shackle_stroke = Stroke::new((badge_r * 0.16).clamp(1.0, 1.6), Color32::from_rgb(251, 191, 36));
+        painter.line_segment(
+            [Pos2::new(bc.x - shackle_w * 0.5, body.min.y), Pos2::new(bc.x - shackle_w * 0.5, shackle_top)],
+            shackle_stroke,
+        );
+        painter.line_segment(
+            [Pos2::new(bc.x + shackle_w * 0.5, body.min.y), Pos2::new(bc.x + shackle_w * 0.5, shackle_top)],
+            shackle_stroke,
+        );
+        painter.line_segment(
+            [Pos2::new(bc.x - shackle_w * 0.5, shackle_top), Pos2::new(bc.x + shackle_w * 0.5, shackle_top)],
+            shackle_stroke,
+        );
+    }
+
     if is_selected {
-        let sel_col = Color32::from_rgb(96, 165, 250);
+        let sel_col = if node.locked {
+            Color32::from_rgb(245, 158, 11)
+        } else {
+            Color32::from_rgb(96, 165, 250)
+        };
         let sel_stroke = Stroke::new(1.6_f32, sel_col);
         let box_rect = srect.expand(3.0);
         draw_rect_border(
@@ -1377,32 +1414,34 @@ pub(super) fn draw_node(
             BorderStyle::Dotted,
             0.0,
         );
-        let show_mid = box_rect.width() >= 48.0 && box_rect.height() >= 40.0;
-        for (kind, pos) in resize_handle_positions(box_rect) {
-            if !show_mid
-                && matches!(
+        if !node.locked {
+            let show_mid = box_rect.width() >= 48.0 && box_rect.height() >= 40.0;
+            for (kind, pos) in resize_handle_positions(box_rect) {
+                if !show_mid
+                    && matches!(
+                        kind,
+                        ResizeHandle::N | ResizeHandle::E | ResizeHandle::S | ResizeHandle::W
+                    )
+                {
+                    continue;
+                }
+                let half = if matches!(
                     kind,
-                    ResizeHandle::N | ResizeHandle::E | ResizeHandle::S | ResizeHandle::W
-                )
-            {
-                continue;
+                    ResizeHandle::NW | ResizeHandle::NE | ResizeHandle::SE | ResizeHandle::SW
+                ) {
+                    3.8
+                } else {
+                    3.2
+                };
+                let hrect = EguiRect::from_center_size(pos, Vec2::splat(half * 2.0));
+                painter.rect_filled(hrect, CornerRadius::same(1), Color32::WHITE);
+                painter.rect_stroke(
+                    hrect,
+                    CornerRadius::same(1),
+                    Stroke::new(1.4_f32, sel_col),
+                    egui::StrokeKind::Outside,
+                );
             }
-            let half = if matches!(
-                kind,
-                ResizeHandle::NW | ResizeHandle::NE | ResizeHandle::SE | ResizeHandle::SW
-            ) {
-                3.8
-            } else {
-                3.2
-            };
-            let hrect = EguiRect::from_center_size(pos, Vec2::splat(half * 2.0));
-            painter.rect_filled(hrect, CornerRadius::same(1), Color32::WHITE);
-            painter.rect_stroke(
-                hrect,
-                CornerRadius::same(1),
-                Stroke::new(1.4_f32, sel_col),
-                egui::StrokeKind::Outside,
-            );
         }
     }
 
