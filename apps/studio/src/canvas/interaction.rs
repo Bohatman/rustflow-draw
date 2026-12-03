@@ -17,6 +17,12 @@ use super::minimap::{minimap_rects, minimap_restore_pill_rect, pan_viewport_from
 use super::render::{EdgeHandleHit, hit_test_selected_edge_handle};
 use super::render3d;
 
+fn is_background_container(app: &BohatDrawApp, nid: NodeId) -> bool {
+    app.bridge.scene.get_node(nid).is_some_and(|n| {
+        n.is_section || matches!(n.shape, ShapeKind::Section | ShapeKind::IsoPlatform)
+    })
+}
+
 fn hit_test_edge(app: &BohatDrawApp, world_pt: Point, tol: f32) -> Option<EdgeId> {
     for edge in app.bridge.scene.edges() {
         let pts = tessellate_edge_path(&app.bridge.scene, edge);
@@ -384,28 +390,29 @@ pub(super) fn handle_canvas_input(
                     return;
                 }
             }
-            let hit_nid = if is_3d {
-                render3d::hit_test_node_3d(canvas_rect, app, pos)
-            } else {
-                let wp = screen_to_world(canvas_rect, app, pos);
-                app.bridge.scene.hit_test_node(wp)
-            };
-            if let Some(nid) = hit_nid {
-                app.start_inline_edit(nid, false);
-                app.bridge.selection.select_node(nid, false);
-                return;
-            }
             let wp = if is_3d {
                 render3d::unproject_3d_plane(canvas_rect, app, pos, 0.0)
                     .unwrap_or_else(|| screen_to_world(canvas_rect, app, pos))
             } else {
                 screen_to_world(canvas_rect, app, pos)
             };
+            let hit_nid = if is_3d {
+                render3d::hit_test_node_3d(canvas_rect, app, pos)
+            } else {
+                app.bridge.scene.hit_test_node(wp)
+            };
             let edge_tol = (10.0 / app.bridge.viewport.zoom).max(6.0);
-            if let Some(eid) = hit_test_edge(app, wp, edge_tol) {
-                app.bridge.selection.clear();
-                app.bridge.selection.selected_edges.push(eid);
-                app.start_edge_inline_edit(eid);
+            if hit_nid.is_none() || hit_nid.is_some_and(|nid| is_background_container(app, nid)) {
+                if let Some(eid) = hit_test_edge(app, wp, edge_tol) {
+                    app.bridge.selection.clear();
+                    app.bridge.selection.selected_edges.push(eid);
+                    app.start_edge_inline_edit(eid);
+                    return;
+                }
+            }
+            if let Some(nid) = hit_nid {
+                app.start_inline_edit(nid, false);
+                app.bridge.selection.select_node(nid, false);
                 return;
             }
         }
@@ -464,7 +471,19 @@ pub(super) fn handle_canvas_input(
                 } else {
                     app.bridge.scene.hit_test_node(wp)
                 };
-                if let Some(nid) = hit_nid {
+                let edge_tol = (10.0 / app.bridge.viewport.zoom).max(6.0);
+                let hit_edge_over_bg = (hit_nid.is_none()
+                    || hit_nid.is_some_and(|nid| is_background_container(app, nid)))
+                .then(|| hit_test_edge(app, wp, edge_tol))
+                .flatten();
+                if let Some(eid) = hit_edge_over_bg {
+                    if !app.bridge.selection.selected_edges.contains(&eid) {
+                        if !modifiers.shift {
+                            app.bridge.selection.clear();
+                        }
+                        app.bridge.selection.selected_edges.push(eid);
+                    }
+                } else if let Some(nid) = hit_nid {
                     if app.collab.locked_by_other(nid).is_some() {
                         let label = app
                             .bridge
@@ -1392,7 +1411,29 @@ pub(super) fn handle_canvas_input(
             } else {
                 app.bridge.scene.hit_test_node(wp)
             };
-            if let Some(nid) = hit_nid {
+            let edge_tol = (10.0 / app.bridge.viewport.zoom).max(6.0);
+            let hit_edge_over_bg = (hit_nid.is_none()
+                || hit_nid.is_some_and(|nid| is_background_container(app, nid)))
+            .then(|| hit_test_edge(app, wp, edge_tol))
+            .flatten();
+            if let Some(eid) = hit_edge_over_bg {
+                if modifiers.shift {
+                    if let Some(idx) = app
+                        .bridge
+                        .selection
+                        .selected_edges
+                        .iter()
+                        .position(|&id| id == eid)
+                    {
+                        app.bridge.selection.selected_edges.remove(idx);
+                    } else {
+                        app.bridge.selection.selected_edges.push(eid);
+                    }
+                } else {
+                    app.bridge.selection.clear();
+                    app.bridge.selection.selected_edges.push(eid);
+                }
+            } else if let Some(nid) = hit_nid {
                 let mut toggled_special = false;
                 if let Some(node) = app.bridge.scene.get_node_mut(nid) {
                     if matches!(node.shape, ShapeKind::Collapsible) && wp.y <= node.bounds.y + 32.0 {
@@ -1439,9 +1480,6 @@ pub(super) fn handle_canvas_input(
                         app.collab.send(&ClientMsg::Lock { item_id: nid });
                     }
                 }
-            } else if let Some(eid) = hit_test_edge(app, wp, 10.0 / app.bridge.viewport.zoom) {
-                app.bridge.selection.clear();
-                app.bridge.selection.selected_edges.push(eid);
             } else {
                 app.bridge.selection.clear();
             }
@@ -1470,10 +1508,15 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
                 } else {
                     app.bridge.scene.hit_test_node(wp)
                 };
-                if let Some(nid) = hit_nid {
-                    app.bridge.selection.select_node(nid, false);
-                } else if let Some(eid) = hit_test_edge(app, wp, 10.0 / app.bridge.viewport.zoom) {
+                let edge_tol = (10.0 / app.bridge.viewport.zoom).max(6.0);
+                let hit_edge_over_bg = (hit_nid.is_none()
+                    || hit_nid.is_some_and(|nid| is_background_container(app, nid)))
+                .then(|| hit_test_edge(app, wp, edge_tol))
+                .flatten();
+                if let Some(eid) = hit_edge_over_bg {
                     app.bridge.selection.selected_edges.push(eid);
+                } else if let Some(nid) = hit_nid {
+                    app.bridge.selection.select_node(nid, false);
                 }
             }
         }
