@@ -1333,6 +1333,54 @@ fn render_text_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
             {
                 changed = true;
             }
+            ui.add_space(4.0);
+            ui.label(RichText::new("TEXT POSITION").size(9.5).strong().color(Color32::from_rgb(95, 104, 122)));
+            {
+                use rustflow_core::NodeTextPosition;
+                let presets: [(&str, NodeTextPosition); 8] = [
+                    ("Auto", NodeTextPosition::Auto),
+                    ("Center", NodeTextPosition::Center),
+                    ("Top", NodeTextPosition::Top),
+                    ("Bottom", NodeTextPosition::Bottom),
+                    ("Above", NodeTextPosition::Above),
+                    ("Below", NodeTextPosition::Below),
+                    ("Left", NodeTextPosition::Left),
+                    ("Right", NodeTextPosition::Right),
+                ];
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                    for (lbl, pos_kind) in presets {
+                        let active = node.text_style.position == pos_kind;
+                        if ui.selectable_label(active, RichText::new(lbl).size(10.5)).clicked() {
+                            node.text_style.position = pos_kind;
+                            changed = true;
+                        }
+                    }
+                });
+                if ui
+                    .add(egui::Slider::new(&mut node.text_style.offset_x, -120.0..=120.0).text("Offset X"))
+                    .changed()
+                {
+                    changed = true;
+                }
+                if ui
+                    .add(egui::Slider::new(&mut node.text_style.offset_y, -120.0..=120.0).text("Offset Y"))
+                    .changed()
+                {
+                    changed = true;
+                }
+                if node.text_style.position != NodeTextPosition::Auto
+                    || node.text_style.offset_x.abs() > 0.1
+                    || node.text_style.offset_y.abs() > 0.1
+                {
+                    if ui.small_button("Reset Text Position").clicked() {
+                        node.text_style.position = NodeTextPosition::Auto;
+                        node.text_style.offset_x = 0.0;
+                        node.text_style.offset_y = 0.0;
+                        changed = true;
+                    }
+                }
+            }
             if ui
                 .add(egui::Slider::new(&mut node.style.depth_25d, 0.0..=28.0).text("2.5D Depth"))
                 .on_hover_text("Extrude any card/box into 2.5D depth (0 = flat)")

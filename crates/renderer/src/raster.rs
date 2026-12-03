@@ -1078,9 +1078,21 @@ impl HeadlessFramebuffer {
                 self.draw_symbol_icon_glyph(ix, iy, icon_sz, icon);
                 let title_lines = self.wrap_text_lines(&node.title, font_px, max_text_w.max(icon_sz * 1.4), 2);
                 let line_step = font_px * 1.2;
-                let mut title_y = iy + icon_sz + font_px * 0.72 + (3.0 * vp.zoom).clamp(2.0, 8.0);
+                let auto_ty = iy + icon_sz + font_px * 0.72 + (3.0 * vp.zoom).clamp(2.0, 8.0);
+                let (mut title_x, mut title_y) = match node.text_style.position {
+                    rustflow_core::NodeTextPosition::Auto => (cx, auto_ty),
+                    rustflow_core::NodeTextPosition::Center => (cx, cy),
+                    rustflow_core::NodeTextPosition::Top => (cx, tl.y + (10.0 * vp.zoom).clamp(6.0, 18.0) + font_px * 0.45),
+                    rustflow_core::NodeTextPosition::Bottom => (cx, br.y - (10.0 * vp.zoom).clamp(6.0, 18.0) - font_px * 0.45),
+                    rustflow_core::NodeTextPosition::Above => (cx, tl.y - font_px * 0.72 - 4.0),
+                    rustflow_core::NodeTextPosition::Below => (cx, br.y + font_px * 0.72 + 4.0),
+                    rustflow_core::NodeTextPosition::Left => (tl.x - (16.0 * vp.zoom).clamp(10.0, 28.0), cy),
+                    rustflow_core::NodeTextPosition::Right => (br.x + (16.0 * vp.zoom).clamp(10.0, 28.0), cy),
+                };
+                title_x += node.text_style.offset_x * vp.zoom;
+                title_y += node.text_style.offset_y * vp.zoom;
                 for tline in &title_lines {
-                    self.draw_text_aa(cx, title_y, tline, font_px, icon_text_col, true);
+                    self.draw_text_aa(title_x, title_y, tline, font_px, icon_text_col, true);
                     title_y += line_step;
                 }
                 if has_body {
@@ -1128,13 +1140,25 @@ impl HeadlessFramebuffer {
                 let max_lines = if h >= font_px * 2.8 && !is_iso_caption { 2 } else { 1 };
                 let lines = self.wrap_text_lines(&node.title, font_px, max_text_w, max_lines);
                 let line_step = font_px * 1.22;
-                let base_y = if matches!(node.shape, ShapeKind::Actor) || is_iso_caption {
+                let auto_y = if matches!(node.shape, ShapeKind::Actor) || is_iso_caption {
                     br.y - (8.0 * vp.zoom).clamp(6.0, 20.0)
                 } else {
                     cy - (lines.len().saturating_sub(1) as f32) * line_step * 0.5
                 };
+                let (mut base_x, mut base_y) = match node.text_style.position {
+                    rustflow_core::NodeTextPosition::Auto => (cx, auto_y),
+                    rustflow_core::NodeTextPosition::Center => (cx, cy - (lines.len().saturating_sub(1) as f32) * line_step * 0.5),
+                    rustflow_core::NodeTextPosition::Top => (cx, tl.y + (10.0 * vp.zoom).clamp(6.0, 18.0) + font_px * 0.45),
+                    rustflow_core::NodeTextPosition::Bottom => (cx, br.y - (10.0 * vp.zoom).clamp(6.0, 18.0) - font_px * 0.45),
+                    rustflow_core::NodeTextPosition::Above => (cx, tl.y - font_px * 0.72 - 4.0),
+                    rustflow_core::NodeTextPosition::Below => (cx, br.y + font_px * 0.72 + 4.0),
+                    rustflow_core::NodeTextPosition::Left => (tl.x - (16.0 * vp.zoom).clamp(10.0, 28.0), cy),
+                    rustflow_core::NodeTextPosition::Right => (br.x + (16.0 * vp.zoom).clamp(10.0, 28.0), cy),
+                };
+                base_x += node.text_style.offset_x * vp.zoom;
+                base_y += node.text_style.offset_y * vp.zoom;
                 for (i, line) in lines.iter().enumerate() {
-                    self.draw_text_aa(cx, base_y + i as f32 * line_step, line, font_px, tc, true);
+                    self.draw_text_aa(base_x, base_y + i as f32 * line_step, line, font_px, tc, true);
                 }
             }
         }

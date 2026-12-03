@@ -674,6 +674,19 @@ pub enum TextAlign {
     Right,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum NodeTextPosition {
+    #[default]
+    Auto,
+    Center,
+    Top,
+    Bottom,
+    Above,
+    Below,
+    Left,
+    Right,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TextStyle {
     pub font_family: String,
@@ -682,6 +695,12 @@ pub struct TextStyle {
     pub align: TextAlign,
     pub color: ColorRgba,
     pub padding: f32,
+    #[serde(default)]
+    pub position: NodeTextPosition,
+    #[serde(default)]
+    pub offset_x: f32,
+    #[serde(default)]
+    pub offset_y: f32,
 }
 
 impl Default for TextStyle {
@@ -693,6 +712,9 @@ impl Default for TextStyle {
             align: TextAlign::Center,
             color: ColorRgba::SLATE_900,
             padding: 12.0,
+            position: NodeTextPosition::Auto,
+            offset_x: 0.0,
+            offset_y: 0.0,
         }
     }
 }
@@ -1229,7 +1251,7 @@ impl SceneGraph {
         let dst_node = self.get_node(edge.target_node)?;
         let is_self_loop = edge.source_node == edge.target_node;
 
-        let (src_pt, src_side) = if let Some(pid) = edge.source_port {
+        let (mut src_pt, src_side) = if let Some(pid) = edge.source_port {
             let pt = src_node
                 .port_position(pid)
                 .unwrap_or_else(|| src_node.bounds.center());
@@ -1254,7 +1276,7 @@ impl SceneGraph {
             }
         };
 
-        let (dst_pt, dst_side) = if let Some(pid) = edge.target_port {
+        let (mut dst_pt, dst_side) = if let Some(pid) = edge.target_port {
             let pt = dst_node
                 .port_position(pid)
                 .unwrap_or_else(|| dst_node.bounds.center());
@@ -1283,6 +1305,68 @@ impl SceneGraph {
                 (Point::new(c2.x, dst_node.bounds.bottom()), PortSide::Bottom)
             }
         };
+
+        // Smart port alignment for different-sized symbols:
+        // When connecting opposite sides with default/center ports (offset ~ 0.5) and no manual waypoints,
+        // align anchors across their shared overlapping span so edges stay razor-straight instead of
+        // creating awkward jogs/stair-steps between tall and short (or wide and narrow) symbols.
+        if !is_self_loop && edge.waypoints.is_empty() {
+            let is_center_port = |node: &Node, pid: Option<PortId>| -> bool {
+                match pid {
+                    None => true,
+                    Some(id) => node
+                        .ports
+                        .iter()
+                        .find(|p| p.id == id)
+                        .is_none_or(|p| (p.offset - 0.5).abs() < 0.06),
+                }
+            };
+            let src_can_align = is_center_port(src_node, edge.source_port);
+            let dst_can_align = is_center_port(dst_node, edge.target_port);
+
+            if src_can_align && dst_can_align {
+                let horiz_facing = matches!(
+                    (src_side, dst_side),
+                    (PortSide::Right, PortSide::Left) | (PortSide::Left, PortSide::Right)
+                );
+                let vert_facing = matches!(
+                    (src_side, dst_side),
+                    (PortSide::Bottom, PortSide::Top) | (PortSide::Top, PortSide::Bottom)
+                );
+
+                if horiz_facing {
+                    let pad_s = (src_node.bounds.height * 0.14).clamp(4.0, 16.0);
+                    let pad_d = (dst_node.bounds.height * 0.14).clamp(4.0, 16.0);
+                    let ov_min = (src_node.bounds.y + pad_s).max(dst_node.bounds.y + pad_d);
+                    let ov_max = (src_node.bounds.bottom() - pad_s).min(dst_node.bounds.bottom() - pad_d);
+                    if ov_min <= ov_max {
+                        let smaller_cy = if src_node.bounds.height <= dst_node.bounds.height {
+                            src_node.bounds.center().y
+                        } else {
+                            dst_node.bounds.center().y
+                        };
+                        let aligned_y = smaller_cy.clamp(ov_min, ov_max);
+                        src_pt.y = aligned_y;
+                        dst_pt.y = aligned_y;
+                    }
+                } else if vert_facing {
+                    let pad_s = (src_node.bounds.width * 0.14).clamp(4.0, 16.0);
+                    let pad_d = (dst_node.bounds.width * 0.14).clamp(4.0, 16.0);
+                    let ov_min = (src_node.bounds.x + pad_s).max(dst_node.bounds.x + pad_d);
+                    let ov_max = (src_node.bounds.right() - pad_s).min(dst_node.bounds.right() - pad_d);
+                    if ov_min <= ov_max {
+                        let smaller_cx = if src_node.bounds.width <= dst_node.bounds.width {
+                            src_node.bounds.center().x
+                        } else {
+                            dst_node.bounds.center().x
+                        };
+                        let aligned_x = smaller_cx.clamp(ov_min, ov_max);
+                        src_pt.x = aligned_x;
+                        dst_pt.x = aligned_x;
+                    }
+                }
+            }
+        }
 
         Some((src_pt, dst_pt, src_side, dst_side))
     }
@@ -2037,5 +2121,24 @@ mod tests {
         graph.send_to_back(&[u64::MAX]);
         graph.send_backward(&[u64::MAX]);
         assert!(graph.get_node(u64::MAX).is_some());
+    }
+
+    #[test]
+    fn different_sized_nodes_align_opposite_edge_endpoints() {
+        let mut graph = SceneGraph::new();
+        // Tall node on the left (y = 100..340, center_y = 220)
+        let tall = Node::new_react_flow_card(1, "Tall", Rect::new(0.0, 100.0, 120.0, 240.0));
+        // Short node on the right (y = 120..190, center_y = 155)
+        let short = Node::new_react_flow_card(2, "Short", Rect::new(260.0, 120.0, 100.0, 70.0));
+        graph.insert_node(tall);
+        graph.insert_node(short);
+
+        let edge = Edge::new_bezier(10, 1, 2);
+        let (p0, p1, s0, s1) = graph.edge_endpoints(&edge).unwrap();
+        assert_eq!(s0, PortSide::Right);
+        assert_eq!(s1, PortSide::Left);
+        // Both endpoints must share the exact aligned Y (155.0 = short node center) for a straight horizontal edge!
+        assert!((p0.y - p1.y).abs() < 0.01, "expected aligned horizontal edge: p0={p0:?}, p1={p1:?}");
+        assert!((p0.y - 155.0).abs() < 0.01, "expected y=155.0, got {}", p0.y);
     }
 }

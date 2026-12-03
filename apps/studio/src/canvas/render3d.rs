@@ -203,20 +203,62 @@ pub(super) fn node_title_screen_pos_3d(
     app: &BohatDrawApp,
     node: &Node,
 ) -> Option<(Pos2, f32)> {
+    use rustflow_core::NodeTextPosition;
     let blend = app.camera_3d.blend.clamp(0.0, 1.0);
     let z0 = node.style.elevation_z.max(0.0) * blend;
     let z_top = z0 + effective_node_top_height_3d(node) * blend;
-    if node.icon.is_some() {
-        let b = node.bounds;
-        let (lbl_c, _, scale) = project_3d(canvas_rect, app, Vec3::new(b.center().x, b.bottom() - 4.0, z0))?;
-        let font_size = (node.text_style.font_size * scale).clamp(8.5, 28.0);
-        Some((Pos2::new(lbl_c.x, lbl_c.y + font_size * 0.45), font_size))
-    } else {
-        let c = node.bounds.center();
-        let (top_c, _, scale) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z_top))?;
-        let font_size = (node.text_style.font_size * scale).clamp(8.5, 28.0);
-        Some((top_c, font_size))
-    }
+    let b = node.bounds;
+    let c = b.center();
+    let (base_p, scale) = match node.text_style.position {
+        NodeTextPosition::Auto => {
+            if node.icon.is_some()
+                || (node.shape.is_isometric_25d() && !matches!(node.shape, ShapeKind::IsoPlatform))
+            {
+                let (lbl_c, _, sc) = project_3d(canvas_rect, app, Vec3::new(c.x, b.bottom() - 4.0, z0))?;
+                let fsz = (node.text_style.font_size * sc).clamp(8.5, 28.0);
+                (Pos2::new(lbl_c.x, lbl_c.y + fsz * 0.45), sc)
+            } else {
+                let (top_c, _, sc) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z_top))?;
+                (top_c, sc)
+            }
+        }
+        NodeTextPosition::Center => {
+            let (top_c, _, sc) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z_top))?;
+            (top_c, sc)
+        }
+        NodeTextPosition::Top => {
+            let (p, _, sc) = project_3d(canvas_rect, app, Vec3::new(c.x, b.y + b.height * 0.20, z_top))?;
+            (p, sc)
+        }
+        NodeTextPosition::Bottom => {
+            let (p, _, sc) = project_3d(canvas_rect, app, Vec3::new(c.x, b.bottom() - b.height * 0.16, z_top))?;
+            (p, sc)
+        }
+        NodeTextPosition::Above => {
+            let (p, _, sc) = project_3d(canvas_rect, app, Vec3::new(c.x, b.y - 12.0, z_top))?;
+            let fsz = (node.text_style.font_size * sc).clamp(8.5, 28.0);
+            (Pos2::new(p.x, p.y - fsz * 0.55), sc)
+        }
+        NodeTextPosition::Below => {
+            let (p, _, sc) = project_3d(canvas_rect, app, Vec3::new(c.x, b.bottom() + 8.0, z0))?;
+            let fsz = (node.text_style.font_size * sc).clamp(8.5, 28.0);
+            (Pos2::new(p.x, p.y + fsz * 0.55), sc)
+        }
+        NodeTextPosition::Left => {
+            let (p, _, sc) = project_3d(canvas_rect, app, Vec3::new(b.x - 10.0, c.y, z_top))?;
+            (p, sc)
+        }
+        NodeTextPosition::Right => {
+            let (p, _, sc) = project_3d(canvas_rect, app, Vec3::new(b.right() + 10.0, c.y, z_top))?;
+            (p, sc)
+        }
+    };
+    let font_size = (node.text_style.font_size * scale).clamp(8.5, 28.0);
+    let pos = Pos2::new(
+        base_p.x + node.text_style.offset_x * scale,
+        base_p.y + node.text_style.offset_y * scale,
+    );
+    Some((pos, font_size))
 }
 
 /// Returns `(projected_top_bounding_rect, top_right_badge_corner, perspective_scale)` for 3D hit effects.
@@ -1811,6 +1853,11 @@ fn draw_node_3d(
         let text_col = to_color32(node.text_style.color);
         let editing_title = app.editing_node == Some(node.id) && !app.editing_focus_body;
 
+        let title_align = match node.text_style.position {
+            rustflow_core::NodeTextPosition::Left => Align2::RIGHT_CENTER,
+            rustflow_core::NodeTextPosition::Right => Align2::LEFT_CENTER,
+            _ => Align2::CENTER_CENTER,
+        };
         if let Some(icon) = node.icon {
             // Draw only the crisp white vector glyph directly onto the 3D symbol's top face (no square badge)
             let glyph_sz = (body_rect.width.min(body_rect.height) * 0.68 * scale).clamp(14.0, 88.0);
@@ -1818,16 +1865,12 @@ fn draw_node_3d(
             draw_symbol_icon_glyph(painter, glyph_rect, icon);
 
             if !editing_title && !node.title.trim().is_empty() {
-                if let Some((lbl_c, _, _)) = project_3d(
-                    canvas_rect,
-                    app,
-                    Vec3::new(node.bounds.center().x, node.bounds.bottom() - 4.0, z0),
-                ) {
+                if let Some((tpos, fsz)) = node_title_screen_pos_3d(canvas_rect, app, node) {
                     painter.text(
-                        Pos2::new(lbl_c.x, lbl_c.y + font_size * 0.45),
-                        Align2::CENTER_CENTER,
+                        tpos,
+                        title_align,
                         &node.title,
-                        FontId::proportional(font_size),
+                        FontId::proportional(fsz),
                         text_col,
                     );
                 }
@@ -1839,16 +1882,12 @@ fn draw_node_3d(
             }
         } else if node.shape.is_isometric_25d() && !matches!(node.shape, ShapeKind::IsoPlatform) {
             if !editing_title && !node.title.trim().is_empty() {
-                if let Some((lbl_c, _, _)) = project_3d(
-                    canvas_rect,
-                    app,
-                    Vec3::new(node.bounds.center().x, node.bounds.bottom() - 4.0, z0),
-                ) {
+                if let Some((tpos, fsz)) = node_title_screen_pos_3d(canvas_rect, app, node) {
                     painter.text(
-                        Pos2::new(lbl_c.x, lbl_c.y + font_size * 0.45),
-                        Align2::CENTER_CENTER,
+                        tpos,
+                        title_align,
                         &node.title,
-                        FontId::proportional(font_size),
+                        FontId::proportional(fsz),
                         text_col,
                     );
                 }
@@ -1861,16 +1900,18 @@ fn draw_node_3d(
         } else {
             let has_body = node_supports_body(&node.shape) && !node.body.trim().is_empty();
             if !editing_title && !node.title.trim().is_empty() {
-                let title_pos = if has_body {
-                    Pos2::new(top_c.x, top_c.y - font_size * 0.55)
+                let (base_tpos, fsz) = node_title_screen_pos_3d(canvas_rect, app, node)
+                    .unwrap_or((top_c, font_size));
+                let title_pos = if has_body && matches!(node.text_style.position, rustflow_core::NodeTextPosition::Auto) {
+                    Pos2::new(base_tpos.x, base_tpos.y - fsz * 0.55)
                 } else {
-                    top_c
+                    base_tpos
                 };
                 painter.text(
                     title_pos,
-                    Align2::CENTER_CENTER,
+                    title_align,
                     &node.title,
-                    FontId::proportional(font_size),
+                    FontId::proportional(fsz),
                     text_col,
                 );
             }

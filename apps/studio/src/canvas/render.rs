@@ -1199,6 +1199,12 @@ pub(super) fn draw_node(
             node.title.clone()
         };
         let has_body = node_supports_body(&node.shape) && !node.body.trim().is_empty();
+        let (title_pos, _) = node_title_screen_pos(srect, node, app.bridge.viewport.zoom);
+        let title_align = match node.text_style.position {
+            rustflow_core::NodeTextPosition::Left => Align2::RIGHT_CENTER,
+            rustflow_core::NodeTextPosition::Right => Align2::LEFT_CENTER,
+            _ => Align2::CENTER_CENTER,
+        };
         if let Some(icon) = node.icon {
             let icon_sz = (srect.width().min(srect.height() * if has_body { 0.50 } else { 0.68 }))
                 .max(16.0);
@@ -1208,11 +1214,11 @@ pub(super) fn draw_node(
                 Vec2::splat(icon_sz),
             );
             draw_symbol_icon(painter, icon_rect, icon);
-            let title_y = icon_rect.max.y + (font_size * 0.68) + 3.0;
+            let title_y = title_pos.y;
             if !editing_title_inline {
                 painter.text(
-                    Pos2::new(srect.center().x, title_y),
-                    Align2::CENTER_CENTER,
+                    title_pos,
+                    title_align,
                     label,
                     FontId::proportional(font_size),
                     to_color32(node.text_style.color),
@@ -1233,7 +1239,7 @@ pub(super) fn draw_node(
                         raw_line.to_string()
                     };
                     painter.text(
-                        Pos2::new(srect.center().x, by),
+                        Pos2::new(title_pos.x, by),
                         Align2::CENTER_TOP,
                         clipped,
                         FontId::proportional(body_font),
@@ -1248,11 +1254,11 @@ pub(super) fn draw_node(
                 }
             }
         } else if has_body {
-            let title_y = srect.min.y + (16.0 * app.bridge.viewport.zoom).clamp(12.0, 26.0);
+            let title_y = title_pos.y;
             if !editing_title_inline {
                 painter.text(
-                    Pos2::new(srect.center().x, title_y),
-                    Align2::CENTER_CENTER,
+                    title_pos,
+                    title_align,
                     label,
                     FontId::proportional(font_size),
                     to_color32(node.text_style.color),
@@ -1272,7 +1278,7 @@ pub(super) fn draw_node(
                     raw_line.to_string()
                 };
                 painter.text(
-                    Pos2::new(srect.center().x, by),
+                    Pos2::new(title_pos.x, by),
                     Align2::CENTER_TOP,
                     clipped,
                     FontId::proportional(body_font),
@@ -1286,16 +1292,9 @@ pub(super) fn draw_node(
                 by += line_h;
             }
         } else if !editing_title_inline {
-            let text_pos = if matches!(node.shape, ShapeKind::Actor)
-                || (node.shape.is_isometric_25d() && !matches!(node.shape, ShapeKind::IsoPlatform))
-            {
-                Pos2::new(srect.center().x, srect.max.y - (8.0 * app.bridge.viewport.zoom).clamp(6.0, 14.0))
-            } else {
-                srect.center()
-            };
             painter.text(
-                text_pos,
-                Align2::CENTER_CENTER,
+                title_pos,
+                title_align,
                 label,
                 FontId::proportional(font_size),
                 to_color32(node.text_style.color),
@@ -1704,29 +1703,46 @@ fn polyline_world_bounds(pts: &[Point]) -> Rect {
 }
 
 pub(super) fn node_title_screen_pos(srect: EguiRect, node: &Node, zoom: f32) -> (Pos2, f32) {
+    use rustflow_core::NodeTextPosition;
     let font_size = (node.text_style.font_size * zoom).clamp(8.5, 28.0);
     let has_body = node_supports_body(&node.shape) && !node.body.trim().is_empty();
-    let pos = if node.icon.is_some() {
-        let icon_sz = (srect.width().min(srect.height() * if has_body { 0.50 } else { 0.68 }))
-            .max(16.0);
-        let icon_bottom = srect.min.y + icon_sz + (4.0 * zoom).clamp(2.0, 8.0);
-        let title_y = icon_bottom + (font_size * 0.68) + 3.0;
-        Pos2::new(srect.center().x, title_y)
-    } else if has_body {
-        let title_y = srect.min.y + (16.0 * zoom).clamp(12.0, 26.0);
-        Pos2::new(srect.center().x, title_y)
-    } else if matches!(node.shape, ShapeKind::Actor)
-        || (node.shape.is_isometric_25d() && !matches!(node.shape, ShapeKind::IsoPlatform))
-    {
-        Pos2::new(srect.center().x, srect.max.y - (8.0 * zoom).clamp(6.0, 14.0))
-    } else if matches!(
-        node.shape,
-        ShapeKind::Section | ShapeKind::FolderTree | ShapeKind::Collapsible
-    ) {
-        Pos2::new(srect.center().x, srect.min.y + (12.0 * zoom).clamp(10.0, 18.0))
-    } else {
-        srect.center()
+    let pad = (10.0 * zoom).clamp(6.0, 18.0);
+    let base_pos = match node.text_style.position {
+        NodeTextPosition::Auto => {
+            if node.icon.is_some() {
+                let icon_sz = (srect.width().min(srect.height() * if has_body { 0.50 } else { 0.68 }))
+                    .max(16.0);
+                let icon_bottom = srect.min.y + icon_sz + (4.0 * zoom).clamp(2.0, 8.0);
+                let title_y = icon_bottom + (font_size * 0.68) + 3.0;
+                Pos2::new(srect.center().x, title_y)
+            } else if has_body {
+                let title_y = srect.min.y + (16.0 * zoom).clamp(12.0, 26.0);
+                Pos2::new(srect.center().x, title_y)
+            } else if matches!(node.shape, ShapeKind::Actor)
+                || (node.shape.is_isometric_25d() && !matches!(node.shape, ShapeKind::IsoPlatform))
+            {
+                Pos2::new(srect.center().x, srect.max.y - (8.0 * zoom).clamp(6.0, 14.0))
+            } else if matches!(
+                node.shape,
+                ShapeKind::Section | ShapeKind::FolderTree | ShapeKind::Collapsible
+            ) {
+                Pos2::new(srect.center().x, srect.min.y + (12.0 * zoom).clamp(10.0, 18.0))
+            } else {
+                srect.center()
+            }
+        }
+        NodeTextPosition::Center => srect.center(),
+        NodeTextPosition::Top => Pos2::new(srect.center().x, srect.min.y + pad + font_size * 0.45),
+        NodeTextPosition::Bottom => Pos2::new(srect.center().x, srect.max.y - pad - font_size * 0.45),
+        NodeTextPosition::Above => Pos2::new(srect.center().x, srect.min.y - (font_size * 0.72) - 4.0),
+        NodeTextPosition::Below => Pos2::new(srect.center().x, srect.max.y + (font_size * 0.72) + 4.0),
+        NodeTextPosition::Left => Pos2::new(srect.min.x - 8.0 * zoom.clamp(0.5, 2.0), srect.center().y),
+        NodeTextPosition::Right => Pos2::new(srect.max.x + 8.0 * zoom.clamp(0.5, 2.0), srect.center().y),
     };
+    let pos = Pos2::new(
+        base_pos.x + node.text_style.offset_x * zoom,
+        base_pos.y + node.text_style.offset_y * zoom,
+    );
     (pos, font_size)
 }
 

@@ -214,6 +214,8 @@ pub fn sanitize_imported_node(node: &mut Node) {
 
     node.text_style.font_size = sanitize_f32(node.text_style.font_size, 14.0, 6.0, 256.0);
     node.text_style.padding = sanitize_f32(node.text_style.padding, 12.0, 0.0, 256.0);
+    node.text_style.offset_x = sanitize_f32(node.text_style.offset_x, 0.0, -240.0, 240.0);
+    node.text_style.offset_y = sanitize_f32(node.text_style.offset_y, 0.0, -240.0, 240.0);
     sanitize_color(&mut node.text_style.color);
 
     if let ShapeKind::CustomSvg { view_box, .. } = &mut node.shape {
