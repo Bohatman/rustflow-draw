@@ -284,25 +284,62 @@ impl HeadlessFramebuffer {
 
         let frustum = vp.visible_world_rect();
         let visible_nodes = scene.query_visible_nodes(&frustum);
-        for node in &visible_nodes {
-            if node.is_section || matches!(node.shape, ShapeKind::Section) {
-                self.render_node_aa(node, vp, time_seconds, canvas_bg);
-            }
+        let visible_edges = scene.query_visible_edges(&frustum);
+
+        let node_rank = |node: &Node| -> (u8, i32, u64) {
+            let is_bg = node.is_section
+                || matches!(node.shape, ShapeKind::Section | ShapeKind::IsoPlatform);
+            let tier = if is_bg { 0 } else { 1 };
+            (tier, node.z_index, node.id)
+        };
+        let edge_rank = |edge: &rustflow_core::Edge| -> (u8, i32, u64) {
+            let a = scene
+                .get_node(edge.source_node)
+                .map(node_rank)
+                .unwrap_or((0, i32::MIN, 0));
+            let b = scene
+                .get_node(edge.target_node)
+                .map(node_rank)
+                .unwrap_or((0, i32::MIN, 0));
+            a.max(b)
+        };
+
+        #[derive(Clone, Copy)]
+        enum RasterItem {
+            Node(usize),
+            Edge(usize),
         }
+        let mut draw_items: Vec<((u8, i32, u64, u8, u64), RasterItem)> =
+            Vec::with_capacity(visible_nodes.len() + visible_edges.len());
+        for (i, node) in visible_nodes.iter().enumerate() {
+            let (tier, z, id) = node_rank(node);
+            draw_items.push(((tier, z, id, 0, id), RasterItem::Node(i)));
+        }
+        for (i, edge) in visible_edges.iter().enumerate() {
+            let (tier, z, id) = edge_rank(edge);
+            draw_items.push(((tier, z, id, 1, edge.id), RasterItem::Edge(i)));
+        }
+        draw_items.sort_by_key(|(k, _)| *k);
 
         let mut placed_labels: Vec<rustflow_core::Rect> = Vec::new();
 
-        for edge in scene.query_visible_edges(&frustum) {
-            let pts = tessellate_edge_path(scene, edge);
-            if pts.len() < 2 {
-                continue;
-            }
-            let screen_pts: Vec<Point> = pts.iter().map(|&p| vp.world_to_screen(p)).collect();
-            let color = rgba_u8(edge.stroke.r, edge.stroke.g, edge.stroke.b, 1.0);
-            let thickness = ((edge.stroke_width * vp.zoom).round() as i32).clamp(1, 5);
-            let h = edge.id.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-            let edge_phase = ((h >> 32) as u32 as f32) / (u32::MAX as f32);
-            let speed_factor = 0.86 + (((h & 0xFFFF) as u32 as f32) / 65535.0) * 0.28;
+        for (_, item) in draw_items {
+            match item {
+                RasterItem::Node(i) => {
+                    self.render_node_aa(visible_nodes[i], vp, time_seconds, canvas_bg);
+                }
+                RasterItem::Edge(i) => {
+                    let edge = visible_edges[i];
+                    let pts = tessellate_edge_path(scene, edge);
+                    if pts.len() < 2 {
+                        continue;
+                    }
+                    let screen_pts: Vec<Point> = pts.iter().map(|&p| vp.world_to_screen(p)).collect();
+                    let color = rgba_u8(edge.stroke.r, edge.stroke.g, edge.stroke.b, 1.0);
+                    let thickness = ((edge.stroke_width * vp.zoom).round() as i32).clamp(1, 5);
+                    let h = edge.id.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                    let edge_phase = ((h >> 32) as u32 as f32) / (u32::MAX as f32);
+                    let speed_factor = 0.86 + (((h & 0xFFFF) as u32 as f32) / 65535.0) * 0.28;
 
             match edge.animation {
                 EdgeAnimation::MarchingAnts {
@@ -543,11 +580,7 @@ impl HeadlessFramebuffer {
                     }
                 }
             }
-        }
-
-        for node in visible_nodes {
-            if !node.is_section && !matches!(node.shape, ShapeKind::Section) {
-                self.render_node_aa(node, vp, time_seconds, canvas_bg);
+                }
             }
         }
     }

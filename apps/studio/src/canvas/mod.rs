@@ -18,6 +18,25 @@ use render::{
 use crate::app::{BohatDrawApp, CanvasBgStyle, ResizeHandle};
 use crate::theme::{canvas_bg_color, draw_symbol_icon, symbol_icon_accent, to_color32};
 
+pub(super) fn node_layer_rank(node: &Node) -> (u8, i32, NodeId) {
+    let is_bg = node.is_section
+        || matches!(node.shape, ShapeKind::Section | ShapeKind::IsoPlatform);
+    let tier = if is_bg { 0 } else { 1 };
+    (tier, node.z_index, node.id)
+}
+
+pub(super) fn edge_layer_rank(scene: &rustflow_core::SceneGraph, edge: &Edge) -> (u8, i32, NodeId) {
+    let a = scene
+        .get_node(edge.source_node)
+        .map(node_layer_rank)
+        .unwrap_or((0, i32::MIN, 0));
+    let b = scene
+        .get_node(edge.target_node)
+        .map(node_layer_rank)
+        .unwrap_or((0, i32::MIN, 0));
+    a.max(b)
+}
+
 pub fn node_supports_body(shape: &ShapeKind) -> bool {
     matches!(
         shape,
@@ -177,100 +196,81 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
             draw_node_hit_effects(&painter, canvas_rect, app, &pending_hits, now_f32);
         }
     } else {
-        let mut node_indices: Vec<usize> = app
-            .bridge
-            .scene
-            .nodes()
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| n.visible)
-            .map(|(i, _)| i)
-            .collect();
-        node_indices.sort_by_key(|&i| {
-            let n = &app.bridge.scene.nodes()[i];
-            (n.z_index, n.id)
-        });
-
-        let skip_shadows = app.is_interacting() || node_indices.len() > 36;
-        let cull_rect = canvas_rect.expand(48.0);
-        for &idx in &node_indices {
-            let node = &app.bridge.scene.nodes()[idx];
-            if !(node.is_section || matches!(node.shape, ShapeKind::Section)) {
-                continue;
-            }
-            if !rect_to_screen(canvas_rect, app, node.bounds).intersects(cull_rect) {
-                continue;
-            }
-            if node.style.border_anim
-                || !matches!(node.style.status_effect, rustflow_core::NodeStatusEffect::None)
-            {
-                has_visible_anim = true;
-            }
-            let is_selected = app.bridge.selection.selected_nodes.contains(&node.id);
-            let is_hovered = hovered_node == Some(node.id);
-            draw_node(
-                &painter,
-                canvas_rect,
-                app,
-                node,
-                is_selected,
-                is_hovered,
-                hovered_port,
-                pointer_pos,
-                busy_dragging,
-                skip_shadows,
-                now_f32,
-            );
+        #[derive(Clone, Copy)]
+        enum DrawItem {
+            Node(usize),
+            Edge(usize),
         }
 
+        let nodes = app.bridge.scene.nodes();
         let edge_count = app.bridge.scene.edges().len();
         if app.edge_path_cache.len() > edge_count.saturating_mul(2).saturating_add(64) {
             app.edge_path_cache.clear();
         }
-        let mut placed_labels: Vec<Rect> = Vec::with_capacity(edge_count);
-        for edge_idx in 0..edge_count {
-            if draw_edge(
-                &painter,
-                canvas_rect,
-                cull_rect,
-                app,
-                edge_idx,
-                now_f32,
-                &mut placed_labels,
-                &mut pending_hits,
-            ) {
-                has_visible_anim = true;
-            }
-        }
 
-        for idx in node_indices {
-            let node = &app.bridge.scene.nodes()[idx];
-            if node.is_section || matches!(node.shape, ShapeKind::Section) {
+        let visible_node_count = nodes.iter().filter(|n| n.visible).count();
+        let skip_shadows = app.is_interacting() || visible_node_count > 36;
+        let cull_rect = canvas_rect.expand(48.0);
+
+        let mut draw_items: Vec<((u8, i32, NodeId, u8, u64), DrawItem)> =
+            Vec::with_capacity(visible_node_count + edge_count);
+        for (idx, n) in nodes.iter().enumerate() {
+            if !n.visible {
                 continue;
             }
-            if !rect_to_screen(canvas_rect, app, node.bounds).intersects(cull_rect) {
-                continue;
+            let (tier, z, id) = node_layer_rank(n);
+            draw_items.push(((tier, z, id, 0, id), DrawItem::Node(idx)));
+        }
+        for (edge_idx, edge) in app.bridge.scene.edges().iter().enumerate() {
+            let (tier, z, id) = edge_layer_rank(&app.bridge.scene, edge);
+            draw_items.push(((tier, z, id, 1, edge.id), DrawItem::Edge(edge_idx)));
+        }
+        draw_items.sort_by_key(|(key, _)| *key);
+
+        let mut placed_labels: Vec<Rect> = Vec::with_capacity(edge_count);
+        for (_, item) in draw_items {
+            match item {
+                DrawItem::Node(idx) => {
+                    let node = &app.bridge.scene.nodes()[idx];
+                    if !rect_to_screen(canvas_rect, app, node.bounds).intersects(cull_rect) {
+                        continue;
+                    }
+                    if node.style.border_anim
+                        || !matches!(node.style.status_effect, rustflow_core::NodeStatusEffect::None)
+                    {
+                        has_visible_anim = true;
+                    }
+                    let is_selected = app.bridge.selection.selected_nodes.contains(&node.id);
+                    let is_hovered = hovered_node == Some(node.id);
+                    draw_node(
+                        &painter,
+                        canvas_rect,
+                        app,
+                        node,
+                        is_selected,
+                        is_hovered,
+                        hovered_port,
+                        pointer_pos,
+                        busy_dragging,
+                        skip_shadows,
+                        now_f32,
+                    );
+                }
+                DrawItem::Edge(edge_idx) => {
+                    if draw_edge(
+                        &painter,
+                        canvas_rect,
+                        cull_rect,
+                        app,
+                        edge_idx,
+                        now_f32,
+                        &mut placed_labels,
+                        &mut pending_hits,
+                    ) {
+                        has_visible_anim = true;
+                    }
+                }
             }
-            if node.style.border_anim
-                || !matches!(node.style.status_effect, rustflow_core::NodeStatusEffect::None)
-            {
-                has_visible_anim = true;
-            }
-            let is_selected = app.bridge.selection.selected_nodes.contains(&node.id);
-            let is_hovered = hovered_node == Some(node.id);
-            draw_node(
-                &painter,
-                canvas_rect,
-                app,
-                node,
-                is_selected,
-                is_hovered,
-                hovered_port,
-                pointer_pos,
-                busy_dragging,
-                skip_shadows,
-                now_f32,
-            );
         }
 
         if !pending_hits.is_empty() {

@@ -17,22 +17,47 @@ use super::minimap::{minimap_rects, minimap_restore_pill_rect, pan_viewport_from
 use super::render::{EdgeHandleHit, hit_test_selected_edge_handle};
 use super::render3d;
 
-fn is_background_container(app: &BohatDrawApp, nid: NodeId) -> bool {
-    app.bridge.scene.get_node(nid).is_some_and(|n| {
+fn hit_test_edge_over_node(
+    app: &BohatDrawApp,
+    world_pt: Point,
+    tol: f32,
+    hit_nid: Option<NodeId>,
+) -> Option<EdgeId> {
+    let hit_node = hit_nid.and_then(|nid| app.bridge.scene.get_node(nid));
+    let hit_is_bg = hit_node.is_some_and(|n| {
         n.is_section || matches!(n.shape, ShapeKind::Section | ShapeKind::IsoPlatform)
-    })
-}
-
-fn hit_test_edge(app: &BohatDrawApp, world_pt: Point, tol: f32) -> Option<EdgeId> {
+    });
+    let hit_rank = hit_node.map(super::node_layer_rank);
+    let mut best: Option<((u8, i32, NodeId), EdgeId)> = None;
     for edge in app.bridge.scene.edges() {
         let pts = tessellate_edge_path(&app.bridge.scene, edge);
+        let mut hit = false;
         for w in pts.windows(2) {
             if dist_point_to_segment(world_pt, w[0], w[1]) <= tol {
-                return Some(edge.id);
+                hit = true;
+                break;
             }
         }
+        if !hit {
+            continue;
+        }
+        let erank = super::edge_layer_rank(&app.bridge.scene, edge);
+        let wins = match (hit_nid, hit_rank) {
+            (None, _) => true,
+            (Some(nid), Some(nrank)) => {
+                if !hit_is_bg && (edge.source_node == nid || edge.target_node == nid) {
+                    false
+                } else {
+                    hit_is_bg || erank > nrank
+                }
+            }
+            _ => false,
+        };
+        if wins && best.is_none_or(|(br, _)| erank >= br) {
+            best = Some((erank, edge.id));
+        }
     }
-    None
+    best.map(|(_, eid)| eid)
 }
 
 fn dist_point_to_segment(p: Point, a: Point, b: Point) -> f32 {
@@ -402,13 +427,11 @@ pub(super) fn handle_canvas_input(
                 app.bridge.scene.hit_test_node(wp)
             };
             let edge_tol = (10.0 / app.bridge.viewport.zoom).max(6.0);
-            if hit_nid.is_none() || hit_nid.is_some_and(|nid| is_background_container(app, nid)) {
-                if let Some(eid) = hit_test_edge(app, wp, edge_tol) {
-                    app.bridge.selection.clear();
-                    app.bridge.selection.selected_edges.push(eid);
-                    app.start_edge_inline_edit(eid);
-                    return;
-                }
+            if let Some(eid) = hit_test_edge_over_node(app, wp, edge_tol, hit_nid) {
+                app.bridge.selection.clear();
+                app.bridge.selection.selected_edges.push(eid);
+                app.start_edge_inline_edit(eid);
+                return;
             }
             if let Some(nid) = hit_nid {
                 let is_locked = app.bridge.scene.get_node(nid).is_some_and(|n| n.locked);
@@ -477,10 +500,7 @@ pub(super) fn handle_canvas_input(
                     app.bridge.scene.hit_test_node(wp)
                 };
                 let edge_tol = (10.0 / app.bridge.viewport.zoom).max(6.0);
-                let hit_edge_over_bg = (hit_nid.is_none()
-                    || hit_nid.is_some_and(|nid| is_background_container(app, nid)))
-                .then(|| hit_test_edge(app, wp, edge_tol))
-                .flatten();
+                let hit_edge_over_bg = hit_test_edge_over_node(app, wp, edge_tol, hit_nid);
                 if let Some(eid) = hit_edge_over_bg {
                     if !app.bridge.selection.selected_edges.contains(&eid) {
                         if !modifiers.shift {
@@ -1417,10 +1437,7 @@ pub(super) fn handle_canvas_input(
                 app.bridge.scene.hit_test_node(wp)
             };
             let edge_tol = (10.0 / app.bridge.viewport.zoom).max(6.0);
-            let hit_edge_over_bg = (hit_nid.is_none()
-                || hit_nid.is_some_and(|nid| is_background_container(app, nid)))
-            .then(|| hit_test_edge(app, wp, edge_tol))
-            .flatten();
+            let hit_edge_over_bg = hit_test_edge_over_node(app, wp, edge_tol, hit_nid);
             if let Some(eid) = hit_edge_over_bg {
                 if modifiers.shift {
                     if let Some(idx) = app
@@ -1511,10 +1528,7 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
                 app.bridge.scene.hit_test_node(wp)
             };
             let edge_tol = (10.0 / app.bridge.viewport.zoom).max(6.0);
-            let hit_edge_over_bg = (hit_nid.is_none()
-                || hit_nid.is_some_and(|nid| is_background_container(app, nid)))
-            .then(|| hit_test_edge(app, wp, edge_tol))
-            .flatten();
+            let hit_edge_over_bg = hit_test_edge_over_node(app, wp, edge_tol, hit_nid);
             if let Some(eid) = hit_edge_over_bg {
                 if !app.bridge.selection.selected_edges.contains(&eid) {
                     app.bridge.selection.clear();
@@ -1547,10 +1561,7 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
                     app.bridge.scene.hit_test_node(wp)
                 };
                 let edge_tol = (10.0 / app.bridge.viewport.zoom).max(6.0);
-                let hit_edge_over_bg = (hit_nid.is_none()
-                    || hit_nid.is_some_and(|nid| is_background_container(app, nid)))
-                .then(|| hit_test_edge(app, wp, edge_tol))
-                .flatten();
+                let hit_edge_over_bg = hit_test_edge_over_node(app, wp, edge_tol, hit_nid);
                 if let Some(eid) = hit_edge_over_bg {
                     app.bridge.selection.selected_edges.push(eid);
                 } else if let Some(nid) = hit_nid {
