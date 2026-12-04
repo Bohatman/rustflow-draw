@@ -1675,6 +1675,9 @@ impl SceneGraph {
     }
 
     pub fn move_node_with_descendants(&mut self, id: NodeId, dx: f32, dy: f32) {
+        if self.get_node(id).is_some_and(|n| n.locked) {
+            return;
+        }
         let mut targets = vec![id];
         targets.extend(self.descendant_ids(id));
         for tid in targets {

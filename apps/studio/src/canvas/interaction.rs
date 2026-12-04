@@ -509,7 +509,18 @@ pub(super) fn handle_canvas_input(
                         app.bridge.selection.selected_edges.push(eid);
                     }
                 } else if let Some(nid) = hit_nid {
-                    if app.collab.locked_by_other(nid).is_some() {
+                    let hit_locked_bg = app.bridge.scene.get_node(nid).is_some_and(|n| {
+                        n.locked
+                            && (n.is_section
+                                || matches!(n.shape, ShapeKind::Section | ShapeKind::IsoPlatform))
+                    });
+                    if hit_locked_bg {
+                        if app.hand_pan_mode {
+                            app.panning = true;
+                        } else {
+                            app.marquee_screen = Some((start_pos, pos));
+                        }
+                    } else if app.collab.locked_by_other(nid).is_some() {
                         let label = app
                             .bridge
                             .scene
@@ -524,23 +535,11 @@ pub(super) fn handle_canvas_input(
                         if !app.bridge.selection.selected_nodes.contains(&nid) {
                             app.bridge.selection.select_node(nid, modifiers.shift);
                         }
-                        let drag_origin = if is_3d {
-                            let plane_z = app
-                                .bridge
-                                .scene
-                                .get_node(nid)
-                                .map(|n| n.style.elevation_z)
-                                .unwrap_or(0.0);
-                            render3d::unproject_3d_plane(canvas_rect, app, start_pos, plane_z)
-                                .unwrap_or(wp)
-                        } else {
-                            wp
-                        };
-                        app.push_undo();
-                        app.dragging_nodes = true;
-                        app.drag_origin_world = drag_origin;
                         let mut moving_ids: Vec<NodeId> = Vec::new();
                         for &sid in &app.bridge.selection.selected_nodes {
+                            if app.bridge.scene.get_node(sid).is_none_or(|n| n.locked) {
+                                continue;
+                            }
                             if !moving_ids.contains(&sid) {
                                 moving_ids.push(sid);
                             }
@@ -550,7 +549,7 @@ pub(super) fn handle_canvas_input(
                                 }
                             }
                         }
-                        app.drag_start_positions = moving_ids
+                        let start_positions: Vec<(NodeId, Point)> = moving_ids
                             .into_iter()
                             .filter_map(|id| {
                                 app.bridge
@@ -560,9 +559,27 @@ pub(super) fn handle_canvas_input(
                                     .map(|n| (id, Point::new(n.bounds.x, n.bounds.y)))
                             })
                             .collect();
-                        app.active_guides.clear();
-                        app.active_symmetry_guides.clear();
-                        app.collab.send(&ClientMsg::Lock { item_id: nid });
+                        if !start_positions.is_empty() {
+                            let drag_origin = if is_3d {
+                                let plane_z = app
+                                    .bridge
+                                    .scene
+                                    .get_node(nid)
+                                    .map(|n| n.style.elevation_z)
+                                    .unwrap_or(0.0);
+                                render3d::unproject_3d_plane(canvas_rect, app, start_pos, plane_z)
+                                    .unwrap_or(wp)
+                            } else {
+                                wp
+                            };
+                            app.push_undo();
+                            app.dragging_nodes = true;
+                            app.drag_origin_world = drag_origin;
+                            app.drag_start_positions = start_positions;
+                            app.active_guides.clear();
+                            app.active_symmetry_guides.clear();
+                            app.collab.send(&ClientMsg::Lock { item_id: nid });
+                        }
                     }
                 } else if app.hand_pan_mode {
                     app.panning = true;
