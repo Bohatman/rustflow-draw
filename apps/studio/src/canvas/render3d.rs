@@ -605,7 +605,8 @@ pub(super) fn hit_test_node_3d(
         let c = node.bounds.center();
         let z_mid = (node.style.elevation_z + effective_node_top_height_3d(node) * 0.5) * blend;
         if let Some((_, depth, _)) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z_mid)) {
-            let is_sec = node.is_section || matches!(node.shape, ShapeKind::Section);
+            let is_sec = node.is_section
+                || matches!(node.shape, ShapeKind::Section | ShapeKind::IsoPlatform);
             candidates.push((idx, is_sec, depth, node.z_index, node.id));
         }
     }

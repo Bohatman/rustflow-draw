@@ -1428,7 +1428,16 @@ impl SceneGraph {
         self.nodes
             .iter()
             .filter(|n| n.visible && candidates.contains(&n.id) && n.bounds.contains_point(world_pt))
-            .max_by_key(|n| (n.z_index, n.id))
+            .max_by_key(|n| {
+                let tier: u8 = if n.is_section
+                    || matches!(n.shape, ShapeKind::Section | ShapeKind::IsoPlatform)
+                {
+                    0
+                } else {
+                    1
+                };
+                (tier, n.z_index, n.id)
+            })
             .map(|n| n.id)
     }
 

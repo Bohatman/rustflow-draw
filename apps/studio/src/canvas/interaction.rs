@@ -187,6 +187,12 @@ pub(super) fn handle_canvas_input(
         )
     });
 
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) && app.connecting_from.is_some() {
+        app.connecting_from = None;
+        app.tap_connecting = false;
+        app.set_status("Connection cancelled");
+    }
+
     if toggle_3d
         && app.editing_node.is_none()
         && app.editing_edge.is_none()
@@ -204,11 +210,18 @@ pub(super) fn handle_canvas_input(
 
     // Right-click drag (> 4 px): Orbit in 3D mode, Pan in 2D mode; Right-click tap (<= 4 px) = Context menu.
     if secondary_pressed {
-        app.suppress_context_menu = false;
-        if let Some(pos) = pointer_pos {
-            if canvas_rect.contains(pos) {
-                app.rmb_press_origin = Some(pos);
-                app.rmb_panning = false;
+        if app.tap_connecting && app.connecting_from.is_some() {
+            app.connecting_from = None;
+            app.tap_connecting = false;
+            app.suppress_context_menu = true;
+            app.set_status("Connection cancelled");
+        } else {
+            app.suppress_context_menu = false;
+            if let Some(pos) = pointer_pos {
+                if canvas_rect.contains(pos) {
+                    app.rmb_press_origin = Some(pos);
+                    app.rmb_panning = false;
+                }
             }
         }
     }
@@ -1337,7 +1350,7 @@ pub(super) fn handle_canvas_input(
             );
             app.bridge.selection.clear();
             for n in app.bridge.scene.nodes() {
-                if !n.visible {
+                if !n.visible || n.locked {
                     continue;
                 }
                 let hit = if is_3d {
@@ -1444,7 +1457,7 @@ pub(super) fn handle_canvas_input(
             } else if let Some((nid, pid)) = hit_test_port(app, canvas_rect, pos) {
                 app.connecting_from = Some((nid, pid));
                 app.tap_connecting = true;
-                app.set_status("Tap a target symbol or port to connect");
+                app.set_status("Tap a target symbol or port to connect (Esc to cancel)");
                 return;
             }
 
