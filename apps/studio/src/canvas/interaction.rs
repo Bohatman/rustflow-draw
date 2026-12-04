@@ -78,21 +78,66 @@ pub(super) fn hit_test_port(app: &BohatDrawApp, canvas_rect: EguiRect, screen_po
     if !is_3d && hit_test_resize_handle(app, canvas_rect, screen_pos).is_some() {
         return None;
     }
-    let hit_r_3d = if is_touch_ui { 24.0_f32 } else { 11.5_f32 };
-    let hit_r_2d = if is_touch_ui { 22.0_f32 } else { 10.5_f32 };
-    let mut best: Option<(f32, NodeId, PortId)> = None;
+    let hit_r_3d = if is_touch_ui { 20.0_f32 } else { 10.5_f32 };
+    let hit_r_2d = if is_touch_ui { 18.0_f32 } else { 9.0_f32 };
+    let reveal_margin = if is_touch_ui {
+        20.0_f32
+    } else if app.connecting_from.is_some() {
+        16.0_f32
+    } else {
+        14.0_f32
+    };
+
+    let direct_nid = if is_3d {
+        render3d::hit_test_node_3d(canvas_rect, app, screen_pos)
+    } else {
+        let wp = screen_to_world(canvas_rect, app, screen_pos);
+        app.bridge.scene.hit_test_node(wp)
+    };
+    let single_sel_nid = if app.bridge.selection.selected_nodes.len() == 1 {
+        app.bridge.selection.selected_nodes.first().copied()
+    } else {
+        None
+    };
+
+    let mut best: Option<(u8, f32, NodeId, PortId)> = None;
     for node in app.bridge.scene.nodes().iter().rev() {
         if !node.visible {
             continue;
         }
+        let is_bg = node.is_section
+            || matches!(node.shape, ShapeKind::Section | ShapeKind::IsoPlatform);
+        let is_single_sel = single_sel_nid == Some(node.id);
+        let is_direct = direct_nid == Some(node.id);
+
         if is_3d {
+            // In 3D, ignore background container ports unless selected or directly hovered.
+            if is_bg && !is_single_sel && !is_direct {
+                continue;
+            }
+            let priority: u8 = if app.connecting_from.is_some() {
+                if is_direct { 0 } else if !is_bg { 1 } else { 2 }
+            } else if is_single_sel {
+                0
+            } else if is_direct {
+                1
+            } else if !is_bg {
+                2
+            } else {
+                3
+            };
             for port in &node.ports {
+                if app.connecting_from == Some((node.id, port.id)) {
+                    continue;
+                }
                 if let Some((_, handle_s)) =
                     render3d::port_handle_screen_pos_3d(canvas_rect, app, node, port)
                 {
                     let d = handle_s.distance(screen_pos);
-                    if d <= hit_r_3d && best.is_none_or(|(bd, ..)| d < bd) {
-                        best = Some((d, node.id, port.id));
+                    if d <= hit_r_3d
+                        && best.is_none_or(|(bp, bd, ..)| priority < bp || (priority == bp && d < bd))
+                    {
+                        best = Some((priority, d, node.id, port.id));
                     }
                 }
             }
@@ -101,16 +146,109 @@ pub(super) fn hit_test_port(app: &BohatDrawApp, canvas_rect: EguiRect, screen_po
             if matches!(node.shape, ShapeKind::Collapsible) && node.collapsed {
                 draw_bounds.height = 34.0;
             }
+            let srect = rect_to_screen(canvas_rect, app, draw_bounds);
+            let near_node = !is_bg && srect.expand(reveal_margin).contains(screen_pos);
+            // Only hit-test ports that are actually visible/relevant on screen.
+            if !(is_single_sel || is_direct || near_node) {
+                continue;
+            }
+            // If cursor is directly over another non-background node, don't let an unselected
+            // neighboring node's outward port steal the click.
+            if !is_single_sel && !is_direct {
+                if let Some(dnid) = direct_nid {
+                    let direct_is_bg = app.bridge.scene.get_node(dnid).is_some_and(|dn| {
+                        dn.is_section
+                            || matches!(dn.shape, ShapeKind::Section | ShapeKind::IsoPlatform)
+                    });
+                    if !direct_is_bg {
+                        continue;
+                    }
+                }
+            }
+            let priority: u8 = if app.connecting_from.is_some() {
+                if is_direct { 0 } else if !is_bg { 1 } else { 2 }
+            } else if is_single_sel {
+                0
+            } else if is_direct {
+                1
+            } else if !is_bg {
+                2
+            } else {
+                3
+            };
             for port in &node.ports {
+                if app.connecting_from == Some((node.id, port.id)) {
+                    continue;
+                }
                 let (_, handle_s) = port_handle_screen_pos(canvas_rect, app, &draw_bounds, port);
                 let d = handle_s.distance(screen_pos);
-                if d <= hit_r_2d && best.is_none_or(|(bd, ..)| d < bd) {
-                    best = Some((d, node.id, port.id));
+                if d <= hit_r_2d
+                    && best.is_none_or(|(bp, bd, ..)| priority < bp || (priority == bp && d < bd))
+                {
+                    best = Some((priority, d, node.id, port.id));
                 }
             }
         }
     }
-    best.map(|(_, nid, pid)| (nid, pid))
+    best.map(|(_, _, nid, pid)| (nid, pid))
+}
+
+pub(super) fn resolve_connect_target(
+    app: &BohatDrawApp,
+    canvas_rect: EguiRect,
+    screen_pos: Pos2,
+    world_pt: Point,
+    src_nid: NodeId,
+    src_pid: PortId,
+) -> Option<(NodeId, Option<PortId>, Point)> {
+    // 1. Exact visible port handle under cursor always wins.
+    if let Some((pnid, ppid)) = hit_test_port(app, canvas_rect, screen_pos) {
+        if !(pnid == src_nid && ppid == src_pid) {
+            if let Some(pt) = app
+                .bridge
+                .scene
+                .get_node(pnid)
+                .and_then(|n| n.port_position(ppid))
+            {
+                return Some((pnid, Some(ppid), pt));
+            }
+        }
+    }
+
+    // 2. Directly hovering/dropping inside a target node snaps to that exact node's closest port.
+    let is_3d = app.camera_3d.is_active();
+    let direct_nid = if is_3d {
+        render3d::hit_test_node_3d(canvas_rect, app, screen_pos)
+    } else {
+        app.bridge.scene.hit_test_node(world_pt)
+    };
+    if let Some(dst_nid) = direct_nid.filter(|&id| id != src_nid) {
+        if let Some(dn) = app.bridge.scene.get_node(dst_nid) {
+            let is_bg = dn.is_section
+                || matches!(dn.shape, ShapeKind::Section | ShapeKind::IsoPlatform);
+            if !is_bg {
+                if let Some((pid, pt)) = dn
+                    .ports
+                    .iter()
+                    .map(|p| (p.id, p.world_position(&dn.bounds)))
+                    .min_by(|a, b| {
+                        a.1.distance_to(world_pt)
+                            .total_cmp(&b.1.distance_to(world_pt))
+                    })
+                {
+                    return Some((dst_nid, Some(pid), pt));
+                }
+                return Some((dst_nid, None, dn.bounds.center()));
+            }
+        }
+    }
+
+    // 3. Fallback: tight magnetic snap to the nearest nearby port.
+    let snap_r = (if canvas_rect.width() <= 900.0 { 36.0 } else { 18.0 })
+        / app.bridge.viewport.zoom.max(0.1);
+    app.bridge
+        .scene
+        .resolve_connection_target_from_port(world_pt, snap_r, src_nid, src_pid)
 }
 
 fn hit_test_z_handle_3d(app: &BohatDrawApp, canvas_rect: EguiRect, screen_pos: Pos2) -> Option<(NodeId, f32)> {
@@ -1241,16 +1379,8 @@ pub(super) fn handle_canvas_input(
                     } else {
                         screen_to_world(canvas_rect, app, pos)
                     };
-                    let snap_r = (if canvas_rect.width() <= 900.0 { 56.0 } else { 34.0 }) / app.bridge.viewport.zoom;
-                    if let Some((dst_nid, dst_pid, _)) = app
-                        .bridge
-                        .scene
-                        .resolve_connection_target_from_port(
-                            wp,
-                            snap_r,
-                            src_nid,
-                            src_pid,
-                        )
+                    if let Some((dst_nid, dst_pid, _)) =
+                        resolve_connect_target(app, canvas_rect, pos, wp, src_nid, src_pid)
                     {
                         app.push_undo();
                         let eid = app.bridge.scene.allocate_id();
@@ -1393,40 +1523,9 @@ pub(super) fn handle_canvas_input(
             if app.tap_connecting {
                 if let Some((src_nid, src_pid)) = app.connecting_from.take() {
                     app.tap_connecting = false;
-                    let target = if let Some((pnid, ppid)) = hit_test_port(app, canvas_rect, pos) {
-                        if pnid != src_nid {
-                            Some((pnid, Some(ppid)))
-                        } else {
-                            None
-                        }
-                    } else {
-                        let hit_nid = if is_3d {
-                            render3d::hit_test_node_3d(canvas_rect, app, pos)
-                        } else {
-                            app.bridge.scene.hit_test_node(wp)
-                        };
-                        if let Some(dst_nid) = hit_nid.filter(|&id| id != src_nid) {
-                            let best_port = app.bridge.scene.get_node(dst_nid).and_then(|dn| {
-                                let src_pt = app
-                                    .bridge
-                                    .scene
-                                    .get_node(src_nid)
-                                    .and_then(|sn| sn.port_position(src_pid))
-                                    .unwrap_or(wp);
-                                dn.ports
-                                    .iter()
-                                    .min_by(|a, b| {
-                                        a.world_position(&dn.bounds)
-                                            .distance_to(src_pt)
-                                            .total_cmp(&b.world_position(&dn.bounds).distance_to(src_pt))
-                                    })
-                                    .map(|p| p.id)
-                            });
-                            Some((dst_nid, best_port))
-                        } else {
-                            None
-                        }
-                    };
+                    let target = resolve_connect_target(app, canvas_rect, pos, wp, src_nid, src_pid)
+                        .filter(|(dst_nid, _, _)| *dst_nid != src_nid)
+                        .map(|(dst_nid, dst_pid, _)| (dst_nid, dst_pid));
                     if let Some((dst_nid, dst_pid)) = target {
                         app.push_undo();
                         let eid = app.bridge.scene.allocate_id();

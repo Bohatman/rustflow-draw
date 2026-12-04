@@ -1828,20 +1828,29 @@ impl SceneGraph {
             snap_radius * 2.0,
         );
         let candidate_ids = self.node_rtree.query_rect(&search_box);
-        let mut best_port: Option<(f32, NodeId, PortId, Point)> = None;
+        let mut best_port: Option<(u8, f32, NodeId, PortId, Point)> = None;
         for node in self.nodes.iter().filter(|n| n.visible && candidate_ids.contains(&n.id)) {
+            let tier: u8 = if node.is_section
+                || matches!(node.shape, ShapeKind::Section | ShapeKind::IsoPlatform)
+            {
+                1
+            } else {
+                0
+            };
             for port in &node.ports {
                 if node.id == src_node && port.id == src_port {
                     continue;
                 }
                 let pos = port.world_position(&node.bounds);
                 let dist = pos.distance_to(drop_world_pt);
-                if dist <= snap_radius && best_port.is_none_or(|(bd, ..)| dist < bd) {
-                    best_port = Some((dist, node.id, port.id, pos));
+                if dist <= snap_radius
+                    && best_port.is_none_or(|(bt, bd, ..)| tier < bt || (tier == bt && dist < bd))
+                {
+                    best_port = Some((tier, dist, node.id, port.id, pos));
                 }
             }
         }
-        if let Some((_, nid, pid, pt)) = best_port {
+        if let Some((_, _, nid, pid, pt)) = best_port {
             return Some((nid, Some(pid), pt));
         }
 

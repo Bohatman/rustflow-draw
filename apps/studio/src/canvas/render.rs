@@ -391,7 +391,7 @@ pub(super) fn draw_node(
     app: &BohatDrawApp,
     node: &Node,
     is_selected: bool,
-    _is_hovered: bool,
+    is_hovered: bool,
     hovered_port: Option<(NodeId, PortId)>,
     pointer_pos: Option<Pos2>,
     busy_dragging: bool,
@@ -1447,13 +1447,38 @@ pub(super) fn draw_node(
 
     if !busy_dragging {
         let is_touch_ui = canvas_rect.width() <= 900.0;
-        let reveal_margin = if app.connecting_from.is_some() {
-            48.0_f32
+        let is_bg_container = node.is_section
+            || matches!(node.shape, ShapeKind::Section | ShapeKind::IsoPlatform);
+        let single_selected = is_selected && app.bridge.selection.selected_nodes.len() == 1;
+        let reveal_margin = if is_touch_ui {
+            20.0_f32
+        } else if app.connecting_from.is_some() {
+            16.0_f32
         } else {
-            28.0_f32
+            14.0_f32
         };
-        let show_all_ports_on_node = is_selected
-            || pointer_pos.is_some_and(|p| srect.expand(reveal_margin).contains(p))
+        let near_pointer = !is_bg_container
+            && pointer_pos.is_some_and(|p| srect.expand(reveal_margin).contains(p))
+            && (is_hovered
+                || pointer_pos.is_some_and(|p| {
+                    let wp = super::screen_to_world(canvas_rect, app, p);
+                    app.bridge
+                        .scene
+                        .hit_test_node(wp)
+                        .is_none_or(|hnid| {
+                            hnid == node.id
+                                || app.bridge.scene.get_node(hnid).is_some_and(|hn| {
+                                    hn.is_section
+                                        || matches!(
+                                            hn.shape,
+                                            ShapeKind::Section | ShapeKind::IsoPlatform
+                                        )
+                                })
+                        })
+                }));
+        let show_all_ports_on_node = single_selected
+            || is_hovered
+            || near_pointer
             || hovered_port.is_some_and(|(hnid, _)| hnid == node.id)
             || app.connecting_from.is_some_and(|(snid, _)| snid == node.id);
 

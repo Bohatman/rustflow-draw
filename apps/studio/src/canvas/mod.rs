@@ -7,6 +7,7 @@ mod render3d;
 pub use render::draw_simple_layer_shape;
 use interaction::{
     handle_canvas_input, hit_test_port, render_context_menu, render_selection_floating_bar,
+    resolve_connect_target,
 };
 use minimap::{draw_minimap, draw_minimap_restore_pill};
 use render::{
@@ -95,7 +96,7 @@ pub(super) fn port_handle_screen_pos(
     port: &rustflow_core::Port,
 ) -> (Pos2, Pos2) {
     let edge_s = world_to_screen(canvas_rect, app, port.world_position(draw_bounds));
-    let offset = if canvas_rect.width() <= 900.0 { 22.0_f32 } else { 16.0_f32 };
+    let offset = if canvas_rect.width() <= 900.0 { 14.0_f32 } else { 9.0_f32 };
     let handle_s = match port.side {
         PortSide::Top => Pos2::new(edge_s.x, edge_s.y - offset),
         PortSide::Right => Pos2::new(edge_s.x + offset, edge_s.y),
@@ -301,11 +302,14 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                 } else {
                     screen_to_world(canvas_rect, app, cur_pos)
                 };
-                let snap_r = 34.0 / app.bridge.viewport.zoom;
-                let snapped = app
-                    .bridge
-                    .scene
-                    .resolve_connection_target_from_port(cur_w, snap_r, src_nid, src_pid);
+                let snapped = resolve_connect_target(
+                    app,
+                    canvas_rect,
+                    cur_pos,
+                    cur_w,
+                    src_nid,
+                    src_pid,
+                );
                 let (end_w, end_z, end_side, is_self_target) = if let Some((dst_nid, dst_pid, pt)) = snapped {
                     let side = dst_pid
                         .and_then(|pid| app.bridge.scene.get_node(dst_nid)?.port_side(pid))
