@@ -737,6 +737,136 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
             app.broadcast_scene_snapshot();
         }
         ui.add_space(4.0);
+        let mut flow_changed = false;
+        let mut reset_flow_counter = false;
+        let buffered_now = app.linked_flow.counters.get(&nid).copied().unwrap_or(0);
+        if let Some(node) = app.bridge.scene.get_node_mut(nid) {
+            inspector_card(ui, "Linked Flow (IN → OUT)", |ui| {
+                if ui
+                    .checkbox(&mut node.flow_rule.enabled, "Enable Linked Flow")
+                    .on_hover_text("Opt-in: incoming animated edges feed this node and trigger outgoing edges based on IN/OUT ratio & hit effects")
+                    .changed()
+                {
+                    flow_changed = true;
+                }
+                if node.flow_rule.enabled {
+                    ui.add_space(3.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.small_button("10→1 Batch").clicked() {
+                            node.flow_rule.in_count = 10;
+                            node.flow_rule.out_count = 1;
+                            node.flow_rule.dispatch = rustflow_core::FlowDispatchMode::Broadcast;
+                            node.flow_rule.sync_speed = false;
+                            node.flow_rule.out_speed_multiplier = 2.0;
+                            flow_changed = true;
+                        }
+                        if ui.small_button("1→Many").clicked() {
+                            node.flow_rule.in_count = 1;
+                            node.flow_rule.out_count = 1;
+                            node.flow_rule.dispatch = rustflow_core::FlowDispatchMode::Broadcast;
+                            node.flow_rule.sync_speed = true;
+                            node.flow_rule.out_speed_multiplier = 1.0;
+                            flow_changed = true;
+                        }
+                        if ui.small_button("Load Balance").clicked() {
+                            node.flow_rule.in_count = 1;
+                            node.flow_rule.out_count = 1;
+                            node.flow_rule.dispatch = rustflow_core::FlowDispatchMode::RoundRobin;
+                            node.flow_rule.sync_speed = true;
+                            node.flow_rule.out_speed_multiplier = 1.0;
+                            flow_changed = true;
+                        }
+                        if ui.small_button("1→3 Burst").clicked() {
+                            node.flow_rule.in_count = 1;
+                            node.flow_rule.out_count = 3;
+                            node.flow_rule.dispatch = rustflow_core::FlowDispatchMode::Broadcast;
+                            node.flow_rule.sync_speed = false;
+                            node.flow_rule.out_speed_multiplier = 1.5;
+                            flow_changed = true;
+                        }
+                    });
+                    ui.add_space(3.0);
+                    ui.horizontal(|ui| {
+                        ui.label("IN");
+                        flow_changed |= ui
+                            .add(
+                                egui::DragValue::new(&mut node.flow_rule.in_count)
+                                    .range(1..=100)
+                                    .speed(0.2),
+                            )
+                            .changed();
+                        ui.label("→ OUT");
+                        flow_changed |= ui
+                            .add(
+                                egui::DragValue::new(&mut node.flow_rule.out_count)
+                                    .range(1..=20)
+                                    .speed(0.2),
+                            )
+                            .changed();
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Dispatch");
+                        egui::ComboBox::from_id_salt(("node_flow_dispatch", nid))
+                            .width(120.0)
+                            .selected_text(match node.flow_rule.dispatch {
+                                rustflow_core::FlowDispatchMode::Broadcast => "Broadcast (All)",
+                                rustflow_core::FlowDispatchMode::RoundRobin => "Round-Robin",
+                            })
+                            .show_ui(ui, |ui| {
+                                flow_changed |= ui
+                                    .selectable_value(
+                                        &mut node.flow_rule.dispatch,
+                                        rustflow_core::FlowDispatchMode::Broadcast,
+                                        "Broadcast (All)",
+                                    )
+                                    .changed();
+                                flow_changed |= ui
+                                    .selectable_value(
+                                        &mut node.flow_rule.dispatch,
+                                        rustflow_core::FlowDispatchMode::RoundRobin,
+                                        "Round-Robin",
+                                    )
+                                    .changed();
+                            });
+                    });
+                    flow_changed |= ui
+                        .checkbox(&mut node.flow_rule.sync_speed, "Sync Speed with Incoming")
+                        .on_hover_text("Match outgoing packet speed to the incoming edge speed")
+                        .changed();
+                    ui.horizontal(|ui| {
+                        ui.label("Out Speed ×");
+                        flow_changed |= ui
+                            .add(
+                                egui::Slider::new(&mut node.flow_rule.out_speed_multiplier, 0.2..=4.0)
+                                    .step_by(0.1),
+                            )
+                            .changed();
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "Buffer: {} / {}",
+                                buffered_now,
+                                node.flow_rule.in_count.max(1)
+                            ))
+                            .small()
+                            .color(Color32::from_rgb(16, 185, 129)),
+                        );
+                        if ui.small_button("Reset").clicked() {
+                            reset_flow_counter = true;
+                        }
+                    });
+                }
+            });
+        }
+        if reset_flow_counter {
+            app.linked_flow.counters.remove(&nid);
+            app.linked_flow.rr_cursor.remove(&nid);
+        }
+        if flow_changed {
+            app.broadcast_scene_snapshot();
+        }
+        ui.add_space(4.0);
         ui.separator();
         ui.label(RichText::new("CUSTOM SYMBOL & IMAGE").size(9.5).strong().color(Color32::from_rgb(95, 104, 122)));
         let sel_count = app.bridge.selection.selected_nodes.len();

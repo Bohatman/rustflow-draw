@@ -177,8 +177,39 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         })
     };
 
-    let mut has_visible_anim = transitioning_3d;
+    app.step_linked_flows(now_sec);
+    let mut has_visible_anim = transitioning_3d || app.has_any_linked_flow();
     let mut pending_hits: Vec<PendingHitEffect> = Vec::new();
+    for &(dst_nid, eid, effect, col, elapsed) in &app.linked_flow.recent_hits {
+        let impact_w = app
+            .bridge
+            .scene
+            .get_edge(eid)
+            .and_then(|e| app.bridge.scene.edge_endpoints(e).map(|(_, p1, _, _)| p1))
+            .or_else(|| app.bridge.scene.get_node(dst_nid).map(|n| n.bounds.center()));
+        if let Some(wp) = impact_w {
+            let impact_pos = if is_3d {
+                let z = app
+                    .bridge
+                    .scene
+                    .get_node(dst_nid)
+                    .map(|n| (n.style.elevation_z + render3d::effective_node_height_3d(n) * 0.5) * app.camera_3d.blend)
+                    .unwrap_or(0.0);
+                render3d::project_3d(canvas_rect, app, rustflow_core::Vec3::new(wp.x, wp.y, z))
+                    .map(|(p, _, _)| p)
+                    .unwrap_or_else(|| world_to_screen(canvas_rect, app, wp))
+            } else {
+                world_to_screen(canvas_rect, app, wp)
+            };
+            pending_hits.push(PendingHitEffect {
+                target_node: dst_nid,
+                effect,
+                color: to_color32(col),
+                progress: (elapsed / 0.42).clamp(0.0, 1.0),
+                impact_pos,
+            });
+        }
+    }
 
     if is_3d {
         if render3d::draw_scene_3d(

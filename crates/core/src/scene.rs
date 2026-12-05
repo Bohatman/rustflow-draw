@@ -723,6 +723,55 @@ fn default_true() -> bool {
     true
 }
 
+fn default_flow_count() -> u32 {
+    1
+}
+
+fn default_flow_speed_mul() -> f32 {
+    1.0
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum FlowDispatchMode {
+    /// Fire packets on ALL outgoing edges simultaneously (1-in -> many-out fan-out).
+    #[default]
+    Broadcast,
+    /// Cycle outgoing packets across outgoing edges one by one (load balancer).
+    RoundRobin,
+}
+
+/// Opt-in linked flow animation rule on a node (off by default).
+/// Lets incoming animated edges trigger outgoing edges with configurable IN/OUT ratios,
+/// dispatch mode (Broadcast vs RoundRobin), speed syncing/scaling, and hit-effect chaining.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct NodeFlowRule {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_flow_count")]
+    pub in_count: u32,
+    #[serde(default = "default_flow_count")]
+    pub out_count: u32,
+    #[serde(default)]
+    pub dispatch: FlowDispatchMode,
+    #[serde(default)]
+    pub sync_speed: bool,
+    #[serde(default = "default_flow_speed_mul")]
+    pub out_speed_multiplier: f32,
+}
+
+impl Default for NodeFlowRule {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            in_count: 1,
+            out_count: 1,
+            dispatch: FlowDispatchMode::Broadcast,
+            sync_speed: false,
+            out_speed_multiplier: 1.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Node {
     pub id: NodeId,
@@ -754,6 +803,8 @@ pub struct Node {
     pub custom_layers: Vec<SymbolLayer>,
     #[serde(default)]
     pub icon: Option<SymbolIcon>,
+    #[serde(default)]
+    pub flow_rule: NodeFlowRule,
 }
 
 impl Node {
@@ -780,6 +831,7 @@ impl Node {
             image_data: None,
             custom_layers: Vec::new(),
             icon: None,
+            flow_rule: NodeFlowRule::default(),
         };
         node.rebuild_ports();
         node

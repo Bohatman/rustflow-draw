@@ -1398,6 +1398,39 @@ pub(super) fn draw_node(
         );
     }
 
+    if node.flow_rule.enabled {
+        let rule = node.flow_rule;
+        let cur = app.linked_flow.counters.get(&node.id).copied().unwrap_or(0);
+        let dispatch_tag = match rule.dispatch {
+            rustflow_core::FlowDispatchMode::Broadcast => "",
+            rustflow_core::FlowDispatchMode::RoundRobin => " RR",
+        };
+        let badge_text = if rule.in_count > 1 {
+            format!("{}/{} → {}{}", cur, rule.in_count, rule.out_count, dispatch_tag)
+        } else {
+            format!("{} → {}{}", rule.in_count, rule.out_count, dispatch_tag)
+        };
+        let galley = painter.layout_no_wrap(
+            badge_text,
+            FontId::proportional((9.5 * app.bridge.viewport.zoom.sqrt()).clamp(8.5, 11.5)),
+            Color32::from_rgb(236, 253, 245),
+        );
+        let pad = Vec2::new(5.0, 2.0);
+        let pill_sz = galley.size() + pad * 2.0;
+        let pill_rect = EguiRect::from_min_size(
+            Pos2::new(srect.max.x - pill_sz.x + 2.0, srect.max.y - pill_sz.y * 0.55),
+            pill_sz,
+        );
+        painter.rect_filled(pill_rect, CornerRadius::same(6), Color32::from_rgba_unmultiplied(6, 78, 59, 232));
+        painter.rect_stroke(
+            pill_rect,
+            CornerRadius::same(6),
+            Stroke::new(1.0_f32, Color32::from_rgb(16, 185, 129)),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(pill_rect.min + pad, galley, Color32::from_rgb(236, 253, 245));
+    }
+
     if is_selected {
         let sel_col = if node.locked {
             Color32::from_rgb(245, 158, 11)
@@ -2091,6 +2124,34 @@ pub(super) fn draw_edge(
     let edge_phase = ((h >> 32) as u32 as f32) / (u32::MAX as f32);
     let speed_factor = 0.86 + (((h & 0xFFFF) as u32 as f32) / 65535.0) * 0.28;
 
+    let flow_controlled = app.edge_is_flow_controlled(edge);
+    if flow_controlled {
+        draw_stroked_polyline(painter, &screen_pts, stroke, BorderStyle::Solid, 0.0);
+        let zoom = app.bridge.viewport.zoom;
+        for pkt in &app.linked_flow.packets {
+            if pkt.edge_id != edge.id || pkt.delay > 0.0 {
+                continue;
+            }
+            let t = pkt.progress.clamp(0.0, 1.0);
+            let Some(p_world) = rustflow_renderer::sample_polyline_at(&world_pts, t) else {
+                continue;
+            };
+            let ps = world_to_screen(canvas_rect, app, p_world);
+            let pcol = to_color32(pkt.color);
+            let r = (pkt.radius * zoom).clamp(3.0, 9.5);
+            painter.circle_filled(
+                ps,
+                r * 1.9,
+                Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), 68),
+            );
+            painter.circle_filled(ps, r, pcol);
+            painter.circle_filled(
+                ps,
+                (r * 0.42).max(1.2),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 225),
+            );
+        }
+    } else {
     match &edge.animation {
         EdgeAnimation::MarchingAnts { speed, reverse, .. } => {
             let dir = if *reverse { 1.0 } else { -1.0 };
@@ -2383,6 +2444,7 @@ pub(super) fn draw_edge(
         EdgeAnimation::None => {
             draw_stroked_polyline(painter, &screen_pts, stroke, BorderStyle::Solid, 0.0);
         }
+    }
     }
 
     // Keep ErrorShake / WarningAlert corner badges permanently visible while the edge animation is active

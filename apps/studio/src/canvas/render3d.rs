@@ -1032,6 +1032,32 @@ fn draw_edges_3d(
         }
         let path_len_px = path_len_px.max(1.0);
 
+        let flow_controlled = app.edge_is_flow_controlled(edge);
+        if flow_controlled {
+            has_anim = true;
+            draw_physical_wire(&screen_pts, stroke_w, color, BorderStyle::Solid, 0.0);
+            for pkt in &app.linked_flow.packets {
+                if pkt.edge_id != edge.id || pkt.delay > 0.0 {
+                    continue;
+                }
+                let t = pkt.progress.clamp(0.0, 1.0);
+                if let Some((pos, _)) = sample_screen_polyline_at(&screen_pts, t) {
+                    let pcol = to_color32(pkt.color);
+                    let r = (pkt.radius * zoom).clamp(2.8, 9.0);
+                    painter.circle_filled(
+                        pos,
+                        r * 1.85,
+                        Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), 68),
+                    );
+                    painter.circle_filled(pos, r, pcol);
+                    painter.circle_filled(
+                        pos,
+                        (r * 0.42).max(1.2),
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 225),
+                    );
+                }
+            }
+        } else {
         match &edge.animation {
             EdgeAnimation::None => {
                 draw_physical_wire(&screen_pts, stroke_w, color, BorderStyle::Solid, 0.0);
@@ -1240,6 +1266,7 @@ fn draw_edges_3d(
                     }
                 }
             }
+        }
         }
 
         // Arrowheads

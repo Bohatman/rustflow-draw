@@ -125,6 +125,37 @@ pub struct SymmetryGuide {
     pub axis_ref_cross: f32,
 }
 
+#[derive(Debug, Clone)]
+pub struct LinkedFlowPacket {
+    pub edge_id: EdgeId,
+    pub progress: f32,
+    pub speed: f32,
+    pub color: ColorRgba,
+    pub radius: f32,
+    pub delay: f32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LinkedFlowState {
+    pub packets: Vec<LinkedFlowPacket>,
+    pub counters: HashMap<NodeId, u32>,
+    pub rr_cursor: HashMap<NodeId, usize>,
+    pub last_free_cycles: HashMap<(EdgeId, u32), i64>,
+    pub recent_hits: Vec<(NodeId, EdgeId, rustflow_core::NodeHitEffect, ColorRgba, f32)>,
+    pub last_time: Option<f64>,
+}
+
+impl LinkedFlowState {
+    pub fn clear(&mut self) {
+        self.packets.clear();
+        self.counters.clear();
+        self.rr_cursor.clear();
+        self.last_free_cycles.clear();
+        self.recent_hits.clear();
+        self.last_time = None;
+    }
+}
+
 pub struct BohatDrawApp {
     pub bridge: EngineBridge,
     pub theme_mode: ThemeMode,
@@ -173,6 +204,7 @@ pub struct BohatDrawApp {
     pub default_edge_kind: EdgeKind,
     pub default_edge_arrow: EdgeArrowStyle,
     pub default_edge_anim: u8,
+    pub linked_flow: LinkedFlowState,
     pub is_dirty: bool,
     pub last_edit_at: f64,
     pub last_local_autosave_at: f64,
@@ -579,6 +611,7 @@ impl BohatDrawApp {
             default_edge_kind: EdgeKind::Bezier,
             default_edge_arrow: EdgeArrowStyle::OneWay,
             default_edge_anim: 0,
+            linked_flow: LinkedFlowState::default(),
             is_dirty: false,
             last_edit_at: 0.0,
             last_local_autosave_at: 0.0,
@@ -952,6 +985,244 @@ impl BohatDrawApp {
             },
             _ => EdgeAnimation::None,
         }
+    }
+
+    pub fn has_any_linked_flow(&self) -> bool {
+        self.bridge.scene.nodes().iter().any(|n| n.visible && n.flow_rule.enabled)
+    }
+
+    pub fn edge_is_flow_controlled(&self, edge: &Edge) -> bool {
+        self.bridge
+            .scene
+            .get_node(edge.source_node)
+            .is_some_and(|n| n.visible && n.flow_rule.enabled)
+    }
+
+    pub fn step_linked_flows(&mut self, now_sec: f64) {
+        if !self.has_any_linked_flow() {
+            if self.linked_flow.last_time.is_some() || !self.linked_flow.packets.is_empty() {
+                self.linked_flow.clear();
+            }
+            return;
+        }
+        let dt = match self.linked_flow.last_time {
+            Some(prev) => ((now_sec - prev) as f32).clamp(0.0, 0.1),
+            None => 0.0,
+        };
+        self.linked_flow.last_time = Some(now_sec);
+
+        let edge_anim_params = |edge: &Edge| -> (u32, f32, ColorRgba, f32) {
+            let h = edge.id.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let speed_factor = 0.86 + (((h & 0xFFFF) as u32 as f32) / 65535.0) * 0.28;
+            let approx_len = self
+                .bridge
+                .scene
+                .edge_endpoints(edge)
+                .map(|(a, b, _, _)| a.distance_to(b).max(48.0))
+                .unwrap_or(160.0);
+            match &edge.animation {
+                EdgeAnimation::PulseParticles {
+                    speed,
+                    particle_count,
+                    radius,
+                    color,
+                } => {
+                    let vel = (if *speed > 4.0 { *speed * 1.65 } else { *speed * 145.0 }) * speed_factor;
+                    let rate = (vel / approx_len).clamp(0.12, 2.2);
+                    ((*particle_count).clamp(1, 12), rate, *color, (*radius).clamp(3.0, 8.0))
+                }
+                EdgeAnimation::DataPackets {
+                    speed,
+                    packet_count,
+                    color,
+                } => {
+                    let vel = (if *speed > 4.0 { *speed * 1.65 } else { *speed * 145.0 }) * speed_factor;
+                    let rate = (vel / approx_len).clamp(0.12, 2.2);
+                    ((*packet_count).clamp(1, 12), rate, *color, 4.8)
+                }
+                EdgeAnimation::MarchingAnts { speed, .. } => {
+                    let rate = (*speed * 0.015 * speed_factor).clamp(0.18, 2.0);
+                    (1, rate, edge.stroke, 4.5)
+                }
+                EdgeAnimation::ErrorPacket { speed, .. } => {
+                    let vel = (if *speed > 4.0 { *speed * 1.65 } else { *speed * 145.0 }) * speed_factor;
+                    let rate = (vel / approx_len).clamp(0.15, 2.4);
+                    (1, rate, ColorRgba::new(0.94, 0.27, 0.27, 1.0), 5.2)
+                }
+                EdgeAnimation::WarningIssue { speed, .. } => {
+                    let vel = (if *speed > 4.0 { *speed * 1.65 } else { *speed * 145.0 }) * speed_factor;
+                    let rate = (vel / approx_len).clamp(0.15, 2.4);
+                    (1, rate, ColorRgba::new(0.96, 0.62, 0.04, 1.0), 5.0)
+                }
+                EdgeAnimation::None => (0, 0.85 * speed_factor, edge.stroke, 4.5),
+                _ => (1, 0.75 * speed_factor, edge.stroke, 4.5),
+            }
+        };
+
+        // (target_node, incoming_speed, incoming_color)
+        let mut arrivals: Vec<(NodeId, f32, ColorRgba)> = Vec::new();
+
+        // 1. Detect arrivals from free-running animated edges into linked-flow nodes.
+        let edges_snapshot: Vec<(EdgeId, NodeId, NodeId, bool, u32, f32, ColorRgba)> = self
+            .bridge
+            .scene
+            .edges()
+            .iter()
+            .filter_map(|e| {
+                let dst_linked = self
+                    .bridge
+                    .scene
+                    .get_node(e.target_node)
+                    .is_some_and(|n| n.visible && n.flow_rule.enabled);
+                if !dst_linked {
+                    return None;
+                }
+                let src_linked = self.edge_is_flow_controlled(e);
+                if src_linked {
+                    return None;
+                }
+                let (count, rate, col, _) = edge_anim_params(e);
+                if count == 0 {
+                    return None;
+                }
+                Some((e.id, e.source_node, e.target_node, src_linked, count, rate, col))
+            })
+            .collect();
+
+        for (eid, _src, dst, _src_linked, count, rate, col) in edges_snapshot {
+            let h = eid.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let edge_phase = ((h >> 32) as u32 as f32) / (u32::MAX as f32);
+            for i in 0..count {
+                let phase = (now_sec as f32) * rate + edge_phase + (i as f32 / count as f32);
+                let cycle = phase.floor() as i64;
+                let key = (eid, i);
+                if let Some(&prev) = self.linked_flow.last_free_cycles.get(&key) {
+                    if cycle > prev {
+                        let hits = (cycle - prev).min(4);
+                        for _ in 0..hits {
+                            arrivals.push((dst, rate, col));
+                        }
+                    }
+                }
+                self.linked_flow.last_free_cycles.insert(key, cycle);
+            }
+        }
+
+        // 2. Advance active linked-flow packets and detect arrivals.
+        let mut completed: Vec<(EdgeId, f32, ColorRgba)> = Vec::new();
+        for pkt in &mut self.linked_flow.packets {
+            if pkt.delay > 0.0 {
+                pkt.delay = (pkt.delay - dt).max(0.0);
+            } else {
+                pkt.progress += pkt.speed * dt;
+                if pkt.progress >= 1.0 {
+                    completed.push((pkt.edge_id, pkt.speed, pkt.color));
+                }
+            }
+        }
+        self.linked_flow.packets.retain(|p| {
+            p.progress < 1.0 && self.bridge.scene.get_edge(p.edge_id).is_some()
+        });
+
+        for (eid, spd, col) in completed {
+            if let Some(edge) = self.bridge.scene.get_edge(eid) {
+                let dst = edge.target_node;
+                if !matches!(edge.hit_effect, rustflow_core::NodeHitEffect::None) {
+                    self.linked_flow
+                        .recent_hits
+                        .push((dst, eid, edge.hit_effect, col, 0.0));
+                }
+                if self
+                    .bridge
+                    .scene
+                    .get_node(dst)
+                    .is_some_and(|n| n.visible && n.flow_rule.enabled)
+                {
+                    arrivals.push((dst, spd, col));
+                }
+            }
+        }
+
+        // 3. Process arrivals through each node's FlowRule and spawn outgoing packets.
+        for (nid, in_speed, in_col) in arrivals {
+            let Some(rule) = self.bridge.scene.get_node(nid).map(|n| n.flow_rule) else {
+                continue;
+            };
+            if !rule.enabled {
+                continue;
+            }
+            let threshold = rule.in_count.max(1);
+            let counter = self.linked_flow.counters.entry(nid).or_insert(0);
+            *counter = counter.saturating_add(1);
+            if *counter < threshold {
+                continue;
+            }
+            *counter -= threshold;
+
+            let mut out_edges: Vec<EdgeId> = self
+                .bridge
+                .scene
+                .edges()
+                .iter()
+                .filter(|e| e.source_node == nid && e.target_node != nid)
+                .map(|e| e.id)
+                .collect();
+            if out_edges.is_empty() {
+                continue;
+            }
+            out_edges.sort_unstable();
+
+            let emit_count = rule.out_count.clamp(1, 20);
+            let mul = rule.out_speed_multiplier.clamp(0.1, 10.0);
+            let chosen: Vec<EdgeId> = match rule.dispatch {
+                rustflow_core::FlowDispatchMode::Broadcast => out_edges,
+                rustflow_core::FlowDispatchMode::RoundRobin => {
+                    let cur = self.linked_flow.rr_cursor.entry(nid).or_insert(0);
+                    let idx = *cur % out_edges.len();
+                    *cur = cur.wrapping_add(1);
+                    vec![out_edges[idx]]
+                }
+            };
+
+            for oeid in chosen {
+                if self.linked_flow.packets.len() >= 256 {
+                    break;
+                }
+                let Some(oe) = self.bridge.scene.get_edge(oeid) else {
+                    continue;
+                };
+                let (_, base_rate, base_col, base_r) = edge_anim_params(oe);
+                let pkt_speed = if rule.sync_speed {
+                    (in_speed * mul).clamp(0.12, 4.0)
+                } else {
+                    (base_rate * mul).clamp(0.12, 4.0)
+                };
+                let pkt_col = if matches!(oe.animation, EdgeAnimation::None) {
+                    in_col
+                } else {
+                    base_col
+                };
+                for burst_idx in 0..emit_count {
+                    if self.linked_flow.packets.len() >= 256 {
+                        break;
+                    }
+                    self.linked_flow.packets.push(LinkedFlowPacket {
+                        edge_id: oeid,
+                        progress: 0.0,
+                        speed: pkt_speed,
+                        color: pkt_col,
+                        radius: base_r,
+                        delay: burst_idx as f32 * 0.14,
+                    });
+                }
+            }
+        }
+
+        // 4. Advance hit-effect flash timers.
+        for hit in &mut self.linked_flow.recent_hits {
+            hit.4 += dt;
+        }
+        self.linked_flow.recent_hits.retain(|h| h.4 <= 0.42);
     }
 
     pub fn is_interacting(&self) -> bool {
