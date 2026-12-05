@@ -12,8 +12,8 @@ use crate::theme::{
 use egui::{Align2, Color32, FontId, Frame, Margin, RichText, ScrollArea, Sense, Stroke, Vec2};
 use rustflow_collab_protocol::ClientMsg;
 use rustflow_core::{
-    BorderStyle, EdgeAnimation, EdgeArrowStyle, EdgeKind, PortDensity, Rect, ShapeKind,
-    SymbolLayer, ThemeMode,
+    BorderStyle, EdgeAnimation, EdgeArrowStyle, EdgeKind, NodeTextPosition, PortDensity, Rect,
+    ShapeKind, SymbolLayer, ThemeMode,
 };
 use rustflow_layout::{
     align_nodes, distribute_nodes, layout_cascade_pile, layout_heap_pile, layout_overlap_stack,
@@ -597,102 +597,338 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                 }
                 ui.separator();
 
-                let mut changed_kind = false;
-                egui::ComboBox::from_id_salt("tb_edge_kind")
-                    .width(86.0)
-                    .selected_text(format!("{:?}", app.default_edge_kind))
-                    .show_ui(ui, |ui| {
-                        for k in [
-                            EdgeKind::Bezier,
-                            EdgeKind::SmoothStep,
-                            EdgeKind::Orthogonal,
-                            EdgeKind::Straight,
-                        ] {
-                            if ui
-                                .selectable_value(&mut app.default_edge_kind, k, format!("{k:?}"))
-                                .changed()
-                            {
-                                changed_kind = true;
-                            }
-                        }
-                    });
-                if changed_kind && !app.bridge.selection.selected_edges.is_empty() {
-                    app.push_undo();
-                    let kind = app.default_edge_kind;
-                    let eids = app.bridge.selection.selected_edges.clone();
-                    for eid in eids {
-                        if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
-                            e.kind = kind;
-                        }
-                    }
-                    app.broadcast_scene_snapshot();
-                }
+                let sel_nodes = app.bridge.selection.selected_nodes.clone();
+                let sel_edges = app.bridge.selection.selected_edges.clone();
 
-                let mut changed_arrow = false;
-                egui::ComboBox::from_id_salt("tb_edge_arrow")
-                    .width(74.0)
-                    .selected_text(match app.default_edge_arrow {
+                let arrow_label = |arr: EdgeArrowStyle| -> &'static str {
+                    match arr {
                         EdgeArrowStyle::OneWay => "1-Way",
                         EdgeArrowStyle::TwoWay => "2-Way",
                         EdgeArrowStyle::None => "No Head",
                         EdgeArrowStyle::Open => "Open",
                         EdgeArrowStyle::Diamond => "Diamond",
-                    })
-                    .show_ui(ui, |ui| {
-                        for (lbl, arr) in [
-                            ("1-Way", EdgeArrowStyle::OneWay),
-                            ("2-Way", EdgeArrowStyle::TwoWay),
-                            ("No Head", EdgeArrowStyle::None),
-                            ("Open", EdgeArrowStyle::Open),
-                            ("Diamond", EdgeArrowStyle::Diamond),
-                        ] {
-                            if ui
-                                .selectable_value(&mut app.default_edge_arrow, arr, lbl)
-                                .changed()
-                            {
-                                changed_arrow = true;
+                    }
+                };
+                let anim_label = |a: &EdgeAnimation| -> &'static str {
+                    match a {
+                        EdgeAnimation::None => "Static",
+                        EdgeAnimation::MarchingAnts { .. } => "Ants",
+                        EdgeAnimation::PulseParticles { .. } => "Pulse",
+                        EdgeAnimation::DataPackets { .. } => "Packets",
+                        EdgeAnimation::ErrorPacket { .. } => "Error",
+                        EdgeAnimation::WarningIssue { .. } => "Warning",
+                        _ => "Animated",
+                    }
+                };
+                let border_label = |bs: BorderStyle| -> &'static str {
+                    match bs {
+                        BorderStyle::Solid => "Solid",
+                        BorderStyle::Dashed => "Dashed",
+                        BorderStyle::Dotted => "Dotted",
+                        BorderStyle::DashDot => "Dash-Dot",
+                        BorderStyle::Double => "Double",
+                        BorderStyle::None => "No Border",
+                    }
+                };
+                let text_pos_label = |tp: NodeTextPosition| -> &'static str {
+                    match tp {
+                        NodeTextPosition::Auto => "Text: Auto",
+                        NodeTextPosition::Center => "Text: Center",
+                        NodeTextPosition::Top => "Text: Top",
+                        NodeTextPosition::Bottom => "Text: Bottom",
+                        NodeTextPosition::Above => "Text: Above",
+                        NodeTextPosition::Below => "Text: Below",
+                        NodeTextPosition::Left => "Text: Left",
+                        NodeTextPosition::Right => "Text: Right",
+                    }
+                };
+
+                if !sel_nodes.is_empty() && sel_edges.is_empty() {
+                    // Contextual Symbol controls (single or multi-select with Mixed handling)
+                    let mut common_border: Option<Option<BorderStyle>> = None;
+                    let mut common_tpos: Option<Option<NodeTextPosition>> = None;
+                    let mut locked_count = 0usize;
+                    let mut valid_count = 0usize;
+                    for &nid in &sel_nodes {
+                        if let Some(n) = app.bridge.scene.get_node(nid) {
+                            valid_count += 1;
+                            if n.locked {
+                                locked_count += 1;
+                            }
+                            common_border = Some(match common_border {
+                                None => Some(n.style.border_style),
+                                Some(Some(prev)) if prev == n.style.border_style => Some(prev),
+                                _ => None,
+                            });
+                            common_tpos = Some(match common_tpos {
+                                None => Some(n.text_style.position),
+                                Some(Some(prev)) if prev == n.text_style.position => Some(prev),
+                                _ => None,
+                            });
+                        }
+                    }
+
+                    let border_text = match common_border.flatten() {
+                        Some(bs) => border_label(bs),
+                        None => "Mixed",
+                    };
+                    let mut picked_border: Option<BorderStyle> = None;
+                    egui::ComboBox::from_id_salt("tb_node_border")
+                        .width(86.0)
+                        .selected_text(border_text)
+                        .show_ui(ui, |ui| {
+                            for bs in [
+                                BorderStyle::Solid,
+                                BorderStyle::Dashed,
+                                BorderStyle::Dotted,
+                                BorderStyle::DashDot,
+                                BorderStyle::Double,
+                                BorderStyle::None,
+                            ] {
+                                let selected = common_border.flatten() == Some(bs);
+                                if ui.selectable_label(selected, border_label(bs)).clicked() {
+                                    picked_border = Some(bs);
+                                }
+                            }
+                        });
+                    if let Some(bs) = picked_border {
+                        app.push_undo();
+                        for &nid in &sel_nodes {
+                            if let Some(n) = app.bridge.scene.get_node_mut(nid) {
+                                n.style.border_style = bs;
                             }
                         }
-                    });
-                if changed_arrow && !app.bridge.selection.selected_edges.is_empty() {
-                    app.push_undo();
-                    let arrow = app.default_edge_arrow;
-                    let eids = app.bridge.selection.selected_edges.clone();
-                    for eid in eids {
-                        if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
-                            e.arrow = arrow;
-                        }
+                        app.broadcast_scene_snapshot();
                     }
-                    app.broadcast_scene_snapshot();
-                }
 
-                let mut changed_anim = false;
-                egui::ComboBox::from_id_salt("tb_edge_anim")
-                    .width(74.0)
-                    .selected_text(match app.default_edge_anim {
-                        1 => "Ants",
-                        2 => "Pulse",
-                        _ => "Static",
-                    })
-                    .show_ui(ui, |ui| {
-                        changed_anim |= ui.selectable_value(&mut app.default_edge_anim, 0, "Static").changed();
-                        changed_anim |= ui.selectable_value(&mut app.default_edge_anim, 1, "Ants").changed();
-                        changed_anim |= ui.selectable_value(&mut app.default_edge_anim, 2, "Pulse").changed();
-                    });
-                if changed_anim && !app.bridge.selection.selected_edges.is_empty() {
-                    app.push_undo();
-                    let eids = app.bridge.selection.selected_edges.clone();
-                    for eid in eids {
-                        let anim = app
-                            .bridge
-                            .scene
-                            .get_edge(eid)
-                            .map(|e| app.default_edge_animation(e.stroke));
-                        if let (Some(e), Some(a)) = (app.bridge.scene.get_edge_mut(eid), anim) {
-                            e.animation = a;
+                    let tpos_text = match common_tpos.flatten() {
+                        Some(tp) => text_pos_label(tp),
+                        None => "Text: Mixed",
+                    };
+                    let mut picked_tpos: Option<NodeTextPosition> = None;
+                    egui::ComboBox::from_id_salt("tb_node_text_pos")
+                        .width(96.0)
+                        .selected_text(tpos_text)
+                        .show_ui(ui, |ui| {
+                            for (lbl, tp) in [
+                                ("Auto", NodeTextPosition::Auto),
+                                ("Center", NodeTextPosition::Center),
+                                ("Top", NodeTextPosition::Top),
+                                ("Bottom", NodeTextPosition::Bottom),
+                                ("Above", NodeTextPosition::Above),
+                                ("Below", NodeTextPosition::Below),
+                                ("Left", NodeTextPosition::Left),
+                                ("Right", NodeTextPosition::Right),
+                            ] {
+                                let selected = common_tpos.flatten() == Some(tp);
+                                if ui.selectable_label(selected, lbl).clicked() {
+                                    picked_tpos = Some(tp);
+                                }
+                            }
+                        });
+                    if let Some(tp) = picked_tpos {
+                        app.push_undo();
+                        for &nid in &sel_nodes {
+                            if let Some(n) = app.bridge.scene.get_node_mut(nid) {
+                                n.text_style.position = tp;
+                            }
+                        }
+                        app.broadcast_scene_snapshot();
+                    }
+
+                    let all_locked = valid_count > 0 && locked_count == valid_count;
+                    let lock_btn_lbl = if all_locked {
+                        if valid_count > 1 { "Unlock All" } else { "Unlock" }
+                    } else if locked_count > 0 {
+                        "Lock Mixed"
+                    } else if valid_count > 1 {
+                        "Lock All"
+                    } else {
+                        "Lock"
+                    };
+                    if ui
+                        .selectable_label(all_locked, lock_btn_lbl)
+                        .on_hover_text("Lock or unlock selected symbol(s)")
+                        .clicked()
+                    {
+                        app.push_undo();
+                        let target_lock = !all_locked;
+                        for &nid in &sel_nodes {
+                            if let Some(n) = app.bridge.scene.get_node_mut(nid) {
+                                n.locked = target_lock;
+                            }
+                        }
+                        app.broadcast_scene_snapshot();
+                    }
+                } else if !sel_edges.is_empty() {
+                    // Contextual Edge controls (single, multi-edge, or mixed node+edge selection)
+                    if !sel_nodes.is_empty() {
+                        ui.label(
+                            RichText::new(format!("{}S·{}E", sel_nodes.len(), sel_edges.len()))
+                                .small()
+                                .color(Color32::from_rgb(100, 116, 139)),
+                        );
+                    }
+                    let mut common_kind: Option<Option<EdgeKind>> = None;
+                    let mut common_arrow: Option<Option<EdgeArrowStyle>> = None;
+                    let mut common_anim_lbl: Option<Option<&'static str>> = None;
+                    for &eid in &sel_edges {
+                        if let Some(e) = app.bridge.scene.get_edge(eid) {
+                            common_kind = Some(match common_kind {
+                                None => Some(e.kind),
+                                Some(Some(prev)) if prev == e.kind => Some(prev),
+                                _ => None,
+                            });
+                            common_arrow = Some(match common_arrow {
+                                None => Some(e.arrow),
+                                Some(Some(prev)) if prev == e.arrow => Some(prev),
+                                _ => None,
+                            });
+                            let al = anim_label(&e.animation);
+                            common_anim_lbl = Some(match common_anim_lbl {
+                                None => Some(al),
+                                Some(Some(prev)) if prev == al => Some(prev),
+                                _ => None,
+                            });
                         }
                     }
-                    app.broadcast_scene_snapshot();
+
+                    let kind_text = match common_kind.flatten() {
+                        Some(k) => format!("{k:?}"),
+                        None => "Mixed".to_string(),
+                    };
+                    let mut picked_kind: Option<EdgeKind> = None;
+                    egui::ComboBox::from_id_salt("tb_edge_kind")
+                        .width(86.0)
+                        .selected_text(kind_text)
+                        .show_ui(ui, |ui| {
+                            for k in [
+                                EdgeKind::Bezier,
+                                EdgeKind::SmoothStep,
+                                EdgeKind::Orthogonal,
+                                EdgeKind::Straight,
+                            ] {
+                                let selected = common_kind.flatten() == Some(k);
+                                if ui.selectable_label(selected, format!("{k:?}")).clicked() {
+                                    picked_kind = Some(k);
+                                }
+                            }
+                        });
+                    if let Some(kind) = picked_kind {
+                        app.push_undo();
+                        for &eid in &sel_edges {
+                            if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
+                                e.kind = kind;
+                            }
+                        }
+                        app.broadcast_scene_snapshot();
+                    }
+
+                    let arrow_text = match common_arrow.flatten() {
+                        Some(a) => arrow_label(a),
+                        None => "Mixed",
+                    };
+                    let mut picked_arrow: Option<EdgeArrowStyle> = None;
+                    egui::ComboBox::from_id_salt("tb_edge_arrow")
+                        .width(74.0)
+                        .selected_text(arrow_text)
+                        .show_ui(ui, |ui| {
+                            for arr in [
+                                EdgeArrowStyle::OneWay,
+                                EdgeArrowStyle::TwoWay,
+                                EdgeArrowStyle::None,
+                                EdgeArrowStyle::Open,
+                                EdgeArrowStyle::Diamond,
+                            ] {
+                                let selected = common_arrow.flatten() == Some(arr);
+                                if ui.selectable_label(selected, arrow_label(arr)).clicked() {
+                                    picked_arrow = Some(arr);
+                                }
+                            }
+                        });
+                    if let Some(arrow) = picked_arrow {
+                        app.push_undo();
+                        for &eid in &sel_edges {
+                            if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
+                                e.arrow = arrow;
+                            }
+                        }
+                        app.broadcast_scene_snapshot();
+                    }
+
+                    let anim_text = common_anim_lbl.flatten().unwrap_or("Mixed");
+                    let mut picked_anim: Option<u8> = None;
+                    egui::ComboBox::from_id_salt("tb_edge_anim")
+                        .width(74.0)
+                        .selected_text(anim_text)
+                        .show_ui(ui, |ui| {
+                            for (code, lbl) in [(0u8, "Static"), (1u8, "Ants"), (2u8, "Pulse")] {
+                                let selected = common_anim_lbl.flatten() == Some(lbl);
+                                if ui.selectable_label(selected, lbl).clicked() {
+                                    picked_anim = Some(code);
+                                }
+                            }
+                        });
+                    if let Some(code) = picked_anim {
+                        app.push_undo();
+                        let prev_default = app.default_edge_anim;
+                        app.default_edge_anim = code;
+                        for &eid in &sel_edges {
+                            let anim = app
+                                .bridge
+                                .scene
+                                .get_edge(eid)
+                                .map(|e| app.default_edge_animation(e.stroke));
+                            if let (Some(e), Some(a)) = (app.bridge.scene.get_edge_mut(eid), anim) {
+                                e.animation = a;
+                            }
+                        }
+                        app.default_edge_anim = prev_default;
+                        app.broadcast_scene_snapshot();
+                    }
+                } else {
+                    // Nothing selected (out of focus): show & edit user default settings for new edges
+                    egui::ComboBox::from_id_salt("tb_edge_kind")
+                        .width(86.0)
+                        .selected_text(format!("{:?}", app.default_edge_kind))
+                        .show_ui(ui, |ui| {
+                            for k in [
+                                EdgeKind::Bezier,
+                                EdgeKind::SmoothStep,
+                                EdgeKind::Orthogonal,
+                                EdgeKind::Straight,
+                            ] {
+                                ui.selectable_value(&mut app.default_edge_kind, k, format!("{k:?}"));
+                            }
+                        });
+
+                    egui::ComboBox::from_id_salt("tb_edge_arrow")
+                        .width(74.0)
+                        .selected_text(arrow_label(app.default_edge_arrow))
+                        .show_ui(ui, |ui| {
+                            for arr in [
+                                EdgeArrowStyle::OneWay,
+                                EdgeArrowStyle::TwoWay,
+                                EdgeArrowStyle::None,
+                                EdgeArrowStyle::Open,
+                                EdgeArrowStyle::Diamond,
+                            ] {
+                                ui.selectable_value(&mut app.default_edge_arrow, arr, arrow_label(arr));
+                            }
+                        });
+
+                    egui::ComboBox::from_id_salt("tb_edge_anim")
+                        .width(74.0)
+                        .selected_text(match app.default_edge_anim {
+                            1 => "Ants",
+                            2 => "Pulse",
+                            _ => "Static",
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut app.default_edge_anim, 0, "Static");
+                            ui.selectable_value(&mut app.default_edge_anim, 1, "Ants");
+                            ui.selectable_value(&mut app.default_edge_anim, 2, "Pulse");
+                        });
                 }
                 ui.separator();
 
