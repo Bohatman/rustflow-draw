@@ -1054,8 +1054,12 @@ impl BohatDrawApp {
                     let rate = (vel / approx_len).clamp(0.15, 2.4);
                     (1, rate, ColorRgba::new(0.96, 0.62, 0.04, 1.0), 5.0)
                 }
+                EdgeAnimation::NeonBeam { speed, color, .. } => {
+                    let vel = (if *speed > 4.0 { *speed * 2.0 } else { *speed * 180.0 }) * speed_factor;
+                    let rate = (vel / approx_len).clamp(0.15, 2.6);
+                    (1, rate, *color, 4.8)
+                }
                 EdgeAnimation::None => (0, 0.85 * speed_factor, edge.stroke, 4.5),
-                _ => (1, 0.75 * speed_factor, edge.stroke, 4.5),
             }
         };
 

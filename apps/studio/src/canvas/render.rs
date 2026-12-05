@@ -2126,30 +2126,203 @@ pub(super) fn draw_edge(
 
     let flow_controlled = app.edge_is_flow_controlled(edge);
     if flow_controlled {
-        draw_stroked_polyline(painter, &screen_pts, stroke, BorderStyle::Solid, 0.0);
         let zoom = app.bridge.viewport.zoom;
+        let path_len: f32 = world_pts
+            .windows(2)
+            .map(|w| w[0].distance_to(w[1]))
+            .sum::<f32>()
+            .max(48.0);
+        // Base wire matches the outgoing edge's own animation style
+        match &edge.animation {
+            EdgeAnimation::MarchingAnts { speed, reverse, .. } => {
+                let active = app.linked_flow.packets.iter().any(|p| p.edge_id == edge.id && p.delay <= 0.0);
+                let phase = if active {
+                    let dir = if *reverse { 1.0 } else { -1.0 };
+                    (now_sec * speed * speed_factor * 0.9 + edge_phase * 24.0) * dir
+                } else {
+                    0.0
+                };
+                draw_stroked_polyline(painter, &screen_pts, stroke, BorderStyle::Dashed, phase);
+            }
+            EdgeAnimation::NeonBeam { .. } => {
+                draw_stroked_polyline(
+                    painter,
+                    &screen_pts,
+                    Stroke::new(
+                        (width * 0.85).max(1.0),
+                        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 125),
+                    ),
+                    BorderStyle::Solid,
+                    0.0,
+                );
+            }
+            EdgeAnimation::ErrorPacket { .. } => {
+                draw_stroked_polyline(
+                    painter,
+                    &screen_pts,
+                    Stroke::new((width + 0.5).min(6.0), Color32::from_rgb(220, 38, 38)),
+                    BorderStyle::Dashed,
+                    0.0,
+                );
+            }
+            EdgeAnimation::WarningIssue { .. } => {
+                draw_stroked_polyline(
+                    painter,
+                    &screen_pts,
+                    Stroke::new(width, Color32::from_rgb(217, 119, 6)),
+                    BorderStyle::DashDot,
+                    0.0,
+                );
+            }
+            _ => {
+                draw_stroked_polyline(painter, &screen_pts, stroke, BorderStyle::Solid, 0.0);
+            }
+        }
+
+        // Render each event-driven packet using the outgoing edge's configured animation style
         for pkt in &app.linked_flow.packets {
             if pkt.edge_id != edge.id || pkt.delay > 0.0 {
                 continue;
             }
             let t = pkt.progress.clamp(0.0, 1.0);
-            let Some(p_world) = rustflow_renderer::sample_polyline_at(&world_pts, t) else {
-                continue;
-            };
-            let ps = world_to_screen(canvas_rect, app, p_world);
             let pcol = to_color32(pkt.color);
-            let r = (pkt.radius * zoom).clamp(3.0, 9.5);
-            painter.circle_filled(
-                ps,
-                r * 1.9,
-                Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), 68),
-            );
-            painter.circle_filled(ps, r, pcol);
-            painter.circle_filled(
-                ps,
-                (r * 0.42).max(1.2),
-                Color32::from_rgba_unmultiplied(255, 255, 255, 225),
-            );
+            match &edge.animation {
+                EdgeAnimation::DataPackets { .. } => {
+                    let half_span = (6.5 / path_len).clamp(0.012, 0.065);
+                    let pkt_w = (5.0 * zoom).clamp(3.0, 9.0);
+                    let t0 = (t - half_span).clamp(0.0, 1.0);
+                    let t1 = (t + half_span).clamp(0.0, 1.0);
+                    if let (Some(w0), Some(w1)) = (
+                        rustflow_renderer::sample_polyline_at(&world_pts, t0),
+                        rustflow_renderer::sample_polyline_at(&world_pts, t1),
+                    ) {
+                        let s0 = world_to_screen(canvas_rect, app, w0);
+                        let s1 = world_to_screen(canvas_rect, app, w1);
+                        painter.line_segment(
+                            [s0, s1],
+                            Stroke::new(
+                                pkt_w + 3.0,
+                                Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), 65),
+                            ),
+                        );
+                        painter.line_segment([s0, s1], Stroke::new(pkt_w, pcol));
+                        painter.circle_filled(s1, (pkt_w * 0.42).max(1.5), Color32::WHITE);
+                    }
+                }
+                EdgeAnimation::NeonBeam { beam_length, .. } => {
+                    let span = beam_length.clamp(0.08, 0.45);
+                    let steps = 8usize;
+                    for s in 0..steps {
+                        let f0 = s as f32 / steps as f32;
+                        let f1 = (s + 1) as f32 / steps as f32;
+                        let t0 = (t - span * (1.0 - f0)).clamp(0.0, 1.0);
+                        let t1 = (t - span * (1.0 - f1)).clamp(0.0, 1.0);
+                        if t1 > t0 + 1e-4 {
+                            if let (Some(w0), Some(w1)) = (
+                                rustflow_renderer::sample_polyline_at(&world_pts, t0),
+                                rustflow_renderer::sample_polyline_at(&world_pts, t1),
+                            ) {
+                                let s0 = world_to_screen(canvas_rect, app, w0);
+                                let s1 = world_to_screen(canvas_rect, app, w1);
+                                let a = (245.0 * f1 * f1).round() as u8;
+                                painter.line_segment(
+                                    [s0, s1],
+                                    Stroke::new(
+                                        width + 4.5,
+                                        Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), a / 3),
+                                    ),
+                                );
+                                painter.line_segment(
+                                    [s0, s1],
+                                    Stroke::new(
+                                        width + 1.4,
+                                        Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), a),
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                    if let Some(hw) = rustflow_renderer::sample_polyline_at(&world_pts, t) {
+                        let hs = world_to_screen(canvas_rect, app, hw);
+                        painter.circle_filled(hs, (width + 1.8).clamp(2.5, 6.0), Color32::WHITE);
+                    }
+                }
+                EdgeAnimation::ErrorPacket { .. } => {
+                    if let Some(pw) = rustflow_renderer::sample_polyline_at(&world_pts, t) {
+                        let ps = world_to_screen(canvas_rect, app, pw);
+                        let r = (6.0 * zoom).clamp(4.5, 10.5);
+                        painter.circle_filled(ps, r * 1.4, Color32::from_rgba_unmultiplied(220, 38, 38, 72));
+                        painter.circle_filled(ps, r, Color32::from_rgb(220, 38, 38));
+                        painter.circle_stroke(ps, r, Stroke::new(1.2_f32, Color32::WHITE));
+                        let xr = r * 0.45;
+                        let xst = Stroke::new(1.6_f32, Color32::WHITE);
+                        painter.line_segment([Pos2::new(ps.x - xr, ps.y - xr), Pos2::new(ps.x + xr, ps.y + xr)], xst);
+                        painter.line_segment([Pos2::new(ps.x + xr, ps.y - xr), Pos2::new(ps.x - xr, ps.y + xr)], xst);
+                    }
+                }
+                EdgeAnimation::WarningIssue { .. } => {
+                    if let Some(pw) = rustflow_renderer::sample_polyline_at(&world_pts, t) {
+                        let ps = world_to_screen(canvas_rect, app, pw);
+                        let r = (5.6 * zoom).clamp(4.0, 9.5);
+                        let tri = vec![
+                            Pos2::new(ps.x, ps.y - r * 1.05),
+                            Pos2::new(ps.x + r * 0.95, ps.y + r * 0.78),
+                            Pos2::new(ps.x - r * 0.95, ps.y + r * 0.78),
+                        ];
+                        painter.add(egui::Shape::convex_polygon(
+                            tri,
+                            Color32::from_rgb(245, 158, 11),
+                            Stroke::new(1.0_f32, Color32::from_rgb(120, 53, 15)),
+                        ));
+                        painter.line_segment(
+                            [Pos2::new(ps.x, ps.y - r * 0.38), Pos2::new(ps.x, ps.y + r * 0.16)],
+                            Stroke::new(1.4_f32, Color32::from_rgb(24, 24, 27)),
+                        );
+                        painter.circle_filled(
+                            Pos2::new(ps.x, ps.y + r * 0.42),
+                            (r * 0.14).max(1.0),
+                            Color32::from_rgb(24, 24, 27),
+                        );
+                    }
+                }
+                EdgeAnimation::MarchingAnts { .. } => {
+                    let half_span = (8.0 / path_len).clamp(0.015, 0.08);
+                    let t0 = (t - half_span).clamp(0.0, 1.0);
+                    let t1 = (t + half_span).clamp(0.0, 1.0);
+                    if let (Some(w0), Some(w1)) = (
+                        rustflow_renderer::sample_polyline_at(&world_pts, t0),
+                        rustflow_renderer::sample_polyline_at(&world_pts, t1),
+                    ) {
+                        let s0 = world_to_screen(canvas_rect, app, w0);
+                        let s1 = world_to_screen(canvas_rect, app, w1);
+                        painter.line_segment(
+                            [s0, s1],
+                            Stroke::new(
+                                width + 2.5,
+                                Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), 210),
+                            ),
+                        );
+                    }
+                }
+                _ => {
+                    let Some(p_world) = rustflow_renderer::sample_polyline_at(&world_pts, t) else {
+                        continue;
+                    };
+                    let ps = world_to_screen(canvas_rect, app, p_world);
+                    let r = (pkt.radius * zoom).clamp(3.0, 9.5);
+                    painter.circle_filled(
+                        ps,
+                        r * 1.9,
+                        Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), 68),
+                    );
+                    painter.circle_filled(ps, r, pcol);
+                    painter.circle_filled(
+                        ps,
+                        (r * 0.42).max(1.2),
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 225),
+                    );
+                }
+            }
         }
     } else {
     match &edge.animation {

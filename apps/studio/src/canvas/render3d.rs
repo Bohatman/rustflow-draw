@@ -1035,26 +1035,116 @@ fn draw_edges_3d(
         let flow_controlled = app.edge_is_flow_controlled(edge);
         if flow_controlled {
             has_anim = true;
-            draw_physical_wire(&screen_pts, stroke_w, color, BorderStyle::Solid, 0.0);
+            match &edge.animation {
+                EdgeAnimation::MarchingAnts { speed, reverse, .. } => {
+                    let active = app.linked_flow.packets.iter().any(|p| p.edge_id == edge.id && p.delay <= 0.0);
+                    let phase = if active {
+                        let dir = if *reverse { 1.0 } else { -1.0 };
+                        now_sec * (*speed).max(10.0) * dir
+                    } else {
+                        0.0
+                    };
+                    draw_physical_wire(&screen_pts, stroke_w, color, BorderStyle::Dashed, phase);
+                }
+                EdgeAnimation::ErrorPacket { .. } => {
+                    draw_physical_wire(&screen_pts, stroke_w + 0.5, Color32::from_rgb(220, 38, 38), BorderStyle::Dashed, 0.0);
+                }
+                EdgeAnimation::WarningIssue { .. } => {
+                    draw_physical_wire(&screen_pts, stroke_w, Color32::from_rgb(217, 119, 6), BorderStyle::DashDot, 0.0);
+                }
+                _ => {
+                    draw_physical_wire(&screen_pts, stroke_w, color, BorderStyle::Solid, 0.0);
+                }
+            }
             for pkt in &app.linked_flow.packets {
                 if pkt.edge_id != edge.id || pkt.delay > 0.0 {
                     continue;
                 }
                 let t = pkt.progress.clamp(0.0, 1.0);
-                if let Some((pos, _)) = sample_screen_polyline_at(&screen_pts, t) {
-                    let pcol = to_color32(pkt.color);
-                    let r = (pkt.radius * zoom).clamp(2.8, 9.0);
-                    painter.circle_filled(
-                        pos,
-                        r * 1.85,
-                        Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), 68),
-                    );
-                    painter.circle_filled(pos, r, pcol);
-                    painter.circle_filled(
-                        pos,
-                        (r * 0.42).max(1.2),
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 225),
-                    );
+                let pcol = to_color32(pkt.color);
+                match &edge.animation {
+                    EdgeAnimation::DataPackets { .. } => {
+                        let half_span = (6.5 / path_len_px).clamp(0.015, 0.07);
+                        if let (Some((s0, _)), Some((s1, _))) = (
+                            sample_screen_polyline_at(&screen_pts, (t - half_span).clamp(0.0, 1.0)),
+                            sample_screen_polyline_at(&screen_pts, (t + half_span).clamp(0.0, 1.0)),
+                        ) {
+                            let pkt_w = (4.8 * zoom).clamp(2.8, 8.5);
+                            painter.line_segment([s0, s1], Stroke::new(pkt_w + 2.8, Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), 65)));
+                            painter.line_segment([s0, s1], Stroke::new(pkt_w, pcol));
+                            painter.circle_filled(s1, (pkt_w * 0.42).max(1.4), Color32::WHITE);
+                        }
+                    }
+                    EdgeAnimation::NeonBeam { beam_length, .. } => {
+                        let span = beam_length.clamp(0.08, 0.45);
+                        let steps = 6usize;
+                        for s in 0..steps {
+                            let f0 = s as f32 / steps as f32;
+                            let f1 = (s + 1) as f32 / steps as f32;
+                            let t0 = (t - span * (1.0 - f0)).clamp(0.0, 1.0);
+                            let t1 = (t - span * (1.0 - f1)).clamp(0.0, 1.0);
+                            if t1 > t0 + 1e-4 {
+                                if let (Some((s0, _)), Some((s1, _))) = (
+                                    sample_screen_polyline_at(&screen_pts, t0),
+                                    sample_screen_polyline_at(&screen_pts, t1),
+                                ) {
+                                    let a = (240.0 * f1 * f1).round() as u8;
+                                    painter.line_segment([s0, s1], Stroke::new(stroke_w + 4.0, Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), a / 3)));
+                                    painter.line_segment([s0, s1], Stroke::new(stroke_w + 1.4, Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), a)));
+                                }
+                            }
+                        }
+                        if let Some((pos, _)) = sample_screen_polyline_at(&screen_pts, t) {
+                            painter.circle_filled(pos, (stroke_w + 1.6).clamp(2.2, 5.5), Color32::WHITE);
+                        }
+                    }
+                    EdgeAnimation::ErrorPacket { .. } => {
+                        if let Some((pos, _)) = sample_screen_polyline_at(&screen_pts, t) {
+                            let r = (5.5 * zoom).clamp(4.0, 9.5);
+                            painter.circle_filled(pos, r, Color32::from_rgb(220, 38, 38));
+                            painter.circle_stroke(pos, r, Stroke::new(1.1_f32, Color32::WHITE));
+                            let xr = r * 0.45;
+                            let xst = Stroke::new(1.5_f32, Color32::WHITE);
+                            painter.line_segment([Pos2::new(pos.x - xr, pos.y - xr), Pos2::new(pos.x + xr, pos.y + xr)], xst);
+                            painter.line_segment([Pos2::new(pos.x + xr, pos.y - xr), Pos2::new(pos.x - xr, pos.y + xr)], xst);
+                        }
+                    }
+                    EdgeAnimation::WarningIssue { .. } => {
+                        if let Some((pos, _)) = sample_screen_polyline_at(&screen_pts, t) {
+                            let r = (5.2 * zoom).clamp(3.8, 9.0);
+                            let tri = vec![
+                                Pos2::new(pos.x, pos.y - r),
+                                Pos2::new(pos.x + r * 0.9, pos.y + r * 0.72),
+                                Pos2::new(pos.x - r * 0.9, pos.y + r * 0.72),
+                            ];
+                            painter.add(Shape::convex_polygon(tri, Color32::from_rgb(245, 158, 11), Stroke::NONE));
+                        }
+                    }
+                    EdgeAnimation::MarchingAnts { .. } => {
+                        let half_span = (8.0 / path_len_px).clamp(0.015, 0.08);
+                        if let (Some((s0, _)), Some((s1, _))) = (
+                            sample_screen_polyline_at(&screen_pts, (t - half_span).clamp(0.0, 1.0)),
+                            sample_screen_polyline_at(&screen_pts, (t + half_span).clamp(0.0, 1.0)),
+                        ) {
+                            painter.line_segment([s0, s1], Stroke::new(stroke_w + 2.2, Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), 210)));
+                        }
+                    }
+                    _ => {
+                        if let Some((pos, _)) = sample_screen_polyline_at(&screen_pts, t) {
+                            let r = (pkt.radius * zoom).clamp(2.8, 9.0);
+                            painter.circle_filled(
+                                pos,
+                                r * 1.85,
+                                Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), 68),
+                            );
+                            painter.circle_filled(pos, r, pcol);
+                            painter.circle_filled(
+                                pos,
+                                (r * 0.42).max(1.2),
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 225),
+                            );
+                        }
+                    }
                 }
             }
         } else {
