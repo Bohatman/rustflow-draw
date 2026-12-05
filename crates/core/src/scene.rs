@@ -1415,26 +1415,17 @@ impl SceneGraph {
         Some((src_side, dst_side))
     }
 
-    /// Distribute multiple auto/center edges that share `(node_id, side)` cleanly along the border
+    /// Distribute multiple Adaptive Auto edges that share `(node_id, side)` cleanly along the border
     /// sorted by the opposite node's perpendicular coordinate so edges never stack or cross.
+    /// Explicitly pinned ports or manual perimeter anchors are never moved.
     fn distributed_side_offset(
         &self,
         edge_id: EdgeId,
         node_id: NodeId,
         side: PortSide,
     ) -> Option<f32> {
-        let is_auto_or_center = |node: &Node, pid: Option<PortId>, anchor: Option<EdgeAnchor>| -> bool {
-            if anchor.is_some() {
-                return false;
-            }
-            match pid {
-                None => true,
-                Some(id) => node
-                    .ports
-                    .iter()
-                    .find(|p| p.id == id)
-                    .is_none_or(|p| (p.offset - 0.5).abs() < 0.06),
-            }
+        let is_adaptive_auto = |pid: Option<PortId>, anchor: Option<EdgeAnchor>| -> bool {
+            pid.is_none() && anchor.is_none()
         };
         let attached = self.node_edges.get(&node_id)?;
         if attached.len() <= 1 {
@@ -1454,7 +1445,7 @@ impl SceneGraph {
             };
             if e.source_node == node_id
                 && es == side
-                && is_auto_or_center(node, e.source_port, e.source_anchor)
+                && is_adaptive_auto(e.source_port, e.source_anchor)
             {
                 let other_c = self
                     .get_node(e.target_node)
@@ -1467,7 +1458,7 @@ impl SceneGraph {
                 siblings.push((key, e.id));
             } else if e.target_node == node_id
                 && ed == side
-                && is_auto_or_center(node, e.target_port, e.target_anchor)
+                && is_adaptive_auto(e.target_port, e.target_anchor)
             {
                 let other_c = self
                     .get_node(e.source_node)
@@ -1555,15 +1546,17 @@ impl SceneGraph {
                         .is_none_or(|p| (p.offset - 0.5).abs() < 0.06),
                 }
             };
-            let src_can_adapt = is_center_port(src_node, edge.source_port, edge.source_anchor);
-            let dst_can_adapt = is_center_port(dst_node, edge.target_port, edge.target_anchor);
+            let src_can_align = is_center_port(src_node, edge.source_port, edge.source_anchor);
+            let dst_can_align = is_center_port(dst_node, edge.target_port, edge.target_anchor);
+            let src_is_auto = edge.source_port.is_none() && edge.source_anchor.is_none();
+            let dst_is_auto = edge.target_port.is_none() && edge.target_anchor.is_none();
 
-            let src_spread = if src_can_adapt {
+            let src_spread = if src_is_auto {
                 self.distributed_side_offset(edge.id, edge.source_node, src_side)
             } else {
                 None
             };
-            let dst_spread = if dst_can_adapt {
+            let dst_spread = if dst_is_auto {
                 self.distributed_side_offset(edge.id, edge.target_node, dst_side)
             } else {
                 None
@@ -1577,8 +1570,8 @@ impl SceneGraph {
             }
 
             if edge.waypoints.is_empty()
-                && src_can_adapt
-                && dst_can_adapt
+                && src_can_align
+                && dst_can_align
                 && src_spread.is_none()
                 && dst_spread.is_none()
             {

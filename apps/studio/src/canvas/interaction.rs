@@ -259,17 +259,6 @@ pub(super) fn resolve_connect_target(
                 } else {
                     let anchor = EdgeAnchor::from_point_on_rect(&dn.bounds, world_pt, true);
                     let pt = anchor.world_position(&dn.bounds);
-                    // If snapped right to 0.5 center, attach to the matching center port if present
-                    // so straight-alignment & multi-edge fan-out still work automatically.
-                    if (anchor.offset - 0.5).abs() < 1e-3 {
-                        if let Some(port) = dn
-                            .ports
-                            .iter()
-                            .find(|p| p.side == anchor.side && (p.offset - 0.5).abs() < 0.06)
-                        {
-                            return Some((dst_nid, Some(port.id), None, port.world_position(&dn.bounds)));
-                        }
-                    }
                     return Some((dst_nid, None, Some(anchor), pt));
                 }
             }
