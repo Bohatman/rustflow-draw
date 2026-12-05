@@ -161,6 +161,7 @@ pub struct BohatDrawApp {
     pub connecting_from: Option<(NodeId, PortId)>,
     pub tap_connecting: bool,
     pub dragging_waypoint: Option<(EdgeId, usize)>,
+    pub dragging_edge_end: Option<(EdgeId, bool)>,
     pub marquee_screen: Option<(Pos2, Pos2)>,
     pub editing_node: Option<NodeId>,
     pub editing_focus_body: bool,
@@ -566,6 +567,7 @@ impl BohatDrawApp {
             connecting_from: None,
             tap_connecting: false,
             dragging_waypoint: None,
+            dragging_edge_end: None,
             marquee_screen: None,
             editing_node: None,
             editing_focus_body: false,
@@ -961,6 +963,7 @@ impl BohatDrawApp {
             || self.resizing_node.is_some()
             || self.connecting_from.is_some()
             || self.dragging_waypoint.is_some()
+            || self.dragging_edge_end.is_some()
             || self.marquee_screen.is_some()
             || self.dragging_stencil.is_some()
     }

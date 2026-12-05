@@ -2504,6 +2504,24 @@ pub(super) fn draw_edge(
             painter.circle_filled(mpos, 4.5, Color32::from_rgba_unmultiplied(14, 165, 233, 195));
             painter.circle_stroke(mpos, 4.5, Stroke::new(1.1_f32, Color32::WHITE));
         }
+        // Draggable start & end anchor handles (filled emerald = pinned, hollow = Adaptive Auto)
+        let edge_ref = &app.bridge.scene.edges()[edge_idx];
+        let src_is_adaptive = edge_ref.source_port.is_none() && edge_ref.source_anchor.is_none();
+        let dst_is_adaptive = edge_ref.target_port.is_none() && edge_ref.target_anchor.is_none();
+        if let Some(&first_w) = world_pts.first() {
+            let p = world_to_screen(canvas_rect, app, first_w);
+            let fill = if src_is_adaptive { Color32::WHITE } else { Color32::from_rgb(16, 185, 129) };
+            let stroke_col = if src_is_adaptive { Color32::from_rgb(16, 185, 129) } else { Color32::WHITE };
+            painter.circle_filled(p, 5.5, fill);
+            painter.circle_stroke(p, 5.5, Stroke::new(1.8_f32, stroke_col));
+        }
+        if let Some(&last_w) = world_pts.last() {
+            let p = world_to_screen(canvas_rect, app, last_w);
+            let fill = if dst_is_adaptive { Color32::WHITE } else { Color32::from_rgb(16, 185, 129) };
+            let stroke_col = if dst_is_adaptive { Color32::from_rgb(16, 185, 129) } else { Color32::WHITE };
+            painter.circle_filled(p, 5.5, fill);
+            painter.circle_stroke(p, 5.5, Stroke::new(1.8_f32, stroke_col));
+        }
         for (_, wpos) in wp_handles {
             painter.circle_filled(wpos, 5.5, Color32::WHITE);
             painter.circle_stroke(wpos, 5.5, Stroke::new(1.8_f32, Color32::from_rgb(0, 0, 160)));
@@ -2552,6 +2570,8 @@ fn edge_control_handles(
 }
 
 pub(super) enum EdgeHandleHit {
+    SourceEnd(EdgeId),
+    TargetEnd(EdgeId),
     Waypoint(EdgeId, usize),
     Midpoint(EdgeId, usize, Point),
 }
@@ -2564,6 +2584,16 @@ pub(super) fn hit_test_selected_edge_handle(
     for &eid in &app.bridge.selection.selected_edges {
         if let Some(edge_idx) = app.bridge.scene.edges().iter().position(|e| e.id == eid) {
             let world_pts = tessellate_edge_path(&app.bridge.scene, &app.bridge.scene.edges()[edge_idx]);
+            if let Some(&first_w) = world_pts.first() {
+                if world_to_screen(canvas_rect, app, first_w).distance(screen_pos) <= 10.5 {
+                    return Some(EdgeHandleHit::SourceEnd(eid));
+                }
+            }
+            if let Some(&last_w) = world_pts.last() {
+                if world_to_screen(canvas_rect, app, last_w).distance(screen_pos) <= 10.5 {
+                    return Some(EdgeHandleHit::TargetEnd(eid));
+                }
+            }
             let (wp_handles, mid_handles) = edge_control_handles(app, canvas_rect, edge_idx, &world_pts);
             for (i, pos) in wp_handles {
                 if pos.distance(screen_pos) <= 10.0 {

@@ -973,13 +973,68 @@ impl Default for EdgeLabelStyle {
     }
 }
 
+/// Dynamic perimeter anchor anywhere along a node's border.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct EdgeAnchor {
+    pub side: PortSide,
+    /// Normalized position along the side in `[0.08, 0.92]` (`0.5` = center).
+    pub offset: f32,
+}
+
+impl EdgeAnchor {
+    pub fn world_position(&self, bounds: &Rect) -> Point {
+        let t = self.offset.clamp(0.08, 0.92);
+        match self.side {
+            PortSide::Top => Point::new(bounds.x + bounds.width * t, bounds.y),
+            PortSide::Right => Point::new(bounds.right(), bounds.y + bounds.height * t),
+            PortSide::Bottom => Point::new(bounds.x + bounds.width * t, bounds.bottom()),
+            PortSide::Left => Point::new(bounds.x, bounds.y + bounds.height * t),
+        }
+    }
+
+    /// Project any world point onto the nearest point on `bounds`'s perimeter,
+    /// with optional gentle magnetic snap to center (0.5) and quarters (0.25 / 0.75).
+    pub fn from_point_on_rect(bounds: &Rect, world_pt: Point, snap_magnetic: bool) -> Self {
+        let w = bounds.width.max(1.0);
+        let h = bounds.height.max(1.0);
+        let clamped_x = world_pt.x.clamp(bounds.x, bounds.right());
+        let clamped_y = world_pt.y.clamp(bounds.y, bounds.bottom());
+
+        let candidates = [
+            (PortSide::Top, (world_pt.y - bounds.y).abs(), (clamped_x - bounds.x) / w),
+            (PortSide::Right, (world_pt.x - bounds.right()).abs(), (clamped_y - bounds.y) / h),
+            (PortSide::Bottom, (world_pt.y - bounds.bottom()).abs(), (clamped_x - bounds.x) / w),
+            (PortSide::Left, (world_pt.x - bounds.x).abs(), (clamped_y - bounds.y) / h),
+        ];
+        let (side, _, raw_t) = candidates
+            .into_iter()
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap_or((PortSide::Right, 0.0, 0.5));
+        let mut t = raw_t.clamp(0.08, 0.92);
+        if snap_magnetic {
+            if (t - 0.5).abs() <= 0.055 {
+                t = 0.5;
+            } else if (t - 0.25).abs() <= 0.035 {
+                t = 0.25;
+            } else if (t - 0.75).abs() <= 0.035 {
+                t = 0.75;
+            }
+        }
+        Self { side, offset: t }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Edge {
     pub id: EdgeId,
     pub source_node: NodeId,
     pub source_port: Option<PortId>,
+    #[serde(default)]
+    pub source_anchor: Option<EdgeAnchor>,
     pub target_node: NodeId,
     pub target_port: Option<PortId>,
+    #[serde(default)]
+    pub target_anchor: Option<EdgeAnchor>,
     pub waypoints: Vec<Point>,
     pub kind: EdgeKind,
     #[serde(default)]
@@ -1001,8 +1056,10 @@ impl Edge {
             id,
             source_node,
             source_port: None,
+            source_anchor: None,
             target_node,
             target_port: None,
+            target_anchor: None,
             waypoints: Vec::new(),
             kind: EdgeKind::Bezier,
             arrow: EdgeArrowStyle::OneWay,
@@ -1032,6 +1089,7 @@ pub struct SceneGraph {
     edges: Vec<Edge>,
     node_index: std::collections::HashMap<NodeId, usize>,
     edge_index: std::collections::HashMap<EdgeId, usize>,
+    node_edges: std::collections::HashMap<NodeId, Vec<EdgeId>>,
     node_rtree: RTree<NodeId>,
     edge_rtree: RTree<EdgeId>,
     next_id: u64,
@@ -1044,6 +1102,7 @@ impl SceneGraph {
             edges: Vec::new(),
             node_index: std::collections::HashMap::new(),
             edge_index: std::collections::HashMap::new(),
+            node_edges: std::collections::HashMap::new(),
             node_rtree: RTree::new(16),
             edge_rtree: RTree::new(16),
             next_id: 1,
@@ -1183,14 +1242,53 @@ impl SceneGraph {
         true
     }
 
+    fn attach_edge_adj(&mut self, eid: EdgeId, src: NodeId, dst: NodeId) {
+        let s = self.node_edges.entry(src).or_default();
+        if !s.contains(&eid) {
+            s.push(eid);
+        }
+        if dst != src {
+            let d = self.node_edges.entry(dst).or_default();
+            if !d.contains(&eid) {
+                d.push(eid);
+            }
+        }
+    }
+
+    fn detach_edge_adj(&mut self, eid: EdgeId, src: NodeId, dst: NodeId) {
+        if let Some(list) = self.node_edges.get_mut(&src) {
+            list.retain(|&id| id != eid);
+            if list.is_empty() {
+                self.node_edges.remove(&src);
+            }
+        }
+        if dst != src {
+            if let Some(list) = self.node_edges.get_mut(&dst) {
+                list.retain(|&id| id != eid);
+                if list.is_empty() {
+                    self.node_edges.remove(&dst);
+                }
+            }
+        }
+    }
+
     pub fn insert_edge(&mut self, edge: Edge) {
         self.next_id = self.next_id.max(edge.id.saturating_add(1));
+        let eid = edge.id;
+        let new_src = edge.source_node;
+        let new_dst = edge.target_node;
         let bounds = self.compute_edge_bounds(&edge);
-        self.edge_rtree.upsert(edge.id, bounds);
-        if let Some(&idx) = self.edge_index.get(&edge.id) {
+        self.edge_rtree.upsert(eid, bounds);
+        if let Some(&idx) = self.edge_index.get(&eid) {
             if let Some(existing) = self.edges.get_mut(idx) {
-                if existing.id == edge.id {
+                if existing.id == eid {
+                    let old_src = existing.source_node;
+                    let old_dst = existing.target_node;
                     *existing = edge;
+                    if old_src != new_src || old_dst != new_dst {
+                        self.detach_edge_adj(eid, old_src, old_dst);
+                        self.attach_edge_adj(eid, new_src, new_dst);
+                    }
                     return;
                 }
             }
@@ -1199,14 +1297,21 @@ impl SceneGraph {
             .edges
             .iter_mut()
             .enumerate()
-            .find(|(_, e)| e.id == edge.id)
+            .find(|(_, e)| e.id == eid)
         {
+            let old_src = existing.source_node;
+            let old_dst = existing.target_node;
             *existing = edge;
-            self.edge_index.insert(existing.id, idx);
+            self.edge_index.insert(eid, idx);
+            if old_src != new_src || old_dst != new_dst {
+                self.detach_edge_adj(eid, old_src, old_dst);
+                self.attach_edge_adj(eid, new_src, new_dst);
+            }
         } else {
             let idx = self.edges.len();
-            self.edge_index.insert(edge.id, idx);
+            self.edge_index.insert(eid, idx);
             self.edges.push(edge);
+            self.attach_edge_adj(eid, new_src, new_dst);
         }
     }
 
@@ -1217,6 +1322,7 @@ impl SceneGraph {
             .filter(|&i| self.edges.get(i).is_some_and(|e| e.id == id))
             .or_else(|| self.edges.iter().position(|e| e.id == id))?;
         let removed = self.edges.remove(idx);
+        self.detach_edge_adj(removed.id, removed.source_node, removed.target_node);
         for (i, e) in self.edges.iter().enumerate().skip(idx) {
             self.edge_index.insert(e.id, i);
         }
@@ -1225,6 +1331,19 @@ impl SceneGraph {
     }
 
     pub fn rebuild_spatial_index(&mut self) {
+        self.node_edges.clear();
+        for e in &self.edges {
+            let s = self.node_edges.entry(e.source_node).or_default();
+            if !s.contains(&e.id) {
+                s.push(e.id);
+            }
+            if e.target_node != e.source_node {
+                let d = self.node_edges.entry(e.target_node).or_default();
+                if !d.contains(&e.id) {
+                    d.push(e.id);
+                }
+            }
+        }
         let node_entries: Vec<SpatialEntry<NodeId>> = self
             .nodes
             .iter()
@@ -1246,12 +1365,141 @@ impl SceneGraph {
         self.edge_rtree.bulk_load(edge_entries);
     }
 
+    fn adaptive_side_between(from_bounds: &Rect, to_bounds: &Rect) -> PortSide {
+        let c1 = from_bounds.center();
+        let c2 = to_bounds.center();
+        let dx = c2.x - c1.x;
+        let dy = c2.y - c1.y;
+        // Aspect-normalized direction so wide boxes naturally use Top/Bottom for targets
+        // above/below them and tall boxes use Left/Right for targets beside them.
+        let half_w = (from_bounds.width * 0.5).max(16.0);
+        let half_h = (from_bounds.height * 0.5).max(16.0);
+        let nx = dx.abs() / half_w;
+        let ny = dy.abs() / half_h;
+        if nx >= ny {
+            if dx >= 0.0 { PortSide::Right } else { PortSide::Left }
+        } else if dy >= 0.0 {
+            PortSide::Bottom
+        } else {
+            PortSide::Top
+        }
+    }
+
+    fn resolve_edge_sides_basic(&self, edge: &Edge) -> Option<(PortSide, PortSide)> {
+        let src_node = self.get_node(edge.source_node)?;
+        let dst_node = self.get_node(edge.target_node)?;
+        let is_self_loop = edge.source_node == edge.target_node;
+        let src_side = if let Some(anchor) = edge.source_anchor {
+            anchor.side
+        } else if let Some(pid) = edge.source_port {
+            src_node.port_side(pid).unwrap_or(PortSide::Right)
+        } else if is_self_loop {
+            PortSide::Right
+        } else {
+            Self::adaptive_side_between(&src_node.bounds, &dst_node.bounds)
+        };
+        let dst_side = if let Some(anchor) = edge.target_anchor {
+            anchor.side
+        } else if let Some(pid) = edge.target_port {
+            dst_node.port_side(pid).unwrap_or(PortSide::Left)
+        } else if is_self_loop {
+            match src_side {
+                PortSide::Right => PortSide::Top,
+                PortSide::Top => PortSide::Left,
+                PortSide::Left => PortSide::Bottom,
+                PortSide::Bottom => PortSide::Right,
+            }
+        } else {
+            Self::adaptive_side_between(&dst_node.bounds, &src_node.bounds)
+        };
+        Some((src_side, dst_side))
+    }
+
+    /// Distribute multiple auto/center edges that share `(node_id, side)` cleanly along the border
+    /// sorted by the opposite node's perpendicular coordinate so edges never stack or cross.
+    fn distributed_side_offset(
+        &self,
+        edge_id: EdgeId,
+        node_id: NodeId,
+        side: PortSide,
+    ) -> Option<f32> {
+        let is_auto_or_center = |node: &Node, pid: Option<PortId>, anchor: Option<EdgeAnchor>| -> bool {
+            if anchor.is_some() {
+                return false;
+            }
+            match pid {
+                None => true,
+                Some(id) => node
+                    .ports
+                    .iter()
+                    .find(|p| p.id == id)
+                    .is_none_or(|p| (p.offset - 0.5).abs() < 0.06),
+            }
+        };
+        let attached = self.node_edges.get(&node_id)?;
+        if attached.len() <= 1 {
+            return None;
+        }
+        let node = self.get_node(node_id)?;
+        let mut siblings: Vec<(f32, EdgeId)> = Vec::with_capacity(attached.len());
+        for &eid in attached {
+            let Some(e) = self.get_edge(eid) else {
+                continue;
+            };
+            if e.source_node == e.target_node {
+                continue;
+            }
+            let Some((es, ed)) = self.resolve_edge_sides_basic(e) else {
+                continue;
+            };
+            if e.source_node == node_id
+                && es == side
+                && is_auto_or_center(node, e.source_port, e.source_anchor)
+            {
+                let other_c = self
+                    .get_node(e.target_node)
+                    .map(|n| n.bounds.center())
+                    .unwrap_or_else(|| node.bounds.center());
+                let key = match side {
+                    PortSide::Left | PortSide::Right => other_c.y,
+                    PortSide::Top | PortSide::Bottom => other_c.x,
+                };
+                siblings.push((key, e.id));
+            } else if e.target_node == node_id
+                && ed == side
+                && is_auto_or_center(node, e.target_port, e.target_anchor)
+            {
+                let other_c = self
+                    .get_node(e.source_node)
+                    .map(|n| n.bounds.center())
+                    .unwrap_or_else(|| node.bounds.center());
+                let key = match side {
+                    PortSide::Left | PortSide::Right => other_c.y,
+                    PortSide::Top | PortSide::Bottom => other_c.x,
+                };
+                siblings.push((key, e.id));
+            }
+        }
+        if siblings.len() <= 1 {
+            return None;
+        }
+        siblings.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let idx = siblings.iter().position(|(_, id)| *id == edge_id)?;
+        let count = siblings.len();
+        let spread = ((count - 1) as f32 * 0.16).min(0.64);
+        let start = 0.5 - spread * 0.5;
+        let t = start + (idx as f32 / (count - 1) as f32) * spread;
+        Some(t.clamp(0.14, 0.86))
+    }
+
     pub fn edge_endpoints(&self, edge: &Edge) -> Option<(Point, Point, PortSide, PortSide)> {
         let src_node = self.get_node(edge.source_node)?;
         let dst_node = self.get_node(edge.target_node)?;
         let is_self_loop = edge.source_node == edge.target_node;
 
-        let (mut src_pt, src_side) = if let Some(pid) = edge.source_port {
+        let (mut src_pt, src_side) = if let Some(anchor) = edge.source_anchor {
+            (anchor.world_position(&src_node.bounds), anchor.side)
+        } else if let Some(pid) = edge.source_port {
             let pt = src_node
                 .port_position(pid)
                 .unwrap_or_else(|| src_node.bounds.center());
@@ -1261,22 +1509,14 @@ impl SceneGraph {
             let c1 = src_node.bounds.center();
             (Point::new(src_node.bounds.right(), c1.y), PortSide::Right)
         } else {
-            let c1 = src_node.bounds.center();
-            let c2 = dst_node.bounds.center();
-            if (c2.x - c1.x).abs() >= (c2.y - c1.y).abs() {
-                if c2.x >= c1.x {
-                    (Point::new(src_node.bounds.right(), c1.y), PortSide::Right)
-                } else {
-                    (Point::new(src_node.bounds.x, c1.y), PortSide::Left)
-                }
-            } else if c2.y >= c1.y {
-                (Point::new(c1.x, src_node.bounds.bottom()), PortSide::Bottom)
-            } else {
-                (Point::new(c1.x, src_node.bounds.y), PortSide::Top)
-            }
+            let side = Self::adaptive_side_between(&src_node.bounds, &dst_node.bounds);
+            let pt = EdgeAnchor { side, offset: 0.5 }.world_position(&src_node.bounds);
+            (pt, side)
         };
 
-        let (mut dst_pt, dst_side) = if let Some(pid) = edge.target_port {
+        let (mut dst_pt, dst_side) = if let Some(anchor) = edge.target_anchor {
+            (anchor.world_position(&dst_node.bounds), anchor.side)
+        } else if let Some(pid) = edge.target_port {
             let pt = dst_node
                 .port_position(pid)
                 .unwrap_or_else(|| dst_node.bounds.center());
@@ -1291,27 +1531,21 @@ impl SceneGraph {
                 PortSide::Bottom => (Point::new(src_node.bounds.right(), c1.y), PortSide::Right),
             }
         } else {
-            let c1 = src_node.bounds.center();
-            let c2 = dst_node.bounds.center();
-            if (c2.x - c1.x).abs() >= (c2.y - c1.y).abs() {
-                if c2.x >= c1.x {
-                    (Point::new(dst_node.bounds.x, c2.y), PortSide::Left)
-                } else {
-                    (Point::new(dst_node.bounds.right(), c2.y), PortSide::Right)
-                }
-            } else if c2.y >= c1.y {
-                (Point::new(c2.x, dst_node.bounds.y), PortSide::Top)
-            } else {
-                (Point::new(c2.x, dst_node.bounds.bottom()), PortSide::Bottom)
-            }
+            let side = Self::adaptive_side_between(&dst_node.bounds, &src_node.bounds);
+            let pt = EdgeAnchor { side, offset: 0.5 }.world_position(&dst_node.bounds);
+            (pt, side)
         };
 
-        // Smart port alignment for different-sized symbols:
-        // When connecting opposite sides with default/center ports (offset ~ 0.5) and no manual waypoints,
-        // align anchors across their shared overlapping span so edges stay razor-straight instead of
-        // creating awkward jogs/stair-steps between tall and short (or wide and narrow) symbols.
-        if !is_self_loop && edge.waypoints.is_empty() {
-            let is_center_port = |node: &Node, pid: Option<PortId>| -> bool {
+        // Smart port alignment & multi-edge fan-out:
+        // 1. If multiple auto/center edges share the same side of a node, spread them evenly
+        //    sorted by the opposite node's coordinate so arrows never stack on a single point.
+        // 2. Otherwise, for 1-to-1 opposite center/auto edges with no waypoints, align across
+        //    their shared overlapping span so edges between different-sized symbols stay straight.
+        if !is_self_loop {
+            let is_center_port = |node: &Node, pid: Option<PortId>, anchor: Option<EdgeAnchor>| -> bool {
+                if anchor.is_some() {
+                    return false;
+                }
                 match pid {
                     None => true,
                     Some(id) => node
@@ -1321,10 +1555,33 @@ impl SceneGraph {
                         .is_none_or(|p| (p.offset - 0.5).abs() < 0.06),
                 }
             };
-            let src_can_align = is_center_port(src_node, edge.source_port);
-            let dst_can_align = is_center_port(dst_node, edge.target_port);
+            let src_can_adapt = is_center_port(src_node, edge.source_port, edge.source_anchor);
+            let dst_can_adapt = is_center_port(dst_node, edge.target_port, edge.target_anchor);
 
-            if src_can_align && dst_can_align {
+            let src_spread = if src_can_adapt {
+                self.distributed_side_offset(edge.id, edge.source_node, src_side)
+            } else {
+                None
+            };
+            let dst_spread = if dst_can_adapt {
+                self.distributed_side_offset(edge.id, edge.target_node, dst_side)
+            } else {
+                None
+            };
+
+            if let Some(t) = src_spread {
+                src_pt = EdgeAnchor { side: src_side, offset: t }.world_position(&src_node.bounds);
+            }
+            if let Some(t) = dst_spread {
+                dst_pt = EdgeAnchor { side: dst_side, offset: t }.world_position(&dst_node.bounds);
+            }
+
+            if edge.waypoints.is_empty()
+                && src_can_adapt
+                && dst_can_adapt
+                && src_spread.is_none()
+                && dst_spread.is_none()
+            {
                 let horiz_facing = matches!(
                     (src_side, dst_side),
                     (PortSide::Right, PortSide::Left) | (PortSide::Left, PortSide::Right)
@@ -2161,5 +2418,38 @@ mod tests {
         // Both endpoints must share the exact aligned Y (155.0 = short node center) for a straight horizontal edge!
         assert!((p0.y - p1.y).abs() < 0.01, "expected aligned horizontal edge: p0={p0:?}, p1={p1:?}");
         assert!((p0.y - 155.0).abs() < 0.01, "expected y=155.0, got {}", p0.y);
+    }
+
+    #[test]
+    fn dynamic_edge_anchor_attaches_along_perimeter() {
+        let mut graph = SceneGraph::new();
+        graph.insert_node(Node::new_react_flow_card(1, "A", Rect::new(0.0, 0.0, 120.0, 100.0)));
+        graph.insert_node(Node::new_react_flow_card(2, "B", Rect::new(260.0, 0.0, 120.0, 100.0)));
+        let mut edge = Edge::new_bezier(10, 1, 2);
+        edge.source_anchor = Some(EdgeAnchor { side: PortSide::Right, offset: 0.25 });
+        edge.target_anchor = Some(EdgeAnchor { side: PortSide::Top, offset: 0.75 });
+        graph.insert_edge(edge.clone());
+
+        let (p0, p1, s0, s1) = graph.edge_endpoints(&edge).unwrap();
+        assert_eq!(s0, PortSide::Right);
+        assert_eq!(s1, PortSide::Top);
+        assert!((p0.x - 120.0).abs() < 0.01 && (p0.y - 25.0).abs() < 0.01);
+        assert!((p1.x - 350.0).abs() < 0.01 && (p1.y - 0.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn multiple_edges_on_same_side_auto_distribute_without_stacking() {
+        let mut graph = SceneGraph::new();
+        graph.insert_node(Node::new_react_flow_card(1, "Hub", Rect::new(0.0, 0.0, 120.0, 200.0)));
+        graph.insert_node(Node::new_react_flow_card(2, "TopDst", Rect::new(260.0, 0.0, 100.0, 60.0)));
+        graph.insert_node(Node::new_react_flow_card(3, "BotDst", Rect::new(260.0, 140.0, 100.0, 60.0)));
+        let e1 = Edge::new_bezier(10, 1, 2);
+        let e2 = Edge::new_bezier(11, 1, 3);
+        graph.insert_edge(e1.clone());
+        graph.insert_edge(e2.clone());
+
+        let (p1_src, _, _, _) = graph.edge_endpoints(&e1).unwrap();
+        let (p2_src, _, _, _) = graph.edge_endpoints(&e2).unwrap();
+        assert!(p1_src.y < p2_src.y - 10.0, "expected distributed non-crossing ports: p1={p1_src:?}, p2={p2_src:?}");
     }
 }

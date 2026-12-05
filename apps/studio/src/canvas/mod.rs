@@ -310,10 +310,16 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                     src_nid,
                     src_pid,
                 );
-                let (end_w, end_z, end_side, is_self_target) = if let Some((dst_nid, dst_pid, pt)) = snapped {
-                    let side = dst_pid
-                        .and_then(|pid| app.bridge.scene.get_node(dst_nid)?.port_side(pid))
-                        .unwrap_or(PortSide::Left);
+                let (end_w, end_z, end_side, is_self_target) =
+                    if let Some((dst_nid, dst_pid, dst_anchor, pt)) = snapped {
+                        let side = dst_anchor
+                            .map(|a| a.side)
+                            .or_else(|| {
+                                dst_pid.and_then(|pid| {
+                                    app.bridge.scene.get_node(dst_nid)?.port_side(pid)
+                                })
+                            })
+                            .unwrap_or(PortSide::Left);
                     let dst_z = app
                         .bridge
                         .scene

@@ -4,8 +4,8 @@ use crate::theme::{canvas_bg_color, draw_symbol_icon, symbol_icon_accent, to_col
 use egui::{Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect as EguiRect, Sense, Stroke, Vec2};
 use rustflow_collab_protocol::ClientMsg;
 use rustflow_core::{
-    BorderStyle, Edge, EdgeAnimation, EdgeArrowStyle, EdgeId, EdgeKind, Node, NodeId, Point,
-    PortId, PortSide, Rect, ShapeKind,
+    BorderStyle, Edge, EdgeAnchor, EdgeAnimation, EdgeArrowStyle, EdgeId, EdgeKind, Node, NodeId,
+    Point, PortId, PortSide, Rect, ShapeKind,
 };
 use rustflow_renderer::{
     tessellate_cubic_bezier, tessellate_edge_path, tessellate_self_loop,
@@ -200,7 +200,7 @@ pub(super) fn resolve_connect_target(
     world_pt: Point,
     src_nid: NodeId,
     src_pid: PortId,
-) -> Option<(NodeId, Option<PortId>, Point)> {
+) -> Option<(NodeId, Option<PortId>, Option<EdgeAnchor>, Point)> {
     // 1. Exact visible port handle under cursor always wins.
     if let Some((pnid, ppid)) = hit_test_port(app, canvas_rect, screen_pos) {
         if !(pnid == src_nid && ppid == src_pid) {
@@ -210,12 +210,16 @@ pub(super) fn resolve_connect_target(
                 .get_node(pnid)
                 .and_then(|n| n.port_position(ppid))
             {
-                return Some((pnid, Some(ppid), pt));
+                return Some((pnid, Some(ppid), None, pt));
             }
         }
     }
 
-    // 2. Directly hovering/dropping inside a target node snaps to that exact node's closest port.
+    // 2. Directly hovering/dropping on a target node:
+    //    - Near the perimeter → dynamic smooth perimeter anchor anywhere on the border
+    //      (with gentle magnetic snap to center / quarters).
+    //    - Inside the core → Adaptive Auto mode (automatically picks best side & fans out
+    //      multiple edges when symbols move).
     let is_3d = app.camera_3d.is_active();
     let direct_nid = if is_3d {
         render3d::hit_test_node_3d(canvas_rect, app, screen_pos)
@@ -227,18 +231,47 @@ pub(super) fn resolve_connect_target(
             let is_bg = dn.is_section
                 || matches!(dn.shape, ShapeKind::Section | ShapeKind::IsoPlatform);
             if !is_bg {
-                if let Some((pid, pt)) = dn
-                    .ports
-                    .iter()
-                    .map(|p| (p.id, p.world_position(&dn.bounds)))
-                    .min_by(|a, b| {
-                        a.1.distance_to(world_pt)
-                            .total_cmp(&b.1.distance_to(world_pt))
-                    })
-                {
-                    return Some((dst_nid, Some(pid), pt));
+                let srect = rect_to_screen(canvas_rect, app, dn.bounds);
+                let border_band = (srect.width().min(srect.height()) * 0.24).clamp(10.0, 22.0);
+                let inner = srect.shrink(border_band);
+                let in_core = !is_3d && inner.is_positive() && inner.contains(screen_pos);
+                if in_core {
+                    // Adaptive Auto: preview where the adaptive side will land
+                    let src_c = app
+                        .bridge
+                        .scene
+                        .get_node(src_nid)
+                        .map(|sn| sn.bounds.center())
+                        .unwrap_or(world_pt);
+                    let dx = src_c.x - dn.bounds.center().x;
+                    let dy = src_c.y - dn.bounds.center().y;
+                    let hw = (dn.bounds.width * 0.5).max(16.0);
+                    let hh = (dn.bounds.height * 0.5).max(16.0);
+                    let side = if dx.abs() / hw >= dy.abs() / hh {
+                        if dx >= 0.0 { PortSide::Right } else { PortSide::Left }
+                    } else if dy >= 0.0 {
+                        PortSide::Bottom
+                    } else {
+                        PortSide::Top
+                    };
+                    let pt = EdgeAnchor { side, offset: 0.5 }.world_position(&dn.bounds);
+                    return Some((dst_nid, None, None, pt));
+                } else {
+                    let anchor = EdgeAnchor::from_point_on_rect(&dn.bounds, world_pt, true);
+                    let pt = anchor.world_position(&dn.bounds);
+                    // If snapped right to 0.5 center, attach to the matching center port if present
+                    // so straight-alignment & multi-edge fan-out still work automatically.
+                    if (anchor.offset - 0.5).abs() < 1e-3 {
+                        if let Some(port) = dn
+                            .ports
+                            .iter()
+                            .find(|p| p.side == anchor.side && (p.offset - 0.5).abs() < 0.06)
+                        {
+                            return Some((dst_nid, Some(port.id), None, port.world_position(&dn.bounds)));
+                        }
+                    }
+                    return Some((dst_nid, None, Some(anchor), pt));
                 }
-                return Some((dst_nid, None, dn.bounds.center()));
             }
         }
     }
@@ -249,6 +282,7 @@ pub(super) fn resolve_connect_target(
     app.bridge
         .scene
         .resolve_connection_target_from_port(world_pt, snap_r, src_nid, src_pid)
+        .map(|(nid, pid, pt)| (nid, pid, None, pt))
 }
 
 fn hit_test_z_handle_3d(app: &BohatDrawApp, canvas_rect: EguiRect, screen_pos: Pos2) -> Option<(NodeId, f32)> {
@@ -553,17 +587,40 @@ pub(super) fn handle_canvas_input(
     if response.double_clicked() {
         if let Some(pos) = response.interact_pointer_pos() {
             if !is_3d {
-                if let Some(EdgeHandleHit::Waypoint(eid, wp_idx)) =
-                    hit_test_selected_edge_handle(app, canvas_rect, pos)
-                {
-                    app.push_undo();
-                    if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
-                        if wp_idx < e.waypoints.len() {
-                            e.waypoints.remove(wp_idx);
+                if let Some(hit) = hit_test_selected_edge_handle(app, canvas_rect, pos) {
+                    match hit {
+                        EdgeHandleHit::Waypoint(eid, wp_idx) => {
+                            app.push_undo();
+                            if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
+                                if wp_idx < e.waypoints.len() {
+                                    e.waypoints.remove(wp_idx);
+                                }
+                            }
+                            app.broadcast_scene_snapshot();
+                            return;
                         }
+                        EdgeHandleHit::SourceEnd(eid) => {
+                            app.push_undo();
+                            if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
+                                e.source_port = None;
+                                e.source_anchor = None;
+                            }
+                            app.broadcast_scene_snapshot();
+                            app.set_status("Start anchor set to Adaptive Auto");
+                            return;
+                        }
+                        EdgeHandleHit::TargetEnd(eid) => {
+                            app.push_undo();
+                            if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
+                                e.target_port = None;
+                                e.target_anchor = None;
+                            }
+                            app.broadcast_scene_snapshot();
+                            app.set_status("End anchor set to Adaptive Auto");
+                            return;
+                        }
+                        EdgeHandleHit::Midpoint(..) => {}
                     }
-                    app.broadcast_scene_snapshot();
-                    return;
                 }
             }
             let wp = if is_3d {
@@ -621,6 +678,12 @@ pub(super) fn handle_canvas_input(
                 if let Some(hit) = hit_test_selected_edge_handle(app, canvas_rect, start_pos) {
                     app.push_undo();
                     match hit {
+                        EdgeHandleHit::SourceEnd(eid) => {
+                            app.dragging_edge_end = Some((eid, true));
+                        }
+                        EdgeHandleHit::TargetEnd(eid) => {
+                            app.dragging_edge_end = Some((eid, false));
+                        }
                         EdgeHandleHit::Waypoint(eid, wp_idx) => {
                             app.dragging_waypoint = Some((eid, wp_idx));
                         }
@@ -759,6 +822,48 @@ pub(super) fn handle_canvas_input(
         } else if app.panning {
             pan_canvas_delta(app, delta);
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if let Some((eid, is_source)) = app.dragging_edge_end {
+            if let Some(cur_pos) = pointer_pos.or(response.interact_pointer_pos()) {
+                let cur_w = screen_to_world(canvas_rect, app, cur_pos);
+                let hit_nid = app.bridge.scene.hit_test_node(cur_w).filter(|&nid| {
+                    app.bridge.scene.get_node(nid).is_some_and(|n| {
+                        !(n.is_section
+                            || matches!(n.shape, ShapeKind::Section | ShapeKind::IsoPlatform))
+                    })
+                });
+                let cur_end_nid = app.bridge.scene.get_edge(eid).map(|e| {
+                    if is_source { e.source_node } else { e.target_node }
+                });
+                let target_nid = hit_nid.or(cur_end_nid);
+                if let Some(nid) = target_nid {
+                    if let Some(bounds) = app.bridge.scene.get_node(nid).map(|n| n.bounds) {
+                        let srect = rect_to_screen(canvas_rect, app, bounds);
+                        let border_band =
+                            (srect.width().min(srect.height()) * 0.26).clamp(10.0, 22.0);
+                        let inner = srect.shrink(border_band);
+                        let in_core = hit_nid == Some(nid)
+                            && inner.is_positive()
+                            && inner.contains(cur_pos);
+                        let new_anchor = if in_core {
+                            None
+                        } else {
+                            Some(EdgeAnchor::from_point_on_rect(&bounds, cur_w, !modifiers.alt))
+                        };
+                        if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
+                            if is_source {
+                                e.source_node = nid;
+                                e.source_port = None;
+                                e.source_anchor = new_anchor;
+                            } else {
+                                e.target_node = nid;
+                                e.target_port = None;
+                                e.target_anchor = new_anchor;
+                            }
+                        }
+                    }
+                }
+            }
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
         } else if let Some((eid, wp_idx)) = app.dragging_waypoint {
             if let Some(cur_pos) = pointer_pos.or(response.interact_pointer_pos()) {
                 let mut cur_w = screen_to_world(canvas_rect, app, cur_pos);
@@ -1327,6 +1432,7 @@ pub(super) fn handle_canvas_input(
     // Edge auto-pan when dragging nodes, waypoints, connectors, resizing, or marquee near canvas borders.
     let active_content_drag = app.dragging_nodes
         || app.dragging_waypoint.is_some()
+        || app.dragging_edge_end.is_some()
         || app.resizing_node.is_some()
         || app.connecting_from.is_some()
         || app.marquee_screen.is_some();
@@ -1379,7 +1485,7 @@ pub(super) fn handle_canvas_input(
                     } else {
                         screen_to_world(canvas_rect, app, pos)
                     };
-                    if let Some((dst_nid, dst_pid, _)) =
+                    if let Some((dst_nid, dst_pid, dst_anchor, _)) =
                         resolve_connect_target(app, canvas_rect, pos, wp, src_nid, src_pid)
                     {
                         app.push_undo();
@@ -1387,6 +1493,7 @@ pub(super) fn handle_canvas_input(
                         let mut edge = Edge::new_bezier(eid, src_nid, dst_nid);
                         edge.source_port = Some(src_pid);
                         edge.target_port = dst_pid;
+                        edge.target_anchor = dst_anchor;
                         edge.kind = app.default_edge_kind;
                         edge.arrow = app.default_edge_arrow;
                         edge.animation = app.default_edge_animation(edge.stroke);
@@ -1434,6 +1541,10 @@ pub(super) fn handle_canvas_input(
             for nid in ids {
                 app.bridge.scene.auto_attach_to_section(nid);
             }
+            app.broadcast_scene_snapshot();
+        }
+        if app.dragging_edge_end.take().is_some() {
+            app.bridge.scene.rebuild_spatial_index();
             app.broadcast_scene_snapshot();
         }
         if let Some((eid, wp_idx)) = app.dragging_waypoint.take() {
@@ -1524,14 +1635,15 @@ pub(super) fn handle_canvas_input(
                 if let Some((src_nid, src_pid)) = app.connecting_from.take() {
                     app.tap_connecting = false;
                     let target = resolve_connect_target(app, canvas_rect, pos, wp, src_nid, src_pid)
-                        .filter(|(dst_nid, _, _)| *dst_nid != src_nid)
-                        .map(|(dst_nid, dst_pid, _)| (dst_nid, dst_pid));
-                    if let Some((dst_nid, dst_pid)) = target {
+                        .filter(|(dst_nid, _, _, _)| *dst_nid != src_nid)
+                        .map(|(dst_nid, dst_pid, dst_anchor, _)| (dst_nid, dst_pid, dst_anchor));
+                    if let Some((dst_nid, dst_pid, dst_anchor)) = target {
                         app.push_undo();
                         let eid = app.bridge.scene.allocate_id();
                         let mut edge = Edge::new_bezier(eid, src_nid, dst_nid);
                         edge.source_port = Some(src_pid);
                         edge.target_port = dst_pid;
+                        edge.target_anchor = dst_anchor;
                         edge.kind = app.default_edge_kind;
                         edge.arrow = app.default_edge_arrow;
                         edge.animation = app.default_edge_animation(edge.stroke);
@@ -1831,6 +1943,18 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
         } else if let Some(&eid) = app.bridge.selection.selected_edges.first() {
             ui.label("Edge");
             ui.separator();
+            if ui.button("Adaptive Auto Anchors").clicked() {
+                app.push_undo();
+                if let Some(e) = app.bridge.scene.get_edge_mut(eid) {
+                    e.source_port = None;
+                    e.source_anchor = None;
+                    e.target_port = None;
+                    e.target_anchor = None;
+                }
+                app.broadcast_scene_snapshot();
+                app.set_status("Edge anchors set to Adaptive Auto");
+                ui.close_menu();
+            }
             ui.menu_button("Routing", |ui| {
                 for (name, kind) in [
                     ("Bezier", EdgeKind::Bezier),

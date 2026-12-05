@@ -19,7 +19,7 @@ pub use plugin::{
     RadialLayoutPlugin, SemVer,
 };
 pub use scene::{
-    BorderStyle, ColorRgba, Edge, EdgeAnimation, EdgeArrowStyle, EdgeId, EdgeKind,
+    BorderStyle, ColorRgba, Edge, EdgeAnchor, EdgeAnimation, EdgeArrowStyle, EdgeId, EdgeKind,
     EdgeLabelPlacement, EdgeLabelStyle, FolderTreeItem, GroupId, LayerRow, Node, NodeHitEffect,
     NodeId, NodeStatusEffect, NodeStyle, NodeTextPosition, PageId, Port, PortDensity, PortDirection, PortId,
     PortSide,
