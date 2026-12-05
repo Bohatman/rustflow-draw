@@ -741,7 +741,7 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         let mut reset_flow_counter = false;
         let buffered_now = app.linked_flow.counters.get(&nid).copied().unwrap_or(0);
         if let Some(node) = app.bridge.scene.get_node_mut(nid) {
-            inspector_card(ui, "Linked Flow (IN → OUT)", |ui| {
+            inspector_card(ui, "Linked Flow (IN -> OUT)", |ui| {
                 if ui
                     .checkbox(&mut node.flow_rule.enabled, "Enable Linked Flow")
                     .on_hover_text("Opt-in: incoming animated edges feed this node and trigger outgoing edges based on IN/OUT ratio & hit effects")
@@ -752,7 +752,7 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                 if node.flow_rule.enabled {
                     ui.add_space(3.0);
                     ui.horizontal_wrapped(|ui| {
-                        if ui.small_button("10→1 Batch").clicked() {
+                        if ui.small_button("10->1 Batch").clicked() {
                             node.flow_rule.in_count = 10;
                             node.flow_rule.out_count = 1;
                             node.flow_rule.dispatch = rustflow_core::FlowDispatchMode::Broadcast;
@@ -760,7 +760,7 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                             node.flow_rule.out_speed_multiplier = 2.0;
                             flow_changed = true;
                         }
-                        if ui.small_button("1→Many").clicked() {
+                        if ui.small_button("1->Many").clicked() {
                             node.flow_rule.in_count = 1;
                             node.flow_rule.out_count = 1;
                             node.flow_rule.dispatch = rustflow_core::FlowDispatchMode::Broadcast;
@@ -776,7 +776,7 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                             node.flow_rule.out_speed_multiplier = 1.0;
                             flow_changed = true;
                         }
-                        if ui.small_button("1→3 Burst").clicked() {
+                        if ui.small_button("1->3 Burst").clicked() {
                             node.flow_rule.in_count = 1;
                             node.flow_rule.out_count = 3;
                             node.flow_rule.dispatch = rustflow_core::FlowDispatchMode::Broadcast;
@@ -795,7 +795,7 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                     .speed(0.2),
                             )
                             .changed();
-                        ui.label("→ OUT");
+                        ui.label("-> OUT");
                         flow_changed |= ui
                             .add(
                                 egui::DragValue::new(&mut node.flow_rule.out_count)
@@ -834,7 +834,7 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         .on_hover_text("Match outgoing packet speed to the incoming edge speed")
                         .changed();
                     ui.horizontal(|ui| {
-                        ui.label("Out Speed ×");
+                        ui.label("Out Speed x");
                         flow_changed |= ui
                             .add(
                                 egui::Slider::new(&mut node.flow_rule.out_speed_multiplier, 0.2..=4.0)

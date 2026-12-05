@@ -1406,9 +1406,9 @@ pub(super) fn draw_node(
             rustflow_core::FlowDispatchMode::RoundRobin => " RR",
         };
         let badge_text = if rule.in_count > 1 {
-            format!("{}/{} → {}{}", cur, rule.in_count, rule.out_count, dispatch_tag)
+            format!("{}/{} -> {}{}", cur, rule.in_count, rule.out_count, dispatch_tag)
         } else {
-            format!("{} → {}{}", rule.in_count, rule.out_count, dispatch_tag)
+            format!("{} -> {}{}", rule.in_count, rule.out_count, dispatch_tag)
         };
         let galley = painter.layout_no_wrap(
             badge_text,

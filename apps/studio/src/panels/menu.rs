@@ -764,7 +764,7 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                     // Contextual Edge controls (single, multi-edge, or mixed node+edge selection)
                     if !sel_nodes.is_empty() {
                         ui.label(
-                            RichText::new(format!("{}S·{}E", sel_nodes.len(), sel_edges.len()))
+                            RichText::new(format!("{}S / {}E", sel_nodes.len(), sel_edges.len()))
                                 .small()
                                 .color(Color32::from_rgb(100, 116, 139)),
                         );
