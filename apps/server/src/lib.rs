@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod ai;
 pub mod auth;
 pub mod drive;
 
@@ -147,6 +148,7 @@ pub struct AppState {
     pub auth: auth::AuthStore,
     pub admin_emails: Vec<String>,
     pub admin_config: admin::AdminConfigStore,
+    pub ai_tokens: ai::AiTokenStore,
     pub http_requests_total: AtomicU64,
     pub http_errors_5xx: AtomicU64,
     pub ws_connections_total: AtomicU64,
@@ -168,6 +170,7 @@ impl AppState {
             auth: auth::AuthStore::new(),
             admin_emails: admin::admin_emails_from_env(),
             admin_config: admin::AdminConfigStore::for_port(port),
+            ai_tokens: ai::AiTokenStore::for_port(port),
             http_requests_total: AtomicU64::new(0),
             http_errors_5xx: AtomicU64::new(0),
             ws_connections_total: AtomicU64::new(0),
@@ -388,6 +391,19 @@ pub fn build_router_with_state(config: &ServerConfig, state: Arc<AppState>) -> R
         .route("/api/drive/diagrams/{id}", get(drive::drive_load_diagram))
         .route("/api/drive/items/{id}", patch(drive::drive_update_item))
         .route("/api/drive/items/{id}", delete(drive::drive_delete_item))
+        .route("/api/ai/catalog", get(ai::ai_catalog))
+        .route(
+            "/api/ai/tokens",
+            get(ai::ai_list_tokens).post(ai::ai_create_token),
+        )
+        .route("/api/ai/tokens/{id}", delete(ai::ai_revoke_token))
+        .route(
+            "/api/ai/rooms/{room_id}/scene",
+            get(ai::ai_get_scene).delete(ai::ai_clear_scene),
+        )
+        .route("/api/ai/rooms/{room_id}/draw", post(ai::ai_draw_scene))
+        .route("/api/ai/rooms/{room_id}/patch", post(ai::ai_patch_scene))
+        .route("/api/mcp", post(ai::mcp_handler))
         .route("/ws", get(ws_handler))
         .fallback_service(static_service)
         .with_state(Arc::clone(&state))
@@ -2122,5 +2138,148 @@ mod tests {
         assert_eq!(oversized.get().await, AdminAppConfig::default());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn ai_rest_api_mcp_and_live_ws_broadcast() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let state = AppState::new(0);
+        let (api_key, token_info) = state
+            .ai_tokens
+            .create_token("builder@example.com", "Test Agent")
+            .unwrap();
+        assert!(api_key.starts_with("bdr_"));
+
+        let cfg = ServerConfig {
+            host: "127.0.0.1".into(),
+            port: addr.port(),
+            static_dir: std::env::temp_dir(),
+        };
+        let app = build_router_with_state(&cfg, Arc::clone(&state));
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+
+        let http = reqwest::Client::new();
+        let base = format!("http://{addr}");
+
+        // 1. Unauthorized call rejected
+        let r_unauth = http
+            .get(format!("{base}/api/ai/rooms/demo-ai/scene"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_unauth.status(), StatusCode::UNAUTHORIZED);
+
+        // 2. Connect a live WS viewer to room "demo-ai"
+        let ws_url = format!("ws://{addr}/ws?room=demo-ai&name=Viewer");
+        let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+        // Drain initial Welcome + StateSync
+        for _ in 0..2 {
+            let _ = tokio::time::timeout(Duration::from_secs(2), ws.next()).await;
+        }
+
+        // 3. Draw diagram via REST API with Bearer token
+        let draw_res = http
+            .post(format!("{base}/api/ai/rooms/demo-ai/draw"))
+            .bearer_auth(&api_key)
+            .json(&serde_json::json!({
+                "mode": "replace",
+                "auto_layout": true,
+                "nodes": [
+                    { "key": "u", "title": "Client", "shape": "RoundedRect", "icon": "Globe" },
+                    { "key": "api", "title": "API", "shape": "ReactFlowCard", "icon": "AwsApiGateway", "section": "Backend" }
+                ],
+                "edges": [
+                    { "from": "u", "to": "api", "label": "HTTPS", "animation": "Pulse", "hit_effect": "PulseGlow" }
+                ]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(draw_res.status(), StatusCode::OK);
+        let draw_body: serde_json::Value = draw_res.json().await.unwrap();
+        assert_eq!(draw_body["ok"], true);
+        // 2 nodes + 1 auto-created "Backend" section = 3 nodes, 1 edge
+        assert_eq!(draw_body["node_count"], 3);
+        assert_eq!(draw_body["edge_count"], 1);
+
+        // 4. Verify live WS viewer received ServerMsg::Snapshot immediately
+        let ws_msg = tokio::time::timeout(Duration::from_secs(2), ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let text = ws_msg.into_text().unwrap();
+        let parsed_ws: ServerMsg = serde_json::from_str(&text).unwrap();
+        match parsed_ws {
+            ServerMsg::Snapshot { sender_id, scene_json } => {
+                assert_eq!(sender_id, "ai-agent");
+                assert!(scene_json.contains("API"));
+                assert!(scene_json.contains("Backend"));
+            }
+            other => panic!("expected Snapshot, got {other:?}"),
+        }
+
+        // 5. MCP initialize + tools/list + tools/call (read_diagram & clear_diagram)
+        let mcp_init = http
+            .post(format!("{base}/api/mcp"))
+            .bearer_auth(&api_key)
+            .json(&serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mcp_init.status(), StatusCode::OK);
+        let init_json: serde_json::Value = mcp_init.json().await.unwrap();
+        assert_eq!(init_json["result"]["serverInfo"]["name"], "bohat-draw-mcp");
+
+        let mcp_list = http
+            .post(format!("{base}/api/mcp"))
+            .bearer_auth(&api_key)
+            .json(&serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+            .send()
+            .await
+            .unwrap();
+        let list_json: serde_json::Value = mcp_list.json().await.unwrap();
+        assert_eq!(list_json["result"]["tools"].as_array().unwrap().len(), 5);
+
+        let mcp_read = http
+            .post(format!("{base}/api/mcp"))
+            .bearer_auth(&api_key)
+            .json(&serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": { "name": "read_diagram", "arguments": { "room_id": "demo-ai" } }
+            }))
+            .send()
+            .await
+            .unwrap();
+        let read_json: serde_json::Value = mcp_read.json().await.unwrap();
+        assert_eq!(read_json["result"]["isError"], false);
+        assert!(read_json["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("\"node_count\": 3"));
+
+        // 6. Revoke token and confirm it no longer authenticates
+        assert!(state
+            .ai_tokens
+            .revoke_token(&token_info.id, "builder@example.com", false)
+            .unwrap());
+        let r_revoked = http
+            .get(format!("{base}/api/ai/rooms/demo-ai/scene"))
+            .bearer_auth(&api_key)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_revoked.status(), StatusCode::UNAUTHORIZED);
+
+        server_task.abort();
     }
 }

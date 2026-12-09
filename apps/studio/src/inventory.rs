@@ -14,11 +14,35 @@ struct AdminMeResp {
     is_admin: bool,
 }
 
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct AiTokenInfo {
+    pub id: String,
+    pub label: String,
+    pub prefix: String,
+    #[serde(default)]
+    pub created_at: u64,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct AiTokenListResp {
+    #[serde(default)]
+    tokens: Vec<AiTokenInfo>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct AiTokenCreateResp {
+    token: String,
+    info: AiTokenInfo,
+}
+
 #[derive(Debug, Clone)]
 pub enum InventoryEvent {
     AuthLoaded(AuthMeResponse),
     AdminStatusLoaded(bool),
     AppConfigLoaded(AdminAppConfig),
+    AiTokensLoaded(Vec<AiTokenInfo>),
+    AiTokenCreated(String, AiTokenInfo),
+    AiTokenRevoked(String),
     #[allow(dead_code)]
     NativeTokenReceived(String),
     LoggedOut,
@@ -679,6 +703,61 @@ impl InventoryState {
         spawn_http_json("DELETE", url, None, token, ctx, move |res| {
             let ev = match res {
                 Ok(_) => InventoryEvent::Mutated("Moved to Google Drive Trash".to_string()),
+                Err(err) => InventoryEvent::Error(err),
+            };
+            push_event(&events, ev);
+        });
+    }
+
+    pub fn fetch_ai_tokens(&mut self, ctx: egui::Context) {
+        if self.user.is_none() {
+            return;
+        }
+        let url = format!("{}/api/ai/tokens", self.server_base);
+        let token = self.bearer_token.clone();
+        let events = Arc::clone(&self.events);
+        spawn_http_json("GET", url, None, token, ctx, move |res| {
+            let ev = match res {
+                Ok(text) => match serde_json::from_str::<AiTokenListResp>(&text) {
+                    Ok(parsed) => InventoryEvent::AiTokensLoaded(parsed.tokens),
+                    Err(e) => InventoryEvent::Error(format!("Failed to parse AI keys: {e}")),
+                },
+                Err(err) => InventoryEvent::Error(err),
+            };
+            push_event(&events, ev);
+        });
+    }
+
+    pub fn create_ai_token(&mut self, label: String, ctx: egui::Context) {
+        if self.user.is_none() {
+            return;
+        }
+        let url = format!("{}/api/ai/tokens", self.server_base);
+        let body = serde_json::json!({ "label": label }).to_string();
+        let token = self.bearer_token.clone();
+        let events = Arc::clone(&self.events);
+        spawn_http_json("POST", url, Some(body), token, ctx, move |res| {
+            let ev = match res {
+                Ok(text) => match serde_json::from_str::<AiTokenCreateResp>(&text) {
+                    Ok(parsed) => InventoryEvent::AiTokenCreated(parsed.token, parsed.info),
+                    Err(e) => InventoryEvent::Error(format!("Failed to parse new AI key: {e}")),
+                },
+                Err(err) => InventoryEvent::Error(err),
+            };
+            push_event(&events, ev);
+        });
+    }
+
+    pub fn revoke_ai_token(&mut self, id: String, ctx: egui::Context) {
+        if self.user.is_none() {
+            return;
+        }
+        let url = format!("{}/api/ai/tokens/{id}", self.server_base);
+        let token = self.bearer_token.clone();
+        let events = Arc::clone(&self.events);
+        spawn_http_json("DELETE", url, None, token, ctx, move |res| {
+            let ev = match res {
+                Ok(_) => InventoryEvent::AiTokenRevoked(id),
                 Err(err) => InventoryEvent::Error(err),
             };
             push_event(&events, ev);

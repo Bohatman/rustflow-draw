@@ -804,6 +804,164 @@ pub fn render_extra_modals(app: &mut BohatDrawApp, ctx: &egui::Context) {
         app.show_symbol_studio = open && app.show_symbol_studio;
     }
 
+    if app.show_ai_modal {
+        let mut open = app.show_ai_modal;
+        let room_id = if app.collab.connected {
+            app.collab.room_id.clone()
+        } else if !app.collab_room_input.trim().is_empty() {
+            app.collab_room_input.trim().to_string()
+        } else {
+            "ai-room".to_string()
+        };
+        let base_url = app.inventory.server_base.trim_end_matches('/').to_string();
+        let mcp_url = format!("{base_url}/api/mcp");
+        let draw_url = format!("{base_url}/api/ai/rooms/{room_id}/draw");
+        let token_placeholder = app
+            .ai_last_created_token
+            .as_deref()
+            .unwrap_or("<YOUR_AI_API_KEY>");
+
+        let mcp_snippet = format!(
+            "{{\n  \"mcpServers\": {{\n    \"bohat-draw\": {{\n      \"url\": \"{mcp_url}\",\n      \"headers\": {{\n        \"Authorization\": \"Bearer {token_placeholder}\"\n      }}\n    }}\n  }}\n}}"
+        );
+        let curl_snippet = format!(
+            "curl -X POST \"{draw_url}\" \\\n  -H \"Authorization: Bearer {token_placeholder}\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{{\"mode\":\"replace\",\"auto_layout\":true,\"nodes\":[{{\"key\":\"a\",\"title\":\"User\",\"icon\":\"Users\"}},{{\"key\":\"b\",\"title\":\"API Gateway\",\"icon\":\"AwsApiGateway\"}}],\"edges\":[{{\"from\":\"a\",\"to\":\"b\",\"label\":\"HTTPS\",\"animation\":\"Pulse\",\"hit_effect\":\"PulseGlow\"}}]}}'"
+        );
+
+        egui::Window::new("AI Connect (MCP & REST API)")
+            .open(&mut open)
+            .resizable(true)
+            .default_width(560.0)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().max_height(520.0).show(ui, |ui| {
+                    ui.label(
+                        RichText::new("Let Claude, Cursor, Antigravity, ChatGPT, or any AI agent read & draw live into this canvas.")
+                            .size(11.5)
+                            .color(Color32::from_rgb(71, 85, 105)),
+                    );
+                    ui.add_space(6.0);
+
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Live Room ID:").strong());
+                        ui.code(&room_id);
+                        if ui.small_button("Copy Room ID").clicked() {
+                            ctx.copy_text(room_id.clone());
+                            app.set_status(format!("Copied Room ID: {room_id}"));
+                        }
+                        if !app.collab.connected && ui.small_button("Connect Live").clicked() {
+                            let ws_url = crate::platform::default_ws_url(&room_id);
+                            app.collab_room_input = room_id.clone();
+                            app.collab_ws_url = ws_url.clone();
+                            app.collab.connect(&ws_url, &room_id, ctx.clone());
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.separator();
+
+                    ui.label(RichText::new("1. AI API Key").strong());
+                    if app.inventory.user.is_some() {
+                        ui.horizontal(|ui| {
+                            ui.label("Label");
+                            ui.add(egui::TextEdit::singleline(&mut app.ai_key_label).desired_width(170.0));
+                            if ui.button("Generate API Key").clicked() {
+                                app.inventory.create_ai_token(app.ai_key_label.clone(), ctx.clone());
+                            }
+                            if ui.small_button("Refresh").clicked() {
+                                app.inventory.fetch_ai_tokens(ctx.clone());
+                            }
+                        });
+                        if let Some(secret) = app.ai_last_created_token.clone() {
+                            ui.add_space(4.0);
+                            egui::Frame::new()
+                                .fill(Color32::from_rgb(236, 253, 245))
+                                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(16, 185, 129)))
+                                .inner_margin(6.0)
+                                .corner_radius(6.0)
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new("New API Key (copy now — shown once):")
+                                            .small()
+                                            .strong()
+                                            .color(Color32::from_rgb(6, 95, 70)),
+                                    );
+                                    ui.horizontal(|ui| {
+                                        ui.code(&secret);
+                                        if ui.small_button("Copy Key").clicked() {
+                                            ctx.copy_text(secret.clone());
+                                            app.set_status("Copied AI API Key");
+                                        }
+                                    });
+                                });
+                        }
+                        if !app.ai_tokens.is_empty() {
+                            ui.add_space(4.0);
+                            let mut revoke_id: Option<String> = None;
+                            for tok in &app.ai_tokens {
+                                ui.horizontal(|ui| {
+                                    ui.code(&tok.prefix);
+                                    ui.label(&tok.label);
+                                    if ui.small_button("Revoke").clicked() {
+                                        revoke_id = Some(tok.id.clone());
+                                    }
+                                });
+                            }
+                            if let Some(rid) = revoke_id {
+                                app.inventory.revoke_ai_token(rid, ctx.clone());
+                            }
+                        }
+                    } else {
+                        ui.label(
+                            RichText::new("Sign in with Google (top-right) to generate & manage personal AI API keys.")
+                                .small()
+                                .color(Color32::from_rgb(180, 83, 9)),
+                        );
+                    }
+
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("2. MCP Server Config (Claude / Cursor / Antigravity)").strong());
+                        if ui.small_button("Copy MCP JSON").clicked() {
+                            ctx.copy_text(mcp_snippet.clone());
+                            app.set_status("Copied MCP config JSON");
+                        }
+                    });
+                    let mut mcp_ro = mcp_snippet.clone();
+                    ui.add(
+                        egui::TextEdit::multiline(&mut mcp_ro)
+                            .font(egui::TextStyle::Monospace)
+                            .desired_rows(8)
+                            .desired_width(f32::INFINITY)
+                            .interactive(true),
+                    );
+                    ui.label(
+                        RichText::new("Tools: get_diagram_catalog, read_diagram, draw_diagram, patch_diagram, clear_diagram")
+                            .small()
+                            .color(Color32::from_rgb(100, 116, 139)),
+                    );
+
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("3. Direct REST API (curl / OpenClaw / Agents)").strong());
+                        if ui.small_button("Copy curl").clicked() {
+                            ctx.copy_text(curl_snippet.clone());
+                            app.set_status("Copied REST curl example");
+                        }
+                    });
+                    let mut curl_ro = curl_snippet.clone();
+                    ui.add(
+                        egui::TextEdit::multiline(&mut curl_ro)
+                            .font(egui::TextStyle::Monospace)
+                            .desired_rows(5)
+                            .desired_width(f32::INFINITY)
+                            .interactive(true),
+                    );
+                });
+            });
+        app.show_ai_modal = open;
+    }
+
     if app.show_guide_tour {
         let steps: [(&str, &str, &str); 6] = [
             (

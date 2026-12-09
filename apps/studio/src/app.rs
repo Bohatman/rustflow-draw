@@ -226,6 +226,11 @@ pub struct BohatDrawApp {
     pub admin_config_fetched: bool,
     pub admin_global_textures: HashMap<String, egui::TextureHandle>,
     pub show_collab_modal: bool,
+    pub show_ai_modal: bool,
+    pub ai_key_label: String,
+    pub ai_tokens: Vec<crate::inventory::AiTokenInfo>,
+    pub ai_last_created_token: Option<String>,
+    pub ai_tokens_loaded: bool,
     pub show_cmd_palette: bool,
     pub cmd_query: String,
     pub show_shortcuts: bool,
@@ -637,6 +642,11 @@ impl BohatDrawApp {
             admin_config_fetched: false,
             admin_global_textures: HashMap::new(),
             show_collab_modal: false,
+            show_ai_modal: false,
+            ai_key_label: "My AI Agent".to_string(),
+            ai_tokens: Vec::new(),
+            ai_last_created_token: None,
+            ai_tokens_loaded: false,
             show_cmd_palette: false,
             cmd_query: String::new(),
             show_shortcuts: false,
@@ -3016,6 +3026,20 @@ impl BohatDrawApp {
                     let cur_fid = self.inventory.current_folder_id();
                     self.inventory.fetch_folder(cur_fid, ctx.clone());
                     self.set_status(format!("Saved '{display_name}' to Google Drive"));
+                }
+                InventoryEvent::AiTokensLoaded(tokens) => {
+                    self.ai_tokens = tokens;
+                    self.ai_tokens_loaded = true;
+                }
+                InventoryEvent::AiTokenCreated(secret, info) => {
+                    self.ai_last_created_token = Some(secret);
+                    self.ai_tokens.push(info);
+                    self.ai_tokens_loaded = true;
+                    self.set_status("AI API Key created — copy it now!");
+                }
+                InventoryEvent::AiTokenRevoked(id) => {
+                    self.ai_tokens.retain(|t| t.id != id);
+                    self.set_status("AI API Key revoked");
                 }
                 InventoryEvent::Mutated(msg) => {
                     self.inventory.loading = false;

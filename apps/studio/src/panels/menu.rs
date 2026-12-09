@@ -993,6 +993,46 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                     ctx.copy_text(share_url.clone());
                     app.set_status(format!("Copied unique link: {share_url}"));
                 }
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("AI")
+                                .size(11.0)
+                                .strong()
+                                .color(if app.show_ai_modal {
+                                    Color32::WHITE
+                                } else {
+                                    Color32::from_rgb(79, 70, 229)
+                                }),
+                        )
+                        .fill(if app.show_ai_modal {
+                            Color32::from_rgb(79, 70, 229)
+                        } else {
+                            Color32::from_rgb(238, 242, 255)
+                        })
+                        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(165, 180, 252))),
+                    )
+                    .on_hover_text("Connect AI agents (MCP / REST API) to read & draw diagrams live")
+                    .clicked()
+                {
+                    app.show_ai_modal = !app.show_ai_modal;
+                    if app.show_ai_modal {
+                        if !app.collab.connected {
+                            let current = app.collab_room_input.trim().to_string();
+                            let unique = if current.is_empty() || current == "lobby" {
+                                crate::platform::generate_unique_room_id()
+                            } else {
+                                current
+                            };
+                            app.collab_room_input = unique.clone();
+                            app.collab_ws_url = crate::platform::default_ws_url(&unique);
+                            app.collab.connect(&app.collab_ws_url, &unique, ctx.clone());
+                        }
+                        if app.inventory.user.is_some() {
+                            app.inventory.fetch_ai_tokens(ctx.clone());
+                        }
+                    }
+                }
                 if link_resp.secondary_clicked() {
                     app.show_collab_modal = !app.show_collab_modal;
                 }
