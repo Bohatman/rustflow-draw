@@ -417,13 +417,8 @@ pub fn build_router_with_state(config: &ServerConfig, state: Arc<AppState>) -> R
             http_metrics_middleware,
         ))
         .layer(axum::middleware::from_fn(static_cache_headers))
+        .layer(axum::middleware::from_fn(frame_security_headers))
         .layer(CompressionLayer::new())
-        .layer(SetResponseHeaderLayer::overriding(
-            header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static(
-                "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'",
-            ),
-        ))
         .layer(SetResponseHeaderLayer::overriding(
             header::HeaderName::from_static("permissions-policy"),
             HeaderValue::from_static("camera=(), microphone=(), geolocation=(), payment=()"),
@@ -431,10 +426,6 @@ pub fn build_router_with_state(config: &ServerConfig, state: Arc<AppState>) -> R
         .layer(SetResponseHeaderLayer::overriding(
             header::X_CONTENT_TYPE_OPTIONS,
             HeaderValue::from_static("nosniff"),
-        ))
-        .layer(SetResponseHeaderLayer::overriding(
-            header::X_FRAME_OPTIONS,
-            HeaderValue::from_static("SAMEORIGIN"),
         ))
         .layer(SetResponseHeaderLayer::overriding(
             header::REFERRER_POLICY,
@@ -542,6 +533,36 @@ async fn csrf_and_origin_guard(
         }
     }
     next.run(req).await
+}
+
+async fn frame_security_headers(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = req.uri().path();
+    let protect_framing = path == "/admin"
+        || path.starts_with("/admin/")
+        || path.starts_with("/api/auth/");
+    let mut resp = next.run(req).await;
+    if protect_framing {
+        resp.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(
+                "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'",
+            ),
+        );
+        resp.headers_mut()
+            .insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
+    } else {
+        resp.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(
+                "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors *; form-action 'self'",
+            ),
+        );
+        resp.headers_mut().remove(header::X_FRAME_OPTIONS);
+    }
+    resp
 }
 
 async fn http_metrics_middleware(
@@ -1256,9 +1277,26 @@ mod tests {
         assert_eq!(health.status(), StatusCode::OK);
         let hdrs = health.headers();
         assert!(hdrs.contains_key("content-security-policy"));
+        assert!(hdrs
+            .get("content-security-policy")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("frame-ancestors *"));
         assert!(hdrs.contains_key("permissions-policy"));
         assert_eq!(hdrs.get("x-content-type-options").unwrap(), "nosniff");
-        assert_eq!(hdrs.get("x-frame-options").unwrap(), "SAMEORIGIN");
+        assert!(!hdrs.contains_key("x-frame-options"));
+
+        // Admin stays clickjacking-protected
+        let admin_res = client.get(format!("http://{addr}/admin")).send().await.unwrap();
+        assert_eq!(admin_res.headers().get("x-frame-options").unwrap(), "SAMEORIGIN");
+        assert!(admin_res
+            .headers()
+            .get("content-security-policy")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("frame-ancestors 'self'"));
 
         // 4. OAuth callback escapes reflected error parameter
         let cb = client
