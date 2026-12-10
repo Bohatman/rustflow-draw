@@ -822,7 +822,7 @@ pub fn render_extra_modals(app: &mut BohatDrawApp, ctx: &egui::Context) {
             .unwrap_or("<YOUR_AI_API_KEY>");
 
         let mcp_snippet = format!(
-            "{{\n  \"mcpServers\": {{\n    \"bohat-draw\": {{\n      \"url\": \"{mcp_url}\",\n      \"headers\": {{\n        \"Authorization\": \"Bearer {token_placeholder}\"\n      }}\n    }}\n  }}\n}}"
+            "{{\n  \"mcpServers\": {{\n    \"bohat-draw\": {{\n      \"url\": \"{mcp_url}\"\n    }}\n  }}\n}}"
         );
         let curl_snippet = format!(
             "curl -X POST \"{draw_url}\" \\\n  -H \"Authorization: Bearer {token_placeholder}\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{{\"mode\":\"replace\",\"auto_layout\":true,\"nodes\":[{{\"key\":\"a\",\"title\":\"User\",\"icon\":\"Users\"}},{{\"key\":\"b\",\"title\":\"API Gateway\",\"icon\":\"AwsApiGateway\"}}],\"edges\":[{{\"from\":\"a\",\"to\":\"b\",\"label\":\"HTTPS\",\"animation\":\"Pulse\",\"hit_effect\":\"PulseGlow\"}}]}}'"
@@ -920,7 +920,7 @@ pub fn render_extra_modals(app: &mut BohatDrawApp, ctx: &egui::Context) {
                     ui.add_space(8.0);
                     ui.separator();
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("2. MCP Server Config (Claude / Cursor / Antigravity)").strong());
+                        ui.label(RichText::new("2. Public MCP Server (No API Key Needed — Claude / Cursor / Antigravity)").strong());
                         if ui.small_button("Copy MCP JSON").clicked() {
                             ctx.copy_text(mcp_snippet.clone());
                             app.set_status("Copied MCP config JSON");

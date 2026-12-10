@@ -403,7 +403,7 @@ pub fn build_router_with_state(config: &ServerConfig, state: Arc<AppState>) -> R
         )
         .route("/api/ai/rooms/{room_id}/draw", post(ai::ai_draw_scene))
         .route("/api/ai/rooms/{room_id}/patch", post(ai::ai_patch_scene))
-        .route("/api/mcp", post(ai::mcp_handler))
+        .route("/api/mcp", post(ai::mcp_handler).options(ai::mcp_options))
         .route("/ws", get(ws_handler))
         .fallback_service(static_service)
         .with_state(Arc::clone(&state))
@@ -474,6 +474,7 @@ async fn csrf_and_origin_guard(
     let path = req.uri().path();
     let method = req.method();
     let is_mutating_api = path.starts_with("/api/")
+        && path != "/api/mcp"
         && matches!(method, &Method::POST | &Method::PATCH | &Method::DELETE | &Method::PUT);
     let is_ws = path == "/ws";
 
@@ -2226,21 +2227,23 @@ mod tests {
             other => panic!("expected Snapshot, got {other:?}"),
         }
 
-        // 5. MCP initialize + tools/list + tools/call (read_diagram & clear_diagram)
+        // 5. Public MCP initialize + tools/list + tools/call (NO auth header required!)
         let mcp_init = http
             .post(format!("{base}/api/mcp"))
-            .bearer_auth(&api_key)
             .json(&serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" }))
             .send()
             .await
             .unwrap();
         assert_eq!(mcp_init.status(), StatusCode::OK);
+        assert_eq!(
+            mcp_init.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(),
+            "*"
+        );
         let init_json: serde_json::Value = mcp_init.json().await.unwrap();
         assert_eq!(init_json["result"]["serverInfo"]["name"], "bohat-draw-mcp");
 
         let mcp_list = http
             .post(format!("{base}/api/mcp"))
-            .bearer_auth(&api_key)
             .json(&serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
             .send()
             .await
@@ -2250,7 +2253,6 @@ mod tests {
 
         let mcp_read = http
             .post(format!("{base}/api/mcp"))
-            .bearer_auth(&api_key)
             .json(&serde_json::json!({
                 "jsonrpc": "2.0",
                 "id": 3,

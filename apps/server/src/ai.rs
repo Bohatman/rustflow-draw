@@ -1503,58 +1503,54 @@ fn mcp_tools_list() -> Value {
     })
 }
 
+fn mcp_cors_headers() -> HeaderMap {
+    let mut h = HeaderMap::new();
+    h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, header::HeaderValue::from_static("*"));
+    h.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        header::HeaderValue::from_static("POST, OPTIONS"),
+    );
+    h.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        header::HeaderValue::from_static("Content-Type, Authorization, X-API-Key, Mcp-Session-Id"),
+    );
+    h
+}
+
+pub async fn mcp_options() -> impl IntoResponse {
+    (StatusCode::NO_CONTENT, mcp_cors_headers())
+}
+
 pub async fn mcp_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(req): Json<McpRequest>,
 ) -> impl IntoResponse {
-    let caller = match authenticate_ai_caller(&state, &headers).await {
-        Ok(c) => c,
-        Err((code, msg)) => {
-            return (
-                code,
-                Json(json!({
-                    "jsonrpc": "2.0",
-                    "id": req.id.unwrap_or(Value::Null),
-                    "error": { "code": -32001, "message": msg }
-                })),
-            )
-                .into_response();
-        }
-    };
+    let cors = mcp_cors_headers();
+    let caller = authenticate_ai_caller(&state, &headers)
+        .await
+        .unwrap_or_else(|_| "public-mcp".to_string());
 
     if req.method == "notifications/initialized" {
-        return StatusCode::ACCEPTED.into_response();
+        return (StatusCode::ACCEPTED, cors).into_response();
     }
 
     let id = req.id.clone().unwrap_or(Value::Null);
-    match req.method.as_str() {
-        "initialize" => (
-            StatusCode::OK,
-            Json(json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": {
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": { "tools": {} },
-                    "serverInfo": {
-                        "name": "bohat-draw-mcp",
-                        "version": env!("CARGO_PKG_VERSION")
-                    }
+    let body = match req.method.as_str() {
+        "initialize" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": { "tools": {} },
+                "serverInfo": {
+                    "name": "bohat-draw-mcp",
+                    "version": env!("CARGO_PKG_VERSION")
                 }
-            })),
-        )
-            .into_response(),
-        "ping" => (
-            StatusCode::OK,
-            Json(json!({ "jsonrpc": "2.0", "id": id, "result": {} })),
-        )
-            .into_response(),
-        "tools/list" => (
-            StatusCode::OK,
-            Json(json!({ "jsonrpc": "2.0", "id": id, "result": mcp_tools_list() })),
-        )
-            .into_response(),
+            }
+        }),
+        "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+        "tools/list" => json!({ "jsonrpc": "2.0", "id": id, "result": mcp_tools_list() }),
         "tools/call" => {
             let params = req.params.unwrap_or_else(|| json!({}));
             let tool_name = params.get("name").and_then(Value::as_str).unwrap_or("");
@@ -1614,41 +1610,30 @@ pub async fn mcp_handler(
             match tool_result {
                 Ok(val) => {
                     let text = serde_json::to_string_pretty(&val).unwrap_or_else(|_| "{}".to_string());
-                    (
-                        StatusCode::OK,
-                        Json(json!({
-                            "jsonrpc": "2.0",
-                            "id": id,
-                            "result": {
-                                "content": [{ "type": "text", "text": text }],
-                                "isError": false
-                            }
-                        })),
-                    )
-                        .into_response()
-                }
-                Err(err_msg) => (
-                    StatusCode::OK,
-                    Json(json!({
+                    json!({
                         "jsonrpc": "2.0",
                         "id": id,
                         "result": {
-                            "content": [{ "type": "text", "text": err_msg }],
-                            "isError": true
+                            "content": [{ "type": "text", "text": text }],
+                            "isError": false
                         }
-                    })),
-                )
-                    .into_response(),
+                    })
+                }
+                Err(err_msg) => json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "content": [{ "type": "text", "text": err_msg }],
+                        "isError": true
+                    }
+                }),
             }
         }
-        other => (
-            StatusCode::OK,
-            Json(json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": { "code": -32601, "message": format!("Method not found: {other}") }
-            })),
-        )
-            .into_response(),
-    }
+        other => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32601, "message": format!("Method not found: {other}") }
+        }),
+    };
+    (StatusCode::OK, cors, Json(body)).into_response()
 }

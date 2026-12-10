@@ -19,6 +19,7 @@ pub struct AiTokenInfo {
     pub id: String,
     pub label: String,
     pub prefix: String,
+    #[allow(dead_code)]
     #[serde(default)]
     pub created_at: u64,
 }
