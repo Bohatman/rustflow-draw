@@ -1728,6 +1728,85 @@ fn draw_template_labeled_preview(
             arrow(b1.right_center(), b2.left_center());
             arrow(b2.right_center(), b3.left_center());
         }
+        "k8s-production" => {
+            let gw = labeled_box(0.16, 0.50, 0.24, 0.34, if variant_id == "ingress-nginx" { "Ingress" } else { "GW API" }, accent, 1);
+            let pods = labeled_box(0.52, 0.50, 0.28, 0.36, "Pods", blue, pri);
+            let db = labeled_box(0.84, 0.50, 0.22, 0.36, "DB", emerald, ctl);
+            arrow(gw.right_center(), pods.left_center());
+            arrow(pods.right_center(), db.left_center());
+        }
+        "observability-otel" => {
+            let apps = labeled_box(0.14, 0.50, 0.20, 0.34, "Apps", blue, 1);
+            let col = labeled_box(0.44, 0.50, 0.26, 0.36, if variant_id == "elk-stack" { "Logstash" } else { "OTel" }, amber, pri);
+            let dst = labeled_box(0.80, 0.50, 0.28, 0.36, if variant_id == "elk-stack" { "ES+Kib" } else { "Grafana" }, emerald, wrk);
+            arrow(apps.right_center(), col.left_center());
+            arrow(col.right_center(), dst.left_center());
+        }
+        "redis-caching" => {
+            let app = labeled_box(0.15, 0.50, 0.22, 0.34, "App", blue, wrk);
+            let red_box = labeled_box(0.50, 0.28, 0.30, 0.32, "Redis", Color32::from_rgb(220, 38, 38), pri);
+            let db = labeled_box(0.50, 0.74, 0.30, 0.32, "Postgres", emerald, ctl);
+            let snap = labeled_box(0.85, 0.50, 0.20, 0.34, "S3", emerald, 1);
+            arrow(app.right_center(), red_box.left_center());
+            arrow(app.right_center(), db.left_center());
+            arrow(red_box.right_center(), snap.left_center());
+        }
+        "oauth-oidc-auth" => {
+            let cli = labeled_box(0.15, 0.50, 0.20, 0.34, "Client", blue, 1);
+            let idp = labeled_box(0.48, 0.28, 0.28, 0.32, "OIDC", amber, pri);
+            let gw = labeled_box(0.48, 0.74, 0.28, 0.32, if variant_id == "bff-pattern" { "BFF" } else { "API GW" }, accent, ctl);
+            let api = labeled_box(0.84, 0.50, 0.22, 0.34, "API", emerald, wrk);
+            arrow(cli.right_center(), idp.left_center());
+            arrow(cli.right_center(), gw.left_center());
+            arrow(gw.right_center(), api.left_center());
+        }
+        "pattern-cqrs" => {
+            let w = labeled_box(0.16, 0.28, 0.24, 0.32, "Cmd", accent, pri);
+            let r = labeled_box(0.16, 0.74, 0.24, 0.32, "Query", emerald, wrk);
+            let es = labeled_box(0.54, 0.28, 0.30, 0.32, if variant_id == "cqrs-simple" { "WriteDB" } else { "Events" }, purple, ctl);
+            let rdb = labeled_box(0.54, 0.74, 0.30, 0.32, "ReadDB", emerald, 1);
+            let prj = labeled_box(0.86, 0.50, 0.20, 0.36, "Sync", purple, 1);
+            arrow(w.right_center(), es.left_center());
+            arrow(es.right_center(), prj.left_center());
+            arrow(prj.left_center(), rdb.right_center());
+            arrow(r.right_center(), rdb.left_center());
+        }
+        "pattern-saga" => {
+            let ord = labeled_box(0.15, 0.50, 0.22, 0.34, "Order", blue, 1);
+            let mid = labeled_box(0.48, 0.50, 0.28, 0.36, if variant_id == "choreography" { "Kafka" } else { "Saga" }, purple, ctl);
+            let s1 = labeled_box(0.83, 0.28, 0.24, 0.32, "Pay", emerald, pri);
+            let s2 = labeled_box(0.83, 0.74, 0.24, 0.32, "Inv", amber, wrk);
+            arrow(ord.right_center(), mid.left_center());
+            arrow(mid.right_center(), s1.left_center());
+            arrow(mid.right_center(), s2.left_center());
+        }
+        "pattern-outbox-cdc" => {
+            let svc = labeled_box(0.14, 0.50, 0.20, 0.34, "Svc", blue, pri);
+            let db = labeled_box(0.42, 0.50, 0.24, 0.34, "Outbox", emerald, ctl);
+            let cdc = labeled_box(0.68, 0.50, 0.20, 0.34, if variant_id == "polling-relay" { "Relay" } else { "CDC" }, amber, 1);
+            let mq = labeled_box(0.90, 0.50, 0.16, 0.34, "MQ", purple, 1);
+            arrow(svc.right_center(), db.left_center());
+            arrow(db.right_center(), cdc.left_center());
+            arrow(cdc.right_center(), mq.left_center());
+        }
+        "pattern-strangler" => {
+            let cli = labeled_box(0.15, 0.50, 0.20, 0.34, "Client", blue, 1);
+            let fac = labeled_box(0.46, 0.50, 0.26, 0.36, "Facade", amber, 1);
+            let m = labeled_box(0.82, 0.28, 0.26, 0.32, "Modern", emerald, pri);
+            let l = labeled_box(0.82, 0.74, 0.26, 0.32, "Legacy", Color32::from_rgb(100, 116, 139), wrk);
+            arrow(cli.right_center(), fac.left_center());
+            arrow(fac.right_center(), m.left_center());
+            arrow(fac.right_center(), l.left_center());
+        }
+        "pattern-circuit-breaker" => {
+            let rl = labeled_box(0.15, 0.50, 0.22, 0.34, "RateLim", Color32::from_rgb(220, 38, 38), 1);
+            let cb = labeled_box(0.47, 0.50, 0.26, 0.36, "CB", amber, pri);
+            let ok = labeled_box(0.82, 0.28, 0.26, 0.32, "Service", emerald, ctl);
+            let dlq = labeled_box(0.82, 0.74, 0.26, 0.32, "DLQ", Color32::from_rgb(220, 38, 38), wrk);
+            arrow(rl.right_center(), cb.left_center());
+            arrow(cb.right_center(), ok.left_center());
+            arrow(cb.right_center(), dlq.left_center());
+        }
         "ai-rag-pipeline" => {
             let u = labeled_box(0.14, 0.50, 0.20, 0.32, "User", blue, 1);
             let orch = labeled_box(0.44, 0.50, 0.26, 0.36, "Agent", accent, pri);
@@ -1823,7 +1902,7 @@ fn render_templates_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui, inner_w: f32,
         let search_w = (inner_w - clear_w - 4.0).max(80.0);
         ui.add(
             egui::TextEdit::singleline(&mut app.template_search)
-                .hint_text("Filter Kafka, AWS, Red Hat, AI...")
+                .hint_text("Filter Kafka, K8s, CQRS, Saga, OTel...")
                 .desired_width(search_w),
         );
         if has_q && ui.small_button("x").on_hover_text("Clear search").clicked() {
@@ -1839,6 +1918,7 @@ fn render_templates_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui, inner_w: f32,
             (crate::templates::TemplateCategory::All, "All"),
             (crate::templates::TemplateCategory::Streaming, "Kafka"),
             (crate::templates::TemplateCategory::Cloud, "Cloud"),
+            (crate::templates::TemplateCategory::Patterns, "Patterns"),
             (crate::templates::TemplateCategory::AiData, "AI"),
             (crate::templates::TemplateCategory::DevOps, "DevOps"),
         ] {

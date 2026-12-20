@@ -28,6 +28,15 @@ pub fn template_config_labels(template_id: &str) -> (&'static str, &'static str,
         "azure-eventhubs-kafka" => ("Event Hubs", "Partitions", "Consumers"),
         "cloud-microservices" => ("Service Pods", "DB Replicas", "Workers"),
         "ai-rag-pipeline" => ("Orchestrators", "Vector Nodes", "LLM Endpoints"),
+        "k8s-production" => ("App Pods", "Control / DB", "Workers"),
+        "observability-otel" => ("Collectors", "Storage Nodes", "Dashboards"),
+        "redis-caching" => ("Redis Shards", "Sentinels / DB", "App Nodes"),
+        "oauth-oidc-auth" => ("Auth Nodes", "Gateways", "API Services"),
+        "pattern-cqrs" => ("Write Nodes", "Event/DB", "Read Nodes"),
+        "pattern-saga" => ("Services", "Saga / Broker", "Workers"),
+        "pattern-outbox-cdc" => ("App Nodes", "DB / Debezium", "Consumers"),
+        "pattern-strangler" => ("Modern Svcs", "New DB", "Legacy Nodes"),
+        "pattern-circuit-breaker" => ("API Gateways", "Core Services", "Fallbacks"),
         _ => ("CI Runners", "Registry", "K8s Pods"),
     }
 }
@@ -37,6 +46,7 @@ pub enum TemplateCategory {
     All,
     Streaming,
     Cloud,
+    Patterns,
     AiData,
     DevOps,
 }
@@ -47,9 +57,10 @@ impl TemplateCategory {
         match self {
             Self::All => "All",
             Self::Streaming => "Kafka & Streaming",
-            Self::Cloud => "Cloud & Microservices",
+            Self::Cloud => "Cloud & Tech",
+            Self::Patterns => "Design Patterns",
             Self::AiData => "AI & Data",
-            Self::DevOps => "DevOps & CI/CD",
+            Self::DevOps => "DevOps & Obs",
         }
     }
 }
@@ -259,6 +270,212 @@ pub const TEMPLATES: &[DiagramTemplate] = &[
                 short_label: "K8s GitOps",
                 label: "GitHub Actions -> Kubernetes",
                 architecture_note: "Git push triggers CI build, Docker image push, and Kubernetes rollout.",
+            },
+        ],
+    },
+    // --- De Facto Standard Technologies ---
+    DiagramTemplate {
+        id: "k8s-production",
+        short_name: "Kubernetes",
+        name: "Kubernetes Production Cluster",
+        vendor: "CNCF / K8s",
+        category: TemplateCategory::Cloud,
+        icon: SymbolIcon::Kubernetes,
+        accent_rgb: [50, 108, 229],
+        summary: "Production Kubernetes workload routing with Gateway API or classic Ingress, Pods, and Stateful DB.",
+        variants: &[
+            TemplateVariant {
+                id: "gateway-api",
+                short_label: "Gateway API",
+                label: "K8s 1.30+ (Gateway API + HTTPRoute)",
+                architecture_note: "Modern Gateway API controller with HTTPRoute traffic splitting to Deployment Pods & StatefulSet.",
+            },
+            TemplateVariant {
+                id: "ingress-nginx",
+                short_label: "Ingress NGINX",
+                label: "K8s Classic (Ingress + Service)",
+                architecture_note: "Classic Ingress NGINX controller -> ClusterIP Services -> Deployment Pods + PVC Storage.",
+            },
+        ],
+    },
+    DiagramTemplate {
+        id: "observability-otel",
+        short_name: "Observability",
+        name: "Observability (OTel / LGTM / ELK)",
+        vendor: "CNCF / Grafana / Elastic",
+        category: TemplateCategory::DevOps,
+        icon: SymbolIcon::Grafana,
+        accent_rgb: [234, 88, 12],
+        summary: "Unified telemetry pipeline collecting metrics, logs, and distributed traces into dashboards.",
+        variants: &[
+            TemplateVariant {
+                id: "otel-lgtm",
+                short_label: "OTel + LGTM",
+                label: "OpenTelemetry + Grafana LGTM",
+                architecture_note: "OTel Collector fans out Metrics (Prometheus), Logs (Loki), and Traces (Tempo) to Grafana.",
+            },
+            TemplateVariant {
+                id: "elk-stack",
+                short_label: "Elastic ELK",
+                label: "Elastic Stack (Beats + Logstash + ES)",
+                architecture_note: "Filebeat/Metricbeat -> Logstash pipeline -> Elasticsearch Cluster -> Kibana.",
+            },
+        ],
+    },
+    DiagramTemplate {
+        id: "redis-caching",
+        short_name: "Redis HA",
+        name: "Redis Caching & Session Tier",
+        vendor: "Redis",
+        category: TemplateCategory::Cloud,
+        icon: SymbolIcon::Redis,
+        accent_rgb: [220, 38, 38],
+        summary: "Low-latency Cache-Aside / Read-Through tier protecting the primary database.",
+        variants: &[
+            TemplateVariant {
+                id: "redis-cluster",
+                short_label: "Cluster Shards",
+                label: "Redis Cluster (Sharded Multi-Master)",
+                architecture_note: "Hash-slot sharded Redis Cluster with automatic failover in front of Primary/Replica DB.",
+            },
+            TemplateVariant {
+                id: "redis-sentinel",
+                short_label: "Sentinel HA",
+                label: "Redis Sentinel (HA Quorum)",
+                architecture_note: "3-node Sentinel quorum monitoring Redis Primary & Replicas for automatic promotion.",
+            },
+        ],
+    },
+    DiagramTemplate {
+        id: "oauth-oidc-auth",
+        short_name: "OAuth2 / OIDC",
+        name: "OAuth 2.1 / OIDC Zero-Trust Auth",
+        vendor: "IETF / OIDC",
+        category: TemplateCategory::Cloud,
+        icon: SymbolIcon::Lock,
+        accent_rgb: [15, 118, 110],
+        summary: "Industry-standard identity federation with PKCE JWT validation or BFF cookie proxy.",
+        variants: &[
+            TemplateVariant {
+                id: "oidc-pkce",
+                short_label: "PKCE + JWT",
+                label: "OAuth 2.1 + OIDC (PKCE + JWKS)",
+                architecture_note: "Client authenticates via IdP (Keycloak/Auth0); API Gateway validates JWT against JWKS.",
+            },
+            TemplateVariant {
+                id: "bff-pattern",
+                short_label: "BFF Cookie",
+                label: "BFF (Backend-for-Frontend Token Proxy)",
+                architecture_note: "Browser uses HttpOnly session cookie; BFF holds OAuth tokens server-side & calls APIs.",
+            },
+        ],
+    },
+    // --- De Facto Architecture Design Patterns ---
+    DiagramTemplate {
+        id: "pattern-cqrs",
+        short_name: "CQRS + ES",
+        name: "CQRS & Event Sourcing",
+        vendor: "Design Pattern",
+        category: TemplateCategory::Patterns,
+        icon: SymbolIcon::Storage,
+        accent_rgb: [79, 70, 229],
+        summary: "Separate write (Command) and read (Query) models with optional append-only Event Store.",
+        variants: &[
+            TemplateVariant {
+                id: "cqrs-es",
+                short_label: "Event Sourcing",
+                label: "CQRS + Event Store + Projector",
+                architecture_note: "Commands append to Event Store -> Projector builds denormalized Read Views for Queries.",
+            },
+            TemplateVariant {
+                id: "cqrs-simple",
+                short_label: "Read/Write Split",
+                label: "CQRS (Primary Write + Read Replica)",
+                architecture_note: "Command Service writes to Primary DB; async replication feeds optimized Read Replicas.",
+            },
+        ],
+    },
+    DiagramTemplate {
+        id: "pattern-saga",
+        short_name: "Saga Pattern",
+        name: "Saga (Distributed Transactions)",
+        vendor: "Design Pattern",
+        category: TemplateCategory::Patterns,
+        icon: SymbolIcon::Kafka,
+        accent_rgb: [124, 58, 237],
+        summary: "Coordinate multi-service transactions with compensating rollbacks instead of 2PC.",
+        variants: &[
+            TemplateVariant {
+                id: "orchestration",
+                short_label: "Orchestration",
+                label: "Saga Orchestrator (Temporal / Step Fn)",
+                architecture_note: "Central Orchestrator invokes Payment, Inventory, and Shipping with compensating rollbacks.",
+            },
+            TemplateVariant {
+                id: "choreography",
+                short_label: "Choreography",
+                label: "Event-Driven Choreography",
+                architecture_note: "Decentralized services react to domain events on Kafka/Broker and emit compensations.",
+            },
+        ],
+    },
+    DiagramTemplate {
+        id: "pattern-outbox-cdc",
+        short_name: "Outbox + CDC",
+        name: "Transactional Outbox & CDC",
+        vendor: "Design Pattern",
+        category: TemplateCategory::Patterns,
+        icon: SymbolIcon::Postgres,
+        accent_rgb: [16, 185, 129],
+        summary: "Guarantee atomic DB write + event publish without dual-write inconsistencies.",
+        variants: &[
+            TemplateVariant {
+                id: "debezium-cdc",
+                short_label: "Debezium WAL",
+                label: "Outbox Table + Debezium Log-Tailing CDC",
+                architecture_note: "Single ACID tx writes domain + outbox table; Debezium tails DB WAL into Kafka.",
+            },
+            TemplateVariant {
+                id: "polling-relay",
+                short_label: "Polling Relay",
+                label: "Outbox Table + Polling Relay Worker",
+                architecture_note: "Background relay polls unpublished outbox rows and publishes to message broker.",
+            },
+        ],
+    },
+    DiagramTemplate {
+        id: "pattern-strangler",
+        short_name: "Strangler Fig",
+        name: "Strangler Fig (Legacy Migration)",
+        vendor: "Design Pattern",
+        category: TemplateCategory::Patterns,
+        icon: SymbolIcon::LoadBalancer,
+        accent_rgb: [217, 119, 6],
+        summary: "Incrementally migrate a legacy monolith to microservices behind a routing facade.",
+        variants: &[
+            TemplateVariant {
+                id: "api-facade",
+                short_label: "Routing Facade",
+                label: "Strangler Facade (Modern + Legacy Split)",
+                architecture_note: "Routing Facade sends migrated paths to New Services and remaining paths to Legacy Monolith.",
+            },
+        ],
+    },
+    DiagramTemplate {
+        id: "pattern-circuit-breaker",
+        short_name: "Circuit Breaker",
+        name: "Edge Resilience (CB + Rate Limit + DLQ)",
+        vendor: "Design Pattern",
+        category: TemplateCategory::Patterns,
+        icon: SymbolIcon::Firewall,
+        accent_rgb: [220, 38, 38],
+        summary: "Protect downstream services from cascading failures with Rate Limiting, Circuit Breaker, and DLQ.",
+        variants: &[
+            TemplateVariant {
+                id: "resilient-edge",
+                short_label: "CB + RL + DLQ",
+                label: "Rate Limiter -> Circuit Breaker -> Fallback/DLQ",
+                architecture_note: "Trips circuit on failures to serve cached fallback or route failed messages to a DLQ.",
             },
         ],
     },
@@ -740,6 +957,333 @@ pub fn instantiate_template(
             b.edge(orch, kb, "Search", emerald, EdgeArrowStyle::TwoWay);
             b.edge(orch, llm, "Invoke", purple, EdgeArrowStyle::TwoWay);
             b.edge(s3_kb, kb, "Embed", emerald, EdgeArrowStyle::OneWay);
+        }
+        // --- De Facto Standard Technologies ---
+        ("k8s-production", "ingress-nginx") => {
+            let s1 = b.section("1. Edge Traffic", X1, TOP_Y, W1, H2, blue);
+            let users = b.node("External Clients", "HTTPS / DNS", C1, RM2, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Globe), blue, s1);
+
+            let s2 = b.section("2. Kubernetes Cluster (Ingress)", X2, TOP_Y, W2, H2, indigo);
+            let ing = b.node("Ingress NGINX", "TLS + Path Rules", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Nginx), indigo, s2);
+            let svc_a = b.node("Web Deployment", "ClusterIP + Pods", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kubernetes), blue, s2);
+            let svc_b = b.node("API Deployment", "ClusterIP + HPA", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kubernetes), blue, s2);
+            b.set_instances(svc_a, pri);
+            b.set_instances(svc_b, wrk);
+
+            let s3 = b.section("3. Stateful Storage", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let db = b.node("StatefulSet DB", "Primary + PVC", C3_W2, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Postgres), emerald, s3);
+            b.set_instances(db, ctl);
+
+            b.edge(users, ing, "HTTPS", blue, EdgeArrowStyle::OneWay);
+            b.edge(ing, svc_a, "/*", indigo, EdgeArrowStyle::OneWay);
+            b.edge(ing, svc_b, "/api/*", indigo, EdgeArrowStyle::OneWay);
+            b.edge(svc_b, db, "SQL", emerald, EdgeArrowStyle::OneWay);
+        }
+        ("k8s-production", _) => {
+            let s1 = b.section("1. Edge Traffic", X1, TOP_Y, W1, H2, blue);
+            let users = b.node("External Clients", "HTTPS / gRPC", C1, RM2, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Globe), blue, s1);
+
+            let s2 = b.section("2. Kubernetes 1.30+ (Gateway API)", X2, TOP_Y, W2, H2, indigo);
+            let gw = b.node("Gateway Controller", "HTTPRoute / Canary", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::LoadBalancer), indigo, s2);
+            let pods_a = b.node("App Pods v1", "90% Traffic + HPA", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kubernetes), blue, s2);
+            let pods_b = b.node("App Pods v2", "10% Canary", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kubernetes), emerald, s2);
+            b.set_instances(pods_a, pri);
+            b.set_instances(pods_b, wrk);
+
+            let s3 = b.section("3. Data & Config", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let db = b.node("Managed Postgres", "Stateful Data", C3_W2, RM2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Postgres), emerald, s3);
+            b.set_instances(db, ctl);
+
+            b.edge(users, gw, "HTTPS", blue, EdgeArrowStyle::OneWay);
+            b.edge(gw, pods_a, "90% Route", indigo, EdgeArrowStyle::OneWay);
+            b.edge(gw, pods_b, "10% Canary", emerald, EdgeArrowStyle::OneWay);
+            b.edge(pods_a, db, "SQL", emerald, EdgeArrowStyle::OneWay);
+            b.edge(pods_b, db, "SQL", emerald, EdgeArrowStyle::OneWay);
+        }
+        ("observability-otel", "elk-stack") => {
+            let s1 = b.section("1. Shippers", X1, TOP_Y, W1, H2, blue);
+            let apps = b.node("App Hosts", "Filebeat / Metricbeat", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
+
+            let s2 = b.section("2. Elastic Pipeline", X2, TOP_Y, W2, H2, amber);
+            let ls = b.node("Logstash", "Parse & Enrich", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::ServerNode), amber, s2);
+            let es = b.node("Elasticsearch", "Inverted Index", C2B, RM2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Elasticsearch), indigo, s2);
+            b.set_instances(ls, pri);
+            b.set_instances(es, ctl);
+
+            let s3 = b.section("3. Visualization", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let kib = b.node("Kibana", "Logs & Alerts", C3_W2, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), emerald, s3);
+            b.set_instances(kib, wrk);
+
+            b.edge(apps, ls, "Beats", blue, EdgeArrowStyle::OneWay);
+            b.edge(ls, es, "Bulk Index", amber, EdgeArrowStyle::OneWay);
+            b.edge(es, kib, "Query", emerald, EdgeArrowStyle::TwoWay);
+        }
+        ("observability-otel", _) => {
+            let s1 = b.section("1. Instrumented Apps", X1, TOP_Y, W1, H3, blue);
+            let apps = b.node("Services (OTel SDK)", "Metrics/Logs/Traces", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
+
+            let s2 = b.section("2. OpenTelemetry + LGTM Storage", X2, TOP_Y, W2, H3, amber);
+            let col = b.node("OTel Collector", "OTLP Receiver/Batch", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::ServerNode), amber, s2);
+            let prom = b.node("Prometheus / Mimir", "Metrics TSDB", C2B, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Prometheus), red, s2);
+            let loki = b.node("Grafana Loki", "Log Aggregation", C2B, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), indigo, s2);
+            let tempo = b.node("Grafana Tempo", "Distributed Traces", C2B, R2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), purple, s2);
+            b.set_instances(col, pri);
+            b.set_instances(prom, ctl);
+
+            let s3 = b.section("3. Dashboards & Alerts", X3_AFTER_W2, TOP_Y, W1, H3, emerald);
+            let graf = b.node("Grafana", "Unified SLO Views", C3_W2, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Grafana), amber, s3);
+            b.set_instances(graf, wrk);
+
+            b.edge(apps, col, "OTLP gRPC", blue, EdgeArrowStyle::OneWay);
+            b.edge(col, prom, "Metrics", red, EdgeArrowStyle::OneWay);
+            b.edge(col, loki, "Logs", indigo, EdgeArrowStyle::OneWay);
+            b.edge(col, tempo, "Traces", purple, EdgeArrowStyle::OneWay);
+            b.edge(prom, graf, "PromQL", red, EdgeArrowStyle::OneWay);
+            b.edge(loki, graf, "LogQL", indigo, EdgeArrowStyle::OneWay);
+            b.edge(tempo, graf, "TraceQL", purple, EdgeArrowStyle::OneWay);
+        }
+        ("redis-caching", "redis-sentinel") => {
+            let s1 = b.section("1. Application Tier", X1, TOP_Y, W1, H2, blue);
+            let app = b.node("App Services", "Cache-Aside Client", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
+            b.set_instances(app, wrk);
+
+            let s2 = b.section("2. Redis Sentinel HA", X2, TOP_Y, W2, H2, red);
+            let sent = b.node("Redis Sentinel", "Failover Quorum", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Monitor), amber, s2);
+            let r_pri = b.node("Redis Primary", "Read / Write", C2A, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Redis), red, s2);
+            let r_rep = b.node("Redis Replicas", "Async Replication", C2B, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Redis), red, s2);
+            b.set_instances(sent, ctl);
+            b.set_instances(r_rep, pri);
+
+            let s3 = b.section("3. System of Record", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let db = b.node("PostgreSQL", "Primary DB", C3_W2, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Postgres), emerald, s3);
+
+            b.edge(app, r_pri, "GET / SET", red, EdgeArrowStyle::TwoWay);
+            b.edge(sent, r_pri, "Monitor", amber, EdgeArrowStyle::TwoWay);
+            b.edge(r_pri, r_rep, "Replicate", red, EdgeArrowStyle::OneWay);
+            b.edge(r_rep, db, "Cache Miss", emerald, EdgeArrowStyle::OneWay);
+        }
+        ("redis-caching", _) => {
+            let s1 = b.section("1. Application Tier", X1, TOP_Y, W1, H2, blue);
+            let app = b.node("App Services", "Cache-Aside Client", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
+            b.set_instances(app, wrk);
+
+            let s2 = b.section("2. Redis Cluster (Sharded)", X2, TOP_Y, W1, H2, red);
+            let r_cl = b.node("Redis Shards", "16384 Hash Slots", C2A, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Redis), red, s2);
+            let db = b.node("PostgreSQL", "Primary + Replicas", C2A, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Postgres), emerald, s2);
+            b.set_instances(r_cl, pri);
+            b.set_instances(db, ctl);
+
+            let s3 = b.section("3. Persistence & Backup", X3_AFTER_W1, TOP_Y, W1, H2, emerald);
+            let snap = b.node("Object Storage", "RDB / AOF Backups", C3_W1, RM2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::AwsS3), emerald, s3);
+
+            b.edge(app, r_cl, "Hit (<1ms)", red, EdgeArrowStyle::TwoWay);
+            b.edge(app, db, "Miss Fallback", emerald, EdgeArrowStyle::TwoWay);
+            b.edge(r_cl, snap, "RDB Snapshot", slate, EdgeArrowStyle::OneWay);
+            b.edge(db, snap, "WAL Backup", emerald, EdgeArrowStyle::OneWay);
+        }
+        ("oauth-oidc-auth", "bff-pattern") => {
+            let s1 = b.section("1. Browser Client", X1, TOP_Y, W1, H2, blue);
+            let spa = b.node("Web SPA", "HttpOnly Cookie", C1, RM2, NW, NH, ShapeKind::BrowserWindow, Some(SymbolIcon::Browser), blue, s1);
+
+            let s2 = b.section("2. BFF & Identity Provider", X2, TOP_Y, W2, H2, indigo);
+            let bff = b.node("BFF Auth Proxy", "Session + Token Vault", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Lock), indigo, s2);
+            let idp = b.node("OIDC IdP", "Keycloak / Auth0", C2B, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Key), amber, s2);
+            let redis = b.node("Session Store", "Encrypted Tokens", C2B, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Redis), red, s2);
+            b.set_instances(bff, ctl);
+            b.set_instances(idp, pri);
+
+            let s3 = b.section("3. Internal APIs", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let api = b.node("Resource APIs", "Bearer JWT", C3_W2, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            b.set_instances(api, wrk);
+
+            b.edge(spa, bff, "Cookie HTTPS", blue, EdgeArrowStyle::TwoWay);
+            b.edge(bff, idp, "OAuth Code", amber, EdgeArrowStyle::TwoWay);
+            b.edge(bff, redis, "Session", red, EdgeArrowStyle::TwoWay);
+            b.edge(idp, api, "JWKS Keys", slate, EdgeArrowStyle::OneWay);
+        }
+        ("oauth-oidc-auth", _) => {
+            let s1 = b.section("1. Client App", X1, TOP_Y, W1, H2, blue);
+            let cli = b.node("Web / Mobile App", "OAuth 2.1 + PKCE", C1, RM2, NW, NH, ShapeKind::MobileScreen, Some(SymbolIcon::MobileApp), blue, s1);
+
+            let s2 = b.section("2. Identity & Edge Gateway", X2, TOP_Y, W1, H2, indigo);
+            let idp = b.node("Auth Server (IdP)", "OIDC + JWT Issuer", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Key), amber, s2);
+            let gw = b.node("API Gateway", "JWT + JWKS Verify", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Lock), indigo, s2);
+            b.set_instances(idp, pri);
+            b.set_instances(gw, ctl);
+
+            let s3 = b.section("3. Protected Resources", X3_AFTER_W1, TOP_Y, W1, H2, emerald);
+            let api = b.node("Microservices", "Scoped Claims", C3_W1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            b.set_instances(api, wrk);
+
+            b.edge(cli, idp, "Login + PKCE", amber, EdgeArrowStyle::TwoWay);
+            b.edge(cli, gw, "Bearer JWT", blue, EdgeArrowStyle::OneWay);
+            b.edge(idp, gw, "JWKS PubKey", slate, EdgeArrowStyle::OneWay);
+            b.edge(gw, api, "Verified Req", emerald, EdgeArrowStyle::OneWay);
+        }
+        // --- De Facto Architecture Design Patterns ---
+        ("pattern-cqrs", "cqrs-simple") => {
+            let s1 = b.section("1. API Entry", X1, TOP_Y, W1, H2, blue);
+            let cmd_api = b.node("Command API", "POST / PUT / DEL", C1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Api), indigo, s1);
+            let qry_api = b.node("Query API", "GET (Fast Reads)", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Api), emerald, s1);
+
+            let s2 = b.section("2. Command & Query Services", X2, TOP_Y, W1, H2, indigo);
+            let wr_svc = b.node("Write Service", "Domain Validation", C2A, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), indigo, s2);
+            let rd_svc = b.node("Read Service", "Denormalized DTOs", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s2);
+            b.set_instances(wr_svc, pri);
+            b.set_instances(rd_svc, wrk);
+
+            let s3 = b.section("3. Split Data Stores", X3_AFTER_W1, TOP_Y, W1, H2, emerald);
+            let wr_db = b.node("Primary Write DB", "Normalized ACID", C3_W1, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Postgres), indigo, s3);
+            let rd_db = b.node("Read Replicas", "Indexed Views", C3_W1, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Postgres), emerald, s3);
+            b.set_instances(rd_db, ctl);
+
+            b.edge(cmd_api, wr_svc, "Command", indigo, EdgeArrowStyle::OneWay);
+            b.edge(qry_api, rd_svc, "Query", emerald, EdgeArrowStyle::OneWay);
+            b.edge(wr_svc, wr_db, "Write", indigo, EdgeArrowStyle::OneWay);
+            b.edge(wr_db, rd_db, "Async Sync", purple, EdgeArrowStyle::OneWay);
+            b.edge(rd_svc, rd_db, "Read", emerald, EdgeArrowStyle::TwoWay);
+        }
+        ("pattern-cqrs", _) => {
+            let s1 = b.section("1. Write & Read APIs", X1, TOP_Y, W1, H2, blue);
+            let cmd = b.node("Command Handler", "Validate & Emit", C1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), indigo, s1);
+            let qry = b.node("Query Service", "Fast Read API", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s1);
+            b.set_instances(cmd, pri);
+            b.set_instances(qry, wrk);
+
+            let s2 = b.section("2. Event Store & Read Store", X2, TOP_Y, W1, H2, purple);
+            let es = b.node("Event Store", "Append-Only Log", C2A, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), purple, s2);
+            let rd_db = b.node("Read View DB", "Materialized Views", C2A, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Postgres), emerald, s2);
+            b.set_instances(es, ctl);
+
+            let s3 = b.section("3. Async Projection", X3_AFTER_W1, TOP_Y, W1, H2, emerald);
+            let proj = b.node("Event Projector", "Build Read Models", C3_W1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), purple, s3);
+            b.set_instances(proj, wrk);
+
+            b.edge(cmd, es, "Append Event", indigo, EdgeArrowStyle::OneWay);
+            b.edge(es, proj, "Publish", purple, EdgeArrowStyle::OneWay);
+            b.edge(proj, rd_db, "Update View", emerald, EdgeArrowStyle::OneWay);
+            b.edge(qry, rd_db, "Query View", emerald, EdgeArrowStyle::TwoWay);
+        }
+        ("pattern-saga", "choreography") => {
+            let s1 = b.section("1. Initiator", X1, TOP_Y, W1, H2, blue);
+            let ord = b.node("Order Service", "Create Pending Order", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
+            b.set_instances(ord, pri);
+
+            let s2 = b.section("2. Event Backbone", X2, TOP_Y, W1, H2, purple);
+            let bus = b.node("Event Bus (Kafka)", "Domain + Compensate", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), purple, s2);
+            b.set_instances(bus, ctl);
+
+            let s3 = b.section("3. Participating Services", X3_AFTER_W1, TOP_Y, W1, H2, emerald);
+            let pay = b.node("Payment Service", "Charge / Refund", C3_W1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            let inv = b.node("Inventory Service", "Reserve / Release", C3_W1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), amber, s3);
+            b.set_instances(pay, wrk);
+            b.set_instances(inv, wrk);
+
+            b.edge(ord, bus, "OrderCreated", blue, EdgeArrowStyle::TwoWay);
+            b.edge(bus, pay, "Pay / Refund", emerald, EdgeArrowStyle::TwoWay);
+            b.edge(bus, inv, "Reserve / Undo", amber, EdgeArrowStyle::TwoWay);
+        }
+        ("pattern-saga", _) => {
+            let s1 = b.section("1. Entry Service", X1, TOP_Y, W1, H3, blue);
+            let ord = b.node("Order API", "Start Checkout Saga", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Api), blue, s1);
+
+            let s2 = b.section("2. Saga Coordinator", X2, TOP_Y, W1, H3, purple);
+            let orch = b.node("Saga Orchestrator", "Temporal / Step Fn", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), purple, s2);
+            b.set_instances(orch, ctl);
+
+            let s3 = b.section("3. Step & Compensate Workers", X3_AFTER_W1, TOP_Y, W1, H3, emerald);
+            let pay = b.node("1. Payment", "Charge / Refund", C3_W1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            let inv = b.node("2. Inventory", "Reserve / Release", C3_W1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), amber, s3);
+            let shp = b.node("3. Shipping", "Dispatch / Cancel", C3_W1, R2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s3);
+            b.set_instances(pay, pri);
+            b.set_instances(inv, wrk);
+            b.set_instances(shp, wrk);
+
+            b.edge(ord, orch, "Start Saga", blue, EdgeArrowStyle::TwoWay);
+            b.edge(orch, pay, "Step 1", emerald, EdgeArrowStyle::TwoWay);
+            b.edge(orch, inv, "Step 2", amber, EdgeArrowStyle::TwoWay);
+            b.edge(orch, shp, "Step 3", blue, EdgeArrowStyle::TwoWay);
+        }
+        ("pattern-outbox-cdc", "polling-relay") => {
+            let s1 = b.section("1. Producer Service", X1, TOP_Y, W1, H2, blue);
+            let svc = b.node("Order Service", "Single ACID Tx", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
+            b.set_instances(svc, pri);
+
+            let s2 = b.section("2. Database + Polling Relay", X2, TOP_Y, W2, H2, emerald);
+            let db = b.node("DB + Outbox Table", "Orders + Outbox", C2A, RM2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Postgres), emerald, s2);
+            let relay = b.node("Relay Worker", "Poll & Mark Sent", C2B, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), amber, s2);
+            b.set_instances(db, ctl);
+            b.set_instances(relay, wrk);
+
+            let s3 = b.section("3. Broker & Consumers", X3_AFTER_W2, TOP_Y, W1, H2, purple);
+            let mq = b.node("Message Broker", "Kafka / RabbitMQ", C3_W2, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), purple, s3);
+            let cons = b.node("Consumers", "Idempotent Handler", C3_W2, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            b.set_instances(cons, wrk);
+
+            b.edge(svc, db, "1 ACID Tx", blue, EdgeArrowStyle::OneWay);
+            b.edge(db, relay, "Poll Unsent", amber, EdgeArrowStyle::OneWay);
+            b.edge(relay, mq, "Publish", purple, EdgeArrowStyle::OneWay);
+            b.edge(mq, cons, "Consume", emerald, EdgeArrowStyle::OneWay);
+        }
+        ("pattern-outbox-cdc", _) => {
+            let s1 = b.section("1. Producer Service", X1, TOP_Y, W1, H2, blue);
+            let svc = b.node("Domain Service", "Single ACID Tx", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
+            b.set_instances(svc, pri);
+
+            let s2 = b.section("2. ACID DB & Log-Tailing CDC", X2, TOP_Y, W2, H2, emerald);
+            let db = b.node("Postgres + Outbox", "Domain + Outbox WAL", C2A, RM2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Postgres), emerald, s2);
+            let deb = b.node("Debezium CDC", "Tail DB WAL Stream", C2B, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::ServerNode), amber, s2);
+            b.set_instances(db, ctl);
+
+            let s3 = b.section("3. Event Bus & Consumers", X3_AFTER_W2, TOP_Y, W1, H2, purple);
+            let kafka = b.node("Apache Kafka", "Outbox Topic", C3_W2, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), purple, s3);
+            let cons = b.node("Downstream Svcs", "Idempotent Inbox", C3_W2, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            b.set_instances(cons, wrk);
+
+            b.edge(svc, db, "1 ACID Tx", blue, EdgeArrowStyle::OneWay);
+            b.edge(db, deb, "WAL Stream", amber, EdgeArrowStyle::OneWay);
+            b.edge(deb, kafka, "Publish Event", purple, EdgeArrowStyle::OneWay);
+            b.edge(kafka, cons, "Consume", emerald, EdgeArrowStyle::OneWay);
+        }
+        ("pattern-strangler", _) => {
+            let s1 = b.section("1. Clients", X1, TOP_Y, W1, H2, blue);
+            let cli = b.node("Web / API Clients", "Unchanged Endpoints", C1, RM2, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Users), blue, s1);
+
+            let s2 = b.section("2. Strangler Facade & Services", X2, TOP_Y, W2, H2, amber);
+            let fac = b.node("Strangler Facade", "Path / Feature Router", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::LoadBalancer), amber, s2);
+            let mod_svc = b.node("Modern Service", "Migrated Domain", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s2);
+            let leg_svc = b.node("Legacy Monolith", "Remaining Routes", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::ServerNode), slate, s2);
+            b.set_instances(mod_svc, pri);
+            b.set_instances(leg_svc, wrk);
+
+            let s3 = b.section("3. Split Databases", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let new_db = b.node("Modern DB", "Owned Schema", C3_W2, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Postgres), emerald, s3);
+            let old_db = b.node("Legacy DB", "Phasing Out", C3_W2, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), slate, s3);
+            b.set_instances(new_db, ctl);
+
+            b.edge(cli, fac, "HTTPS", blue, EdgeArrowStyle::OneWay);
+            b.edge(fac, mod_svc, "New Routes", emerald, EdgeArrowStyle::OneWay);
+            b.edge(fac, leg_svc, "Legacy Routes", slate, EdgeArrowStyle::OneWay);
+            b.edge(mod_svc, new_db, "SQL", emerald, EdgeArrowStyle::OneWay);
+            b.edge(leg_svc, old_db, "SQL", slate, EdgeArrowStyle::OneWay);
+        }
+        ("pattern-circuit-breaker", _) => {
+            let s1 = b.section("1. Edge Protection", X1, TOP_Y, W1, H2, red);
+            let rl = b.node("WAF / Rate Limiter", "Token Bucket Quota", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Firewall), red, s1);
+
+            let s2 = b.section("2. Resilient Gateway", X2, TOP_Y, W1, H2, amber);
+            let cb = b.node("Circuit Breaker", "Closed/Open/Half", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::LoadBalancer), amber, s2);
+            b.set_instances(cb, pri);
+
+            let s3 = b.section("3. Primary & Fallback", X3_AFTER_W1, TOP_Y, W1, H2, emerald);
+            let core = b.node("Core Service", "Retry + Backoff", C3_W1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            let dlq = b.node("Fallback / DLQ", "Cache + Dead Letter", C3_W1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::MessageQueue), red, s3);
+            b.set_instances(core, ctl);
+            b.set_instances(dlq, wrk);
+
+            b.edge(rl, cb, "Allowed Req", red, EdgeArrowStyle::OneWay);
+            b.edge(cb, core, "Healthy Call", emerald, EdgeArrowStyle::TwoWay);
+            b.edge(cb, dlq, "Open Circuit", red, EdgeArrowStyle::OneWay);
         }
         _ => {
             // CI/CD & GitOps (3 aligned single-row Tier Sections)
