@@ -279,6 +279,20 @@ pub enum SymbolIcon {
     Prometheus,
     Elasticsearch,
     RabbitMq,
+    ZooKeeper,
+    Confluent,
+    OpenShift,
+    OpenTelemetry,
+    Logstash,
+    Kibana,
+    Debezium,
+    ApacheSpark,
+    Snowflake,
+    Airflow,
+    Dbt,
+    Istio,
+    GraphQl,
+    Keycloak,
     Jira,
     Slack,
     Figma,
@@ -349,6 +363,7 @@ impl SymbolIcon {
             | SymbolIcon::Cache
             | SymbolIcon::Storage
             | SymbolIcon::Elasticsearch
+            | SymbolIcon::Snowflake
             | SymbolIcon::MsSqlServer => SymbolShape::Cylinder,
 
             // Servers, Compute, Containers, Brokers -> Square (2D) / Server Rack Tower (3D)
@@ -467,6 +482,10 @@ impl SymbolIcon {
             | SymbolIcon::AwsXRay
             | SymbolIcon::Grafana
             | SymbolIcon::Prometheus
+            | SymbolIcon::OpenTelemetry
+            | SymbolIcon::Kibana
+            | SymbolIcon::ApacheSpark
+            | SymbolIcon::Dbt
             | SymbolIcon::AzureMonitor
             | SymbolIcon::MsPowerBi
             | SymbolIcon::MsCopilot => SymbolShape::Diamond,

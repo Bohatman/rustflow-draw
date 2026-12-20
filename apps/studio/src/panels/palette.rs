@@ -1807,6 +1807,120 @@ fn draw_template_labeled_preview(
             arrow(cb.right_center(), ok.left_center());
             arrow(cb.right_center(), dlq.left_center());
         }
+        "lakehouse-medallion" => {
+            let b1 = labeled_box(0.15, 0.50, 0.22, 0.34, "Bronze", amber, pri);
+            let b2 = labeled_box(0.49, 0.50, 0.24, 0.34, "Silver", blue, ctl);
+            let b3 = labeled_box(0.84, 0.50, 0.24, 0.34, "Gold/BI", emerald, wrk);
+            arrow(b1.right_center(), b2.left_center());
+            arrow(b2.right_center(), b3.left_center());
+        }
+        "modern-data-stack" => {
+            let b1 = labeled_box(0.15, 0.50, 0.22, 0.34, if variant_id == "airflow-etl" { "Airflow" } else { "ELT" }, blue, pri);
+            let b2 = labeled_box(0.50, 0.50, 0.28, 0.36, "WH+dbt", accent, ctl);
+            let b3 = labeled_box(0.85, 0.50, 0.22, 0.34, "BI/ML", emerald, wrk);
+            arrow(b1.right_center(), b2.left_center());
+            arrow(b2.right_center(), b3.left_center());
+        }
+        "multi-region-dr" => {
+            let dns = labeled_box(0.15, 0.50, 0.20, 0.34, "DNS", blue, 1);
+            let r1 = labeled_box(0.48, 0.28, 0.26, 0.32, "Reg A", emerald, pri);
+            let r2 = labeled_box(0.48, 0.74, 0.26, 0.32, "Reg B", amber, wrk);
+            let db = labeled_box(0.84, 0.50, 0.24, 0.36, "DB", emerald, ctl);
+            arrow(dns.right_center(), r1.left_center());
+            arrow(dns.right_center(), r2.left_center());
+            arrow(r1.right_center(), db.left_center());
+            arrow(r2.right_center(), db.left_center());
+        }
+        "aws-serverless" => {
+            let gw = labeled_box(0.15, 0.50, 0.22, 0.34, "APIGW", amber, 1);
+            let fn_b = labeled_box(0.49, 0.50, 0.26, 0.36, "Lambda", amber, pri);
+            let db = labeled_box(0.84, 0.50, 0.24, 0.34, "DDB", emerald, ctl);
+            arrow(gw.right_center(), fn_b.left_center());
+            arrow(fn_b.right_center(), db.left_center());
+        }
+        "service-mesh" => {
+            let ig = labeled_box(0.15, 0.50, 0.20, 0.34, "Ingress", blue, 1);
+            let s1 = labeled_box(0.48, 0.50, 0.26, 0.36, "EnvoyA", accent, pri);
+            let s2 = labeled_box(0.83, 0.50, 0.26, 0.36, "EnvoyB", emerald, pri);
+            arrow(ig.right_center(), s1.left_center());
+            arrow(s1.right_center(), s2.left_center());
+        }
+        "graphql-federation" => {
+            let rt = labeled_box(0.18, 0.50, 0.26, 0.36, "Router", purple, pri);
+            let s1 = labeled_box(0.68, 0.26, 0.34, 0.30, "Users SG", blue, ctl);
+            let s2 = labeled_box(0.68, 0.74, 0.34, 0.30, "Orders SG", emerald, ctl);
+            arrow(rt.right_center(), s1.left_center());
+            arrow(rt.right_center(), s2.left_center());
+        }
+        "rabbitmq-amqp" => {
+            let ex = labeled_box(0.18, 0.50, 0.26, 0.36, "Exch", amber, pri);
+            let q1 = labeled_box(0.54, 0.28, 0.24, 0.30, "Queue", emerald, ctl);
+            let q2 = labeled_box(0.54, 0.74, 0.24, 0.30, if variant_id == "fanout-pubsub" { "Queue2" } else { "DLQ" }, Color32::from_rgb(220, 38, 38), 1);
+            let w = labeled_box(0.86, 0.50, 0.20, 0.34, "Work", blue, wrk);
+            arrow(ex.right_center(), q1.left_center());
+            arrow(ex.right_center(), q2.left_center());
+            arrow(q1.right_center(), w.left_center());
+        }
+        "webhook-delivery" => {
+            let a = labeled_box(0.15, 0.50, 0.20, 0.34, "API", blue, pri);
+            let w = labeled_box(0.48, 0.50, 0.26, 0.34, "Worker", accent, wrk);
+            let t = labeled_box(0.84, 0.28, 0.24, 0.30, "200 OK", emerald, 1);
+            let d = labeled_box(0.84, 0.74, 0.24, 0.30, "DLQ", Color32::from_rgb(220, 38, 38), 1);
+            arrow(a.right_center(), w.left_center());
+            arrow(w.right_center(), t.left_center());
+            arrow(w.right_center(), d.left_center());
+        }
+        "db-sharding" => {
+            let r = labeled_box(0.18, 0.50, 0.26, 0.36, if variant_id == "read-replicas" { "Primary" } else { "Router" }, accent, 1);
+            let s1 = labeled_box(0.72, 0.26, 0.36, 0.30, "Shard 1", emerald, ctl);
+            let s2 = labeled_box(0.72, 0.74, 0.36, 0.30, "Shard 2", emerald, ctl);
+            arrow(r.right_center(), s1.left_center());
+            arrow(r.right_center(), s2.left_center());
+        }
+        "deployment-strategy" => {
+            let lb = labeled_box(0.17, 0.50, 0.24, 0.36, "LB", blue, 1);
+            let b1 = labeled_box(0.68, 0.26, 0.36, 0.30, if variant_id == "canary-rollout" { "90% Stb" } else { "Blue" }, blue, pri);
+            let b2 = labeled_box(0.68, 0.74, 0.36, 0.30, if variant_id == "canary-rollout" { "10% Can" } else { "Green" }, emerald, wrk);
+            arrow(lb.right_center(), b1.left_center());
+            arrow(lb.right_center(), b2.left_center());
+        }
+        "net-vpc-subnets" => {
+            let p1 = labeled_box(0.15, 0.50, 0.22, 0.34, if variant_id == "hub-spoke-tgw" { "DMZ" } else { "Public" }, amber, 1);
+            let p2 = labeled_box(0.50, 0.50, 0.26, 0.36, if variant_id == "hub-spoke-tgw" { "TGW" } else { "Private" }, blue, pri);
+            let p3 = labeled_box(0.85, 0.50, 0.22, 0.34, if variant_id == "hub-spoke-tgw" { "Spokes" } else { "Isol DB" }, emerald, wrk);
+            arrow(p1.right_center(), p2.left_center());
+            arrow(p2.right_center(), p3.left_center());
+        }
+        "net-hybrid-vpn" => {
+            let dc = labeled_box(0.15, 0.50, 0.22, 0.34, if variant_id == "zero-trust-ztna" { "User" } else { "OnPrem" }, blue, 1);
+            let tn = labeled_box(0.50, 0.50, 0.28, 0.36, if variant_id == "zero-trust-ztna" { "ZTNA" } else { "DX+VPN" }, accent, pri);
+            let cl = labeled_box(0.85, 0.50, 0.22, 0.34, "VPC", emerald, wrk);
+            arrow(dc.right_center(), tn.left_center());
+            arrow(tn.right_center(), cl.left_center());
+        }
+        "net-dmz-waf" => {
+            let w = labeled_box(0.14, 0.50, 0.20, 0.34, "WAF", Color32::from_rgb(220, 38, 38), pri);
+            let d = labeled_box(0.44, 0.50, 0.24, 0.34, "DMZ", amber, 1);
+            let f = labeled_box(0.70, 0.50, 0.18, 0.34, "FW", Color32::from_rgb(220, 38, 38), ctl);
+            let c = labeled_box(0.91, 0.50, 0.16, 0.34, "LAN", emerald, 1);
+            arrow(w.right_center(), d.left_center());
+            arrow(d.right_center(), f.left_center());
+            arrow(f.right_center(), c.left_center());
+        }
+        "net-cdn-lb" => {
+            let b1 = labeled_box(0.15, 0.50, 0.22, 0.34, "DNS/CDN", blue, pri);
+            let b2 = labeled_box(0.50, 0.50, 0.24, 0.34, "L7 LB", accent, ctl);
+            let b3 = labeled_box(0.85, 0.50, 0.22, 0.34, "Origin", emerald, wrk);
+            arrow(b1.right_center(), b2.left_center());
+            arrow(b2.right_center(), b3.left_center());
+        }
+        "sysdesign-high-scale" => {
+            let c1 = labeled_box(0.16, 0.50, 0.24, 0.34, if variant_id == "social-feed" { "APIGW" } else { "WS GW" }, purple, pri);
+            let c2 = labeled_box(0.51, 0.50, 0.26, 0.36, "Redis", Color32::from_rgb(220, 38, 38), ctl);
+            let c3 = labeled_box(0.85, 0.50, 0.22, 0.34, "Store", emerald, wrk);
+            arrow(c1.right_center(), c2.left_center());
+            arrow(c2.right_center(), c3.left_center());
+        }
         "ai-rag-pipeline" => {
             let u = labeled_box(0.14, 0.50, 0.20, 0.32, "User", blue, 1);
             let orch = labeled_box(0.44, 0.50, 0.26, 0.36, "Agent", accent, pri);
@@ -1902,7 +2016,7 @@ fn render_templates_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui, inner_w: f32,
         let search_w = (inner_w - clear_w - 4.0).max(80.0);
         ui.add(
             egui::TextEdit::singleline(&mut app.template_search)
-                .hint_text("Filter Kafka, K8s, CQRS, Saga, OTel...")
+                .hint_text("Filter Kafka, VPC, VPN, K8s, CQRS, Saga...")
                 .desired_width(search_w),
         );
         if has_q && ui.small_button("x").on_hover_text("Clear search").clicked() {
@@ -1918,8 +2032,9 @@ fn render_templates_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui, inner_w: f32,
             (crate::templates::TemplateCategory::All, "All"),
             (crate::templates::TemplateCategory::Streaming, "Kafka"),
             (crate::templates::TemplateCategory::Cloud, "Cloud"),
+            (crate::templates::TemplateCategory::Network, "Network"),
             (crate::templates::TemplateCategory::Patterns, "Patterns"),
-            (crate::templates::TemplateCategory::AiData, "AI"),
+            (crate::templates::TemplateCategory::AiData, "AI/Data"),
             (crate::templates::TemplateCategory::DevOps, "DevOps"),
         ] {
             let count = crate::templates::TEMPLATES

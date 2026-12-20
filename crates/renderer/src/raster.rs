@@ -3094,6 +3094,122 @@ impl HeadlessFramebuffer {
                 self.draw_thick_line_aa(Point::new(cx - u * 0.50, cy - u * 0.20), Point::new(cx - u * 0.50, cy - u * 0.74), white, sw);
                 self.draw_thick_line_aa(Point::new(cx - u * 0.14, cy - u * 0.20), Point::new(cx - u * 0.14, cy - u * 0.74), white, sw);
             }
+            SymbolIcon::ZooKeeper => {
+                let pts = [
+                    Point::new(cx, cy - u * 0.68),
+                    Point::new(cx - u * 0.66, cy + u * 0.50),
+                    Point::new(cx + u * 0.66, cy + u * 0.50),
+                    Point::new(cx, cy - u * 0.68),
+                ];
+                self.draw_polyline_aa(&pts, white, thin);
+                for p in &pts[..3] {
+                    self.fill_circle_aa(p.x.round() as i32, p.y.round() as i32, (u * 0.22).round().max(2.0) as i32, white);
+                }
+            }
+            SymbolIcon::Confluent => {
+                stroke_circle(self, cx, cy, u * 0.66, sw);
+                stroke_circle(self, cx, cy, u * 0.30, thin);
+            }
+            SymbolIcon::OpenShift => {
+                stroke_circle(self, cx, cy, u * 0.74, sw);
+                stroke_circle(self, cx, cy, u * 0.38, thin);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.78, cy - u * 0.24), Point::new(cx + u * 0.78, cy + u * 0.24), white, sw);
+            }
+            SymbolIcon::OpenTelemetry => {
+                self.draw_thick_line_aa(Point::new(cx - u * 0.62, cy + u * 0.44), Point::new(cx + u * 0.52, cy - u * 0.56), white, sw);
+                stroke_circle(self, cx - u * 0.48, cy + u * 0.36, u * 0.28, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.12, cy + u * 0.54), Point::new(cx + u * 0.66, cy + u * 0.54), white, thin);
+            }
+            SymbolIcon::Logstash => {
+                stroke_rect(self, cx - u * 0.54, cy - u * 0.72, u * 0.46, u * 1.40, 1.5, sw);
+                stroke_rect(self, cx + u * 0.06, cy + u * 0.12, u * 0.62, u * 0.56, 1.5, sw);
+            }
+            SymbolIcon::Kibana => {
+                self.draw_thick_line_aa(Point::new(cx - u * 0.46, cy - u * 0.72), Point::new(cx - u * 0.46, cy + u * 0.72), white, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.56, cy - u * 0.72), Point::new(cx - u * 0.46, cy + u * 0.20), white, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.08, cy - u * 0.08), Point::new(cx + u * 0.56, cy + u * 0.72), white, sw);
+            }
+            SymbolIcon::Debezium => {
+                stroke_circle(self, cx - u * 0.24, cy, u * 0.52, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.16, cy), Point::new(cx + u * 0.74, cy), white, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.48, cy - u * 0.28), Point::new(cx + u * 0.74, cy), white, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.48, cy + u * 0.28), Point::new(cx + u * 0.74, cy), white, sw);
+            }
+            SymbolIcon::ApacheSpark => {
+                let mut pts = Vec::with_capacity(11);
+                for i in 0..=10 {
+                    let ang = -std::f32::consts::FRAC_PI_2 + (i % 10) as f32 * std::f32::consts::TAU / 10.0;
+                    let r = if i % 2 == 0 { u * 0.80 } else { u * 0.34 };
+                    pts.push(Point::new(cx + ang.cos() * r, cy + ang.sin() * r));
+                }
+                self.draw_polyline_aa(&pts, white, sw);
+            }
+            SymbolIcon::Snowflake => {
+                for i in 0..3 {
+                    let a = i as f32 * std::f32::consts::FRAC_PI_3;
+                    let dx = a.cos() * u * 0.78;
+                    let dy = a.sin() * u * 0.78;
+                    self.draw_thick_line_aa(Point::new(cx - dx, cy - dy), Point::new(cx + dx, cy + dy), white, sw);
+                }
+                stroke_circle(self, cx, cy, u * 0.28, thin);
+            }
+            SymbolIcon::Airflow => {
+                for i in 0..4 {
+                    let a = i as f32 * std::f32::consts::FRAC_PI_2;
+                    let tip = Point::new(cx + a.cos() * u * 0.76, cy + a.sin() * u * 0.76);
+                    let wing = Point::new(cx + (a + 0.55).cos() * u * 0.46, cy + (a + 0.55).sin() * u * 0.46);
+                    self.draw_polyline_aa(&[Point::new(cx, cy), tip, wing, Point::new(cx, cy)], white, thin);
+                }
+            }
+            SymbolIcon::Dbt => {
+                let pts = [
+                    Point::new(cx - u * 0.64, cy - u * 0.56),
+                    Point::new(cx + u * 0.64, cy + u * 0.56),
+                    Point::new(cx + u * 0.64, cy - u * 0.56),
+                    Point::new(cx - u * 0.64, cy + u * 0.56),
+                    Point::new(cx - u * 0.64, cy - u * 0.56),
+                ];
+                self.draw_polyline_aa(&pts, white, sw);
+            }
+            SymbolIcon::Istio => {
+                let s1 = [
+                    Point::new(cx - u * 0.10, cy - u * 0.76),
+                    Point::new(cx - u * 0.10, cy + u * 0.36),
+                    Point::new(cx - u * 0.64, cy + u * 0.36),
+                    Point::new(cx - u * 0.10, cy - u * 0.76),
+                ];
+                let s2 = [
+                    Point::new(cx + u * 0.08, cy - u * 0.52),
+                    Point::new(cx + u * 0.64, cy + u * 0.36),
+                    Point::new(cx + u * 0.08, cy + u * 0.36),
+                    Point::new(cx + u * 0.08, cy - u * 0.52),
+                ];
+                self.draw_polyline_aa(&s1, white, thin);
+                self.draw_polyline_aa(&s2, white, thin);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.68, cy + u * 0.60), Point::new(cx + u * 0.68, cy + u * 0.60), white, sw);
+            }
+            SymbolIcon::GraphQl => {
+                let mut hex = Vec::with_capacity(7);
+                for i in 0..=6 {
+                    let a = -std::f32::consts::FRAC_PI_2 + (i % 6) as f32 * std::f32::consts::FRAC_PI_3;
+                    hex.push(Point::new(cx + a.cos() * u * 0.72, cy + a.sin() * u * 0.72));
+                }
+                self.draw_polyline_aa(&hex, white, thin);
+                self.draw_polyline_aa(&[hex[0], hex[2], hex[4], hex[0]], white, thin);
+            }
+            SymbolIcon::Keycloak => {
+                let sh = [
+                    Point::new(cx, cy - u * 0.76),
+                    Point::new(cx + u * 0.64, cy - u * 0.38),
+                    Point::new(cx + u * 0.52, cy + u * 0.34),
+                    Point::new(cx, cy + u * 0.76),
+                    Point::new(cx - u * 0.52, cy + u * 0.34),
+                    Point::new(cx - u * 0.64, cy - u * 0.38),
+                    Point::new(cx, cy - u * 0.76),
+                ];
+                self.draw_polyline_aa(&sh, white, sw);
+                self.fill_circle_aa(cx.round() as i32, (cy - u * 0.10).round() as i32, (u * 0.18).round().max(2.0) as i32, white);
+            }
             SymbolIcon::Jira => {
                 for off in [-0.22, 0.22] {
                     let p0 = Point::new(cx - u * 0.42 + u * off, cy - u * 0.12 - u * off);
@@ -3405,6 +3521,20 @@ fn raster_icon_accent(icon: rustflow_core::SymbolIcon) -> [u8; 4] {
         SymbolIcon::Prometheus => [230, 82, 44, 255],
         SymbolIcon::Elasticsearch => [0, 191, 179, 255],
         SymbolIcon::RabbitMq => [255, 102, 0, 255],
+        SymbolIcon::ZooKeeper => [180, 83, 9, 255],
+        SymbolIcon::Confluent => [23, 51, 97, 255],
+        SymbolIcon::OpenShift => [204, 0, 0, 255],
+        SymbolIcon::OpenTelemetry => [66, 92, 199, 255],
+        SymbolIcon::Logstash => [0, 191, 179, 255],
+        SymbolIcon::Kibana => [240, 78, 152, 255],
+        SymbolIcon::Debezium => [76, 175, 80, 255],
+        SymbolIcon::ApacheSpark => [226, 90, 28, 255],
+        SymbolIcon::Snowflake => [41, 181, 232, 255],
+        SymbolIcon::Airflow => [1, 124, 238, 255],
+        SymbolIcon::Dbt => [255, 105, 75, 255],
+        SymbolIcon::Istio => [70, 107, 176, 255],
+        SymbolIcon::GraphQl => [225, 0, 152, 255],
+        SymbolIcon::Keycloak => [0, 138, 170, 255],
         SymbolIcon::Jira => [0, 82, 204, 255],
         SymbolIcon::Slack => [74, 21, 75, 255],
         SymbolIcon::Figma => [162, 89, 255, 255],

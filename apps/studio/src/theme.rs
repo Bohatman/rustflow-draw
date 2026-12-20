@@ -1410,6 +1410,20 @@ pub fn symbol_icon_accent(icon: SymbolIcon) -> Color32 {
         SymbolIcon::Prometheus => Color32::from_rgb(230, 82, 44),
         SymbolIcon::Elasticsearch => Color32::from_rgb(0, 191, 179),
         SymbolIcon::RabbitMq => Color32::from_rgb(255, 102, 0),
+        SymbolIcon::ZooKeeper => Color32::from_rgb(180, 83, 9),
+        SymbolIcon::Confluent => Color32::from_rgb(23, 51, 97),
+        SymbolIcon::OpenShift => Color32::from_rgb(204, 0, 0),
+        SymbolIcon::OpenTelemetry => Color32::from_rgb(66, 92, 199),
+        SymbolIcon::Logstash => Color32::from_rgb(0, 191, 179),
+        SymbolIcon::Kibana => Color32::from_rgb(240, 78, 152),
+        SymbolIcon::Debezium => Color32::from_rgb(76, 175, 80),
+        SymbolIcon::ApacheSpark => Color32::from_rgb(226, 90, 28),
+        SymbolIcon::Snowflake => Color32::from_rgb(41, 181, 232),
+        SymbolIcon::Airflow => Color32::from_rgb(1, 124, 238),
+        SymbolIcon::Dbt => Color32::from_rgb(255, 105, 75),
+        SymbolIcon::Istio => Color32::from_rgb(70, 107, 176),
+        SymbolIcon::GraphQl => Color32::from_rgb(225, 0, 152),
+        SymbolIcon::Keycloak => Color32::from_rgb(0, 138, 170),
         SymbolIcon::Jira => Color32::from_rgb(0, 82, 204),
         SymbolIcon::Slack => Color32::from_rgb(74, 21, 75),
         SymbolIcon::Figma => Color32::from_rgb(162, 89, 255),
@@ -2174,6 +2188,150 @@ pub fn draw_symbol_icon_glyph(painter: &Painter, rect: Rect, icon: SymbolIcon) {
             painter.line_segment([Pos2::new(body.min.x + u * 0.20, body.min.y), Pos2::new(body.min.x + u * 0.20, c.y - u * 0.74)], st);
             painter.line_segment([Pos2::new(body.min.x + u * 0.56, body.min.y), Pos2::new(body.min.x + u * 0.56, c.y - u * 0.74)], st);
             painter.circle_filled(Pos2::new(body.max.x - u * 0.30, body.center().y), (u * 0.14).max(1.6), white);
+        }
+        SymbolIcon::ZooKeeper => {
+            // 3-node quorum triangle with center leader dot
+            let p0 = Pos2::new(c.x, c.y - u * 0.68);
+            let p1 = Pos2::new(c.x - u * 0.66, c.y + u * 0.50);
+            let p2 = Pos2::new(c.x + u * 0.66, c.y + u * 0.50);
+            painter.add(egui::Shape::closed_line(vec![p0, p1, p2], thin));
+            for p in [p0, p1, p2] {
+                painter.circle_filled(p, (u * 0.22).max(2.0), white);
+            }
+            painter.circle_stroke(c + Vec2::new(0.0, u * 0.10), u * 0.24, thin);
+        }
+        SymbolIcon::Confluent => {
+            // Concentric C-arc + 3 streaming orbital nodes
+            painter.circle_stroke(c, u * 0.66, st);
+            painter.circle_stroke(c, u * 0.30, thin);
+            for (dx, dy) in [(0.66, 0.0), (-0.46, -0.46), (-0.46, 0.46)] {
+                painter.circle_filled(Pos2::new(c.x + u * dx, c.y + u * dy), (u * 0.16).max(1.8), white);
+            }
+        }
+        SymbolIcon::OpenShift => {
+            // OpenShift split ring emblem
+            painter.circle_stroke(c, u * 0.74, st);
+            painter.circle_stroke(c, u * 0.38, thin);
+            painter.line_segment([Pos2::new(c.x - u * 0.80, c.y - u * 0.24), Pos2::new(c.x + u * 0.80, c.y + u * 0.24)], st);
+        }
+        SymbolIcon::OpenTelemetry => {
+            // OTel telescope / 3-signal collector prism
+            painter.line_segment([Pos2::new(c.x - u * 0.62, c.y + u * 0.44), Pos2::new(c.x + u * 0.52, c.y - u * 0.56)], st);
+            painter.circle_stroke(Pos2::new(c.x - u * 0.48, c.y + u * 0.36), u * 0.28, st);
+            painter.circle_filled(Pos2::new(c.x + u * 0.52, c.y - u * 0.56), (u * 0.18).max(1.8), white);
+            painter.line_segment([Pos2::new(c.x + u * 0.12, c.y + u * 0.54), Pos2::new(c.x + u * 0.66, c.y + u * 0.54)], thin);
+        }
+        SymbolIcon::Logstash => {
+            // L-shaped ingest funnel + horizontal output bar
+            let l = vec![
+                Pos2::new(c.x - u * 0.54, c.y - u * 0.72),
+                Pos2::new(c.x - u * 0.08, c.y - u * 0.72),
+                Pos2::new(c.x - u * 0.08, c.y + u * 0.68),
+                Pos2::new(c.x - u * 0.54, c.y + u * 0.24),
+            ];
+            painter.add(egui::Shape::closed_line(l, st));
+            let bar = Rect::from_min_max(Pos2::new(c.x + u * 0.06, c.y + u * 0.12), Pos2::new(c.x + u * 0.68, c.y + u * 0.68));
+            painter.rect_stroke(bar, 1.5, st, egui::StrokeKind::Inside);
+        }
+        SymbolIcon::Kibana => {
+            // Kibana K-wedge + lower arc slice
+            painter.line_segment([Pos2::new(c.x - u * 0.46, c.y - u * 0.72), Pos2::new(c.x - u * 0.46, c.y + u * 0.72)], st);
+            painter.line_segment([Pos2::new(c.x - u * 0.46, c.y - u * 0.72), Pos2::new(c.x + u * 0.56, c.y - u * 0.72)], st);
+            painter.line_segment([Pos2::new(c.x + u * 0.56, c.y - u * 0.72), Pos2::new(c.x - u * 0.46, c.y + u * 0.20)], st);
+            painter.line_segment([Pos2::new(c.x - u * 0.08, c.y - u * 0.08), Pos2::new(c.x + u * 0.56, c.y + u * 0.72)], st);
+            painter.line_segment([Pos2::new(c.x - u * 0.46, c.y + u * 0.72), Pos2::new(c.x + u * 0.56, c.y + u * 0.72)], thin);
+        }
+        SymbolIcon::Debezium => {
+            // CDC database log-tailing arrow
+            painter.circle_stroke(Pos2::new(c.x - u * 0.24, c.y), u * 0.52, st);
+            painter.line_segment([Pos2::new(c.x + u * 0.16, c.y), Pos2::new(c.x + u * 0.74, c.y)], st);
+            painter.line_segment([Pos2::new(c.x + u * 0.48, c.y - u * 0.28), Pos2::new(c.x + u * 0.74, c.y)], st);
+            painter.line_segment([Pos2::new(c.x + u * 0.48, c.y + u * 0.28), Pos2::new(c.x + u * 0.74, c.y)], st);
+            painter.circle_filled(Pos2::new(c.x - u * 0.24, c.y), (u * 0.18).max(1.8), white);
+        }
+        SymbolIcon::ApacheSpark => {
+            // 5-point Spark star emblem
+            let mut pts = Vec::with_capacity(10);
+            for i in 0..10 {
+                let ang = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::TAU / 10.0;
+                let r = if i % 2 == 0 { u * 0.80 } else { u * 0.34 };
+                pts.push(Pos2::new(c.x + ang.cos() * r, c.y + ang.sin() * r));
+            }
+            painter.add(egui::Shape::closed_line(pts, st));
+        }
+        SymbolIcon::Snowflake => {
+            // 6-axis crystal snowflake
+            for i in 0..3 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_3;
+                let dx = a.cos() * u * 0.78;
+                let dy = a.sin() * u * 0.78;
+                painter.line_segment([Pos2::new(c.x - dx, c.y - dy), Pos2::new(c.x + dx, c.y + dy)], st);
+            }
+            painter.circle_stroke(c, u * 0.28, thin);
+        }
+        SymbolIcon::Airflow => {
+            // 4-blade pinwheel DAG emblem
+            for i in 0..4 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_2;
+                let tip = Pos2::new(c.x + a.cos() * u * 0.76, c.y + a.sin() * u * 0.76);
+                let wing = Pos2::new(c.x + (a + 0.55).cos() * u * 0.46, c.y + (a + 0.55).sin() * u * 0.46);
+                painter.add(egui::Shape::closed_line(vec![c, tip, wing], thin));
+            }
+            painter.circle_filled(c, (u * 0.16).max(1.8), white);
+        }
+        SymbolIcon::Dbt => {
+            // dbt 4-node bowtie/diamond transform mark
+            let pts = vec![
+                Pos2::new(c.x - u * 0.64, c.y - u * 0.56),
+                Pos2::new(c.x + u * 0.64, c.y + u * 0.56),
+                Pos2::new(c.x + u * 0.64, c.y - u * 0.56),
+                Pos2::new(c.x - u * 0.64, c.y + u * 0.56),
+            ];
+            painter.add(egui::Shape::closed_line(pts, st));
+            painter.circle_filled(c, (u * 0.16).max(1.8), white);
+        }
+        SymbolIcon::Istio => {
+            // Istio twin sailboat sails + hull
+            let left_sail = vec![
+                Pos2::new(c.x - u * 0.10, c.y - u * 0.76),
+                Pos2::new(c.x - u * 0.10, c.y + u * 0.36),
+                Pos2::new(c.x - u * 0.64, c.y + u * 0.36),
+            ];
+            let right_sail = vec![
+                Pos2::new(c.x + u * 0.08, c.y - u * 0.52),
+                Pos2::new(c.x + u * 0.64, c.y + u * 0.36),
+                Pos2::new(c.x + u * 0.08, c.y + u * 0.36),
+            ];
+            painter.add(egui::Shape::closed_line(left_sail, thin));
+            painter.add(egui::Shape::closed_line(right_sail, thin));
+            painter.line_segment([Pos2::new(c.x - u * 0.68, c.y + u * 0.60), Pos2::new(c.x + u * 0.68, c.y + u * 0.60)], st);
+        }
+        SymbolIcon::GraphQl => {
+            // GraphQL hexagon + inscribed triangle + 6 vertex dots
+            let mut hex = Vec::with_capacity(6);
+            for i in 0..6 {
+                let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::FRAC_PI_3;
+                hex.push(Pos2::new(c.x + a.cos() * u * 0.72, c.y + a.sin() * u * 0.72));
+            }
+            painter.add(egui::Shape::closed_line(hex.clone(), thin));
+            painter.add(egui::Shape::closed_line(vec![hex[0], hex[2], hex[4]], thin));
+            for p in &hex {
+                painter.circle_filled(*p, (u * 0.14).max(1.6), white);
+            }
+        }
+        SymbolIcon::Keycloak => {
+            // Identity shield + keyhole mark
+            let sh = vec![
+                Pos2::new(c.x, c.y - u * 0.76),
+                Pos2::new(c.x + u * 0.64, c.y - u * 0.38),
+                Pos2::new(c.x + u * 0.52, c.y + u * 0.34),
+                Pos2::new(c.x, c.y + u * 0.76),
+                Pos2::new(c.x - u * 0.52, c.y + u * 0.34),
+                Pos2::new(c.x - u * 0.64, c.y - u * 0.38),
+            ];
+            painter.add(egui::Shape::closed_line(sh, st));
+            painter.circle_filled(Pos2::new(c.x, c.y - u * 0.10), (u * 0.18).max(1.8), white);
+            painter.line_segment([Pos2::new(c.x, c.y + u * 0.06), Pos2::new(c.x, c.y + u * 0.40)], st);
         }
         SymbolIcon::Jira => {
             // Stacked upward-right chevrons
