@@ -497,6 +497,7 @@ pub enum ShapeKind {
     Actor,
     Document,
     Note,
+    TextBox,
     Callout,
     Queue,
     Server,
@@ -858,6 +859,16 @@ impl Node {
                 FolderTreeItem { label: "canvas.rs".into(), depth: 1, is_folder: false, expanded: false },
                 FolderTreeItem { label: "Cargo.toml".into(), depth: 0, is_folder: false, expanded: false },
             ];
+        } else if matches!(shape, ShapeKind::TextBox) {
+            node.style.fill = ColorRgba::new(1.0, 1.0, 1.0, 0.0);
+            node.style.border_style = BorderStyle::None;
+            node.style.stroke_width = 1.5;
+            node.style.corner_radius = 6.0;
+            node.style.shadow_blur = 0.0;
+            node.style.shadow_elevation = 0.0;
+            node.text_style.font_size = 15.0;
+            node.text_style.font_weight = 500;
+            node.text_style.position = NodeTextPosition::Center;
         } else if matches!(shape, ShapeKind::Collapsible) {
             node.body = "Click header chevron to collapse or expand details.".into();
         }

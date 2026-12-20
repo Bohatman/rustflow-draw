@@ -630,6 +630,42 @@ pub(super) fn handle_canvas_input(
                 app.start_edge_inline_edit(eid);
                 return;
             }
+            let spawn_textbox_in_section = hit_nid.and_then(|nid| {
+                let n = app.bridge.scene.get_node(nid)?;
+                let is_sec = n.is_section || matches!(n.shape, ShapeKind::Section | ShapeKind::IsoPlatform);
+                if is_sec && wp.y > n.bounds.y + 32.0 {
+                    Some(nid)
+                } else {
+                    None
+                }
+            });
+            if hit_nid.is_none() || spawn_textbox_in_section.is_some() {
+                app.push_undo();
+                let nid = app.bridge.scene.allocate_id();
+                let mut tb = Node::new_shape(
+                    nid,
+                    "Text",
+                    Rect::new(wp.x - 80.0, wp.y - 22.0, 160.0, 44.0),
+                    ShapeKind::TextBox,
+                );
+                if let Some(sec_id) = spawn_textbox_in_section {
+                    tb.parent_id = Some(sec_id);
+                }
+                let max_z = app
+                    .bridge
+                    .scene
+                    .nodes()
+                    .iter()
+                    .map(|n| n.z_index)
+                    .max()
+                    .unwrap_or(0);
+                tb.z_index = max_z.saturating_add(1);
+                app.bridge.scene.insert_node(tb);
+                app.bridge.selection.select_node(nid, false);
+                app.start_inline_edit(nid, false);
+                app.broadcast_scene_snapshot();
+                return;
+            }
             if let Some(nid) = hit_nid {
                 let is_locked = app.bridge.scene.get_node(nid).is_some_and(|n| n.locked);
                 app.bridge.selection.select_node(nid, false);

@@ -354,7 +354,7 @@ pub fn catalog_json() -> Value {
         "shapes": [
             "ReactFlowCard", "Rectangle", "RoundedRect", "Diamond", "Ellipse",
             "Cylinder", "Cloud", "Hexagon", "Parallelogram", "Document",
-            "Note", "Callout", "Section", "IsoPlatform", "BrowserWindow",
+            "Note", "TextBox", "Callout", "Section", "IsoPlatform", "BrowserWindow",
             "MobileScreen", "Actor", "Package", "Component", "Collapsible", "FolderTree"
         ],
         "icons": [

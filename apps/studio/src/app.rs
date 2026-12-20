@@ -358,6 +358,7 @@ pub fn parse_shape_kind(name: &str) -> ShapeKind {
         "actor" | "user" => ShapeKind::Actor,
         "document" | "doc" => ShapeKind::Document,
         "note" => ShapeKind::Note,
+        "textbox" | "text_box" | "text" => ShapeKind::TextBox,
         "callout" => ShapeKind::Callout,
         "queue" => ShapeKind::Queue,
         "server" => ShapeKind::Server,

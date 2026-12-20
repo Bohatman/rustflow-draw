@@ -752,6 +752,8 @@ fn parse_drawio_shape(style: &str) -> ShapeKind {
         ShapeKind::Actor
     } else if s.contains("document") {
         ShapeKind::Document
+    } else if s.contains("text;") || s.starts_with("text;") || s.contains("textbox") {
+        ShapeKind::TextBox
     } else if s.contains("note") {
         ShapeKind::Note
     } else if s.contains("callout") {

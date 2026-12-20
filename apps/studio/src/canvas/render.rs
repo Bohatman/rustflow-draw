@@ -779,6 +779,24 @@ pub(super) fn draw_node(
             closed.push(closed[0]);
             draw_stroked_polyline(painter, &closed, stroke, node.style.border_style, dash_offset);
         }
+        ShapeKind::TextBox => {
+            let cr = (node.style.corner_radius * app.bridge.viewport.zoom).clamp(0.0, 20.0);
+            if node.style.fill.a > 0.02 {
+                painter.rect_filled(srect, cr, fill);
+            }
+            if !matches!(node.style.border_style, BorderStyle::None) {
+                draw_rect_border(painter, srect, cr, stroke, node.style.border_style, dash_offset);
+            } else if is_hovered && !is_selected {
+                draw_rect_border(
+                    painter,
+                    srect,
+                    cr,
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(100, 116, 139, 130)),
+                    BorderStyle::Dashed,
+                    0.0,
+                );
+            }
+        }
         ShapeKind::Note => {
             let fold = (srect.width().min(srect.height()) * 0.2).clamp(10.0, 22.0);
             let pts = vec![
@@ -1292,12 +1310,23 @@ pub(super) fn draw_node(
                 by += line_h;
             }
         } else if !editing_title_inline {
+            let mut text_col = to_color32(node.text_style.color);
+            if matches!(node.shape, ShapeKind::TextBox) && node.style.fill.a <= 0.02 {
+                let bg = canvas_bg_color(app.theme_mode);
+                let bg_dark = (bg.r() as u32 * 299 + bg.g() as u32 * 587 + bg.b() as u32 * 114) < 128_000;
+                let tc_dark = (text_col.r() as u32 * 299 + text_col.g() as u32 * 587 + text_col.b() as u32 * 114) < 128_000;
+                if bg_dark && tc_dark {
+                    text_col = Color32::from_rgb(241, 245, 249);
+                } else if !bg_dark && !tc_dark {
+                    text_col = Color32::from_rgb(15, 23, 42);
+                }
+            }
             painter.text(
                 title_pos,
                 title_align,
                 label,
                 FontId::proportional(font_size),
-                to_color32(node.text_style.color),
+                text_col,
             );
         }
     }

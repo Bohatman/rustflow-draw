@@ -312,6 +312,7 @@ impl PaletteCatalog {
             shape_item("flowchart.data_io", "Data I/O", StencilCategory::Flowchart, ShapeKind::Parallelogram, 150.0, 74.0, &["io", "input", "output", "parallelogram"]),
             shape_item("flowchart.document", "Document", StencilCategory::Flowchart, ShapeKind::Document, 150.0, 84.0, &["doc", "file", "report"]),
             shape_item("flowchart.hexagon", "Preparation", StencilCategory::Flowchart, ShapeKind::Hexagon, 150.0, 80.0, &["hex", "init", "setup"]),
+            shape_item("flowchart.textbox", "Text Box", StencilCategory::Flowchart, ShapeKind::TextBox, 160.0, 44.0, &["text", "textbox", "label", "heading", "title", "annotation"]),
             shape_item("flowchart.note", "Sticky Note", StencilCategory::Flowchart, ShapeKind::Note, 150.0, 90.0, &["note", "comment", "annotation"]),
             shape_item("flowchart.callout", "Callout", StencilCategory::Flowchart, ShapeKind::Callout, 150.0, 86.0, &["callout", "speech", "bubble"]),
             shape_item("flowchart.subprocess", "Subprocess", StencilCategory::Flowchart, ShapeKind::Subprocess, 150.0, 64.0, &["flowchart", "subprocess", "predefined"]),

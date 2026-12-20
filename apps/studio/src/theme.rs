@@ -441,6 +441,17 @@ pub fn draw_stencil_preview(painter: &Painter, rect: Rect, shape: &ShapeKind) {
             painter.line_segment([tail[0], tail[1]], stroke);
             painter.line_segment([tail[1], tail[2]], stroke);
         }
+        ShapeKind::TextBox => {
+            let dashed_col = Color32::from_rgb(100, 116, 139);
+            painter.rect_stroke(r, 2.0, Stroke::new(1.0_f32, dashed_col), egui::StrokeKind::Inside);
+            painter.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                "T",
+                FontId::proportional(13.0),
+                Color32::from_rgb(30, 41, 59),
+            );
+        }
         ShapeKind::Note => {
             let fold = 5.5;
             let pts = vec![

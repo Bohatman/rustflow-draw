@@ -118,6 +118,8 @@ pub(super) fn effective_node_height_3d(node: &Node) -> f32 {
         node.style.depth_25d
     } else if matches!(node.shape, ShapeKind::Section) {
         6.0
+    } else if matches!(node.shape, ShapeKind::TextBox) {
+        2.0
     } else if matches!(node.shape, ShapeKind::IsoPlatform) {
         10.0
     } else if matches!(node.shape, ShapeKind::IsoCube) {

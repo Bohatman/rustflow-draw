@@ -1395,6 +1395,21 @@ impl HeadlessFramebuffer {
                 closed.push(closed[0]);
                 self.draw_styled_polyline(&closed, stroke, bw, bs, dash_offset);
             }
+            ShapeKind::TextBox => {
+                if fill[3] > 5 {
+                    self.fill_rect_aa(x as i32, y as i32, x2 as i32, y2 as i32, fill);
+                }
+                if !matches!(bs, BorderStyle::None) {
+                    let pts = vec![
+                        Point::new(x, y),
+                        Point::new(x2, y),
+                        Point::new(x2, y2),
+                        Point::new(x, y2),
+                        Point::new(x, y),
+                    ];
+                    self.draw_styled_polyline(&pts, stroke, bw, bs, dash_offset);
+                }
+            }
             ShapeKind::Note => {
                 let fold = (w.min(h) * 0.2).clamp(10.0, 22.0);
                 let pts = vec![
@@ -3223,6 +3238,7 @@ fn node_3d_height(node: &Node) -> f32 {
         ShapeKind::Cylinder | ShapeKind::IsoDatabase => 42.0,
         ShapeKind::IsoServer | ShapeKind::IsoCube | ShapeKind::Server => 36.0,
         ShapeKind::Ellipse | ShapeKind::Diamond => 28.0,
+        ShapeKind::TextBox => 2.0,
         ShapeKind::Note | ShapeKind::Callout | ShapeKind::IsoPlatform => 10.0,
         _ => 24.0,
     }
