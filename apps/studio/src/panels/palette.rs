@@ -2117,7 +2117,8 @@ fn render_templates_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui, inner_w: f32,
                     }
                 }
 
-                Frame::new()
+                let mut variant_clicked = false;
+                let card_resp = Frame::new()
                     .fill(if is_sel { card_sel_bg } else { card_bg })
                     .stroke(Stroke::new(
                         if is_sel { 1.8_f32 } else { 1.0_f32 },
@@ -2136,29 +2137,50 @@ fn render_templates_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui, inner_w: f32,
                             ui.set_width(card_inner_w);
                             ui.set_max_width(card_inner_w);
 
-                            // Header row: icon + title + vendor
-                            let hdr = ui
-                                .horizontal(|ui| {
-                                    let (ir, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
-                                    draw_symbol_icon(ui.painter(), ir, tpl.icon);
-                                    ui.vertical(|ui| {
+                            // Full-width clickable header row: icon + title + vendor + chevron
+                            let hdr = ui.horizontal(|ui| {
+                                ui.set_width(card_inner_w);
+                                let (ir, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+                                draw_symbol_icon(ui.painter(), ir, tpl.icon);
+                                ui.vertical(|ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(tpl.short_name).strong().size(11.5),
+                                        )
+                                        .selectable(false)
+                                        .truncate(),
+                                    );
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(tpl.vendor).size(9.5).color(muted),
+                                        )
+                                        .selectable(false)
+                                        .truncate(),
+                                    );
+                                });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
                                         ui.add(
                                             egui::Label::new(
-                                                RichText::new(tpl.short_name).strong().size(11.5),
+                                                RichText::new(if is_sel { "v" } else { ">" })
+                                                    .size(10.5)
+                                                    .strong()
+                                                    .color(if is_sel { accent } else { muted }),
                                             )
-                                            .truncate(),
+                                            .selectable(false),
                                         );
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(tpl.vendor).size(9.5).color(muted),
-                                            )
-                                            .truncate(),
-                                        );
-                                    });
-                                })
-                                .response
-                                .interact(Sense::click());
-                            if hdr.clicked() {
+                                    },
+                                );
+                            });
+                            let hdr_click = ui
+                                .interact(
+                                    hdr.response.rect,
+                                    ui.id().with(("tpl_hdr", tpl.id)),
+                                    Sense::click(),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if hdr_click.clicked() {
                                 app.selected_template_id = tpl.id.to_string();
                                 if !tpl.variants.iter().any(|v| v.id == app.selected_variant_id) {
                                     if let Some(v0) = tpl.variants.first() {
@@ -2192,6 +2214,7 @@ fn render_templates_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui, inner_w: f32,
                                     if ui.add(btn).on_hover_text(var.label).clicked() {
                                         app.selected_template_id = tpl.id.to_string();
                                         app.selected_variant_id = var.id.to_string();
+                                        variant_clicked = true;
                                     }
                                 }
                             });
@@ -2302,6 +2325,23 @@ fn render_templates_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui, inner_w: f32,
                             }
                         });
                     });
+                if !is_sel && !variant_clicked {
+                    let box_click = ui
+                        .interact(
+                            card_resp.response.rect,
+                            ui.id().with(("tpl_card_box", tpl.id)),
+                            Sense::click(),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if box_click.clicked() {
+                        app.selected_template_id = tpl.id.to_string();
+                        if !tpl.variants.iter().any(|v| v.id == app.selected_variant_id) {
+                            if let Some(v0) = tpl.variants.first() {
+                                app.selected_variant_id = v0.id.to_string();
+                            }
+                        }
+                    }
+                }
                 ui.add_space(5.0);
             }
         });
