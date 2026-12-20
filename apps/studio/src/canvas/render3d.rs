@@ -217,7 +217,7 @@ pub(super) fn node_title_screen_pos_3d(
                 || (node.shape.is_isometric_25d() && !matches!(node.shape, ShapeKind::IsoPlatform))
             {
                 let (lbl_c, _, sc) = project_3d(canvas_rect, app, Vec3::new(c.x, b.bottom() - 4.0, z0))?;
-                let fsz = (node.text_style.font_size * sc).clamp(8.5, 28.0);
+                let fsz = (node.text_style.font_size * sc).clamp(2.5, 96.0);
                 (Pos2::new(lbl_c.x, lbl_c.y + fsz * 0.45), sc)
             } else {
                 let (top_c, _, sc) = project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z_top))?;
@@ -238,12 +238,12 @@ pub(super) fn node_title_screen_pos_3d(
         }
         NodeTextPosition::Above => {
             let (p, _, sc) = project_3d(canvas_rect, app, Vec3::new(c.x, b.y - 12.0, z_top))?;
-            let fsz = (node.text_style.font_size * sc).clamp(8.5, 28.0);
+            let fsz = (node.text_style.font_size * sc).clamp(2.5, 96.0);
             (Pos2::new(p.x, p.y - fsz * 0.55), sc)
         }
         NodeTextPosition::Below => {
             let (p, _, sc) = project_3d(canvas_rect, app, Vec3::new(c.x, b.bottom() + 8.0, z0))?;
-            let fsz = (node.text_style.font_size * sc).clamp(8.5, 28.0);
+            let fsz = (node.text_style.font_size * sc).clamp(2.5, 96.0);
             (Pos2::new(p.x, p.y + fsz * 0.55), sc)
         }
         NodeTextPosition::Left => {
@@ -255,7 +255,7 @@ pub(super) fn node_title_screen_pos_3d(
             (p, sc)
         }
     };
-    let font_size = (node.text_style.font_size * scale).clamp(8.5, 28.0);
+    let font_size = (node.text_style.font_size * scale).clamp(2.5, 96.0);
     let pos = Pos2::new(
         base_p.x + node.text_style.offset_x * scale,
         base_p.y + node.text_style.offset_y * scale,
@@ -1379,7 +1379,7 @@ fn draw_edges_3d(
             let ls = &edge.label_style;
             let t = ls.position.clamp(0.08, 0.92);
             if let Some((mid_s, _)) = sample_screen_polyline_at(&screen_pts, t) {
-                let font_px = (ls.font_size * zoom).clamp(8.5, 22.0);
+                let font_px = (ls.font_size * zoom).clamp(2.5, 96.0);
                 let text_col = to_color32(ls.text_color);
                 if ls.show_bg {
                     let est_w = (edge.label.chars().count() as f32) * font_px * 0.56 + 12.0;
@@ -1969,7 +1969,7 @@ fn draw_node_3d(
     let body_rect = node_3d_body_rect(node);
     let body_c = body_rect.center();
     if let Some((top_c, _, scale)) = project_3d(canvas_rect, app, Vec3::new(body_c.x, body_c.y, z1)) {
-        let font_size = (node.text_style.font_size * scale).clamp(8.5, 28.0);
+        let font_size = (node.text_style.font_size * scale).clamp(2.5, 96.0);
         let text_col = to_color32(node.text_style.color);
         let editing_title = app.editing_node == Some(node.id) && !app.editing_focus_body;
 
@@ -2036,7 +2036,7 @@ fn draw_node_3d(
                 );
             }
             if has_body {
-                let body_fsz = (font_size * 0.80).clamp(7.5, 18.0);
+                let body_fsz = (font_size * 0.80).clamp(2.5, 72.0);
                 let first_line = node.body.lines().next().unwrap_or("");
                 painter.text(
                     Pos2::new(top_c.x, top_c.y + font_size * 0.65),

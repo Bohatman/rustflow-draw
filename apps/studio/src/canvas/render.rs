@@ -913,7 +913,8 @@ pub(super) fn draw_node(
         }
         ShapeKind::Section => {
             painter.rect_filled(srect, CornerRadius::same(corner as u8), fill);
-            let header_h = (24.0 * app.bridge.viewport.zoom).clamp(16.0, 32.0);
+            let zoom = app.bridge.viewport.zoom;
+            let header_h = (24.0 * zoom).clamp(4.0, 96.0);
             let header_rect = EguiRect::from_min_size(srect.min, Vec2::new(srect.width(), header_h));
             painter.rect_filled(
                 header_rect,
@@ -921,80 +922,98 @@ pub(super) fn draw_node(
                 Color32::from_rgba_unmultiplied(185, 198, 224, (150.0 * opacity) as u8),
             );
             draw_rect_border(painter, srect, corner, stroke, node.style.border_style, dash_offset);
-            painter.text(
-                Pos2::new(srect.min.x + 10.0, srect.min.y + header_h * 0.5),
-                Align2::LEFT_CENTER,
-                &node.title,
-                FontId::proportional((12.5 * app.bridge.viewport.zoom).clamp(9.0, 20.0)),
-                to_color32(node.text_style.color),
-            );
+            let title_sz = (node.text_style.font_size.max(10.0) * zoom).clamp(2.5, 96.0);
+            if title_sz >= 3.0 {
+                painter.text(
+                    Pos2::new(srect.min.x + (10.0 * zoom).clamp(2.0, 24.0), srect.min.y + header_h * 0.5),
+                    Align2::LEFT_CENTER,
+                    &node.title,
+                    FontId::proportional(title_sz),
+                    to_color32(node.text_style.color),
+                );
+            }
         }
         ShapeKind::FolderTree => {
             painter.rect_filled(srect, CornerRadius::same(corner as u8), fill);
-            let header_h = (24.0 * app.bridge.viewport.zoom).clamp(16.0, 30.0);
+            let zoom = app.bridge.viewport.zoom;
+            let header_h = (24.0 * zoom).clamp(4.0, 96.0);
             let header_rect = EguiRect::from_min_size(srect.min, Vec2::new(srect.width(), header_h));
             painter.rect_filled(header_rect, CornerRadius::same(4), Color32::from_rgb(218, 224, 236));
             draw_rect_border(painter, srect, corner, stroke, node.style.border_style, dash_offset);
-            painter.text(
-                Pos2::new(srect.min.x + 8.0, srect.min.y + header_h * 0.5),
-                Align2::LEFT_CENTER,
-                &node.title,
-                FontId::proportional((12.0 * app.bridge.viewport.zoom).clamp(9.0, 18.0)),
-                to_color32(node.text_style.color),
-            );
-            let row_h = (20.0 * app.bridge.viewport.zoom).clamp(14.0, 26.0);
-            let mut y = srect.min.y + header_h + 4.0;
-            let mut hidden_depth: Option<u8> = None;
-            for item in &node.tree_items {
-                if let Some(hd) = hidden_depth {
-                    if item.depth > hd {
-                        continue;
-                    } else {
-                        hidden_depth = None;
-                    }
-                }
-                if y + row_h > srect.max.y - 2.0 {
-                    break;
-                }
-                let indent = item.depth as f32 * 14.0 * app.bridge.viewport.zoom;
-                let prefix = if item.is_folder {
-                    if item.expanded { "v [D] " } else { "> [D] " }
-                } else {
-                    "  [F] "
-                };
+            let title_sz = (12.0 * zoom).clamp(2.5, 96.0);
+            if title_sz >= 3.0 {
                 painter.text(
-                    Pos2::new(srect.min.x + 8.0 + indent, y + row_h * 0.5),
+                    Pos2::new(srect.min.x + (8.0 * zoom).clamp(2.0, 20.0), srect.min.y + header_h * 0.5),
                     Align2::LEFT_CENTER,
-                    format!("{prefix}{}", item.label),
-                    FontId::proportional((11.5 * app.bridge.viewport.zoom).clamp(8.5, 16.0)),
+                    &node.title,
+                    FontId::proportional(title_sz),
                     to_color32(node.text_style.color),
                 );
-                if item.is_folder && !item.expanded {
-                    hidden_depth = Some(item.depth);
+            }
+            let row_h = (20.0 * zoom).clamp(3.0, 80.0);
+            let item_sz = (11.5 * zoom).clamp(2.5, 96.0);
+            let mut y = srect.min.y + header_h + (4.0 * zoom).clamp(1.0, 12.0);
+            let mut hidden_depth: Option<u8> = None;
+            if item_sz >= 3.0 {
+                for item in &node.tree_items {
+                    if let Some(hd) = hidden_depth {
+                        if item.depth > hd {
+                            continue;
+                        } else {
+                            hidden_depth = None;
+                        }
+                    }
+                    if y + row_h > srect.max.y - 2.0 {
+                        break;
+                    }
+                    let indent = item.depth as f32 * 14.0 * zoom;
+                    let prefix = if item.is_folder {
+                        if item.expanded { "v [D] " } else { "> [D] " }
+                    } else {
+                        "  [F] "
+                    };
+                    painter.text(
+                        Pos2::new(srect.min.x + (8.0 * zoom).clamp(2.0, 20.0) + indent, y + row_h * 0.5),
+                        Align2::LEFT_CENTER,
+                        format!("{prefix}{}", item.label),
+                        FontId::proportional(item_sz),
+                        to_color32(node.text_style.color),
+                    );
+                    if item.is_folder && !item.expanded {
+                        hidden_depth = Some(item.depth);
+                    }
+                    y += row_h;
                 }
-                y += row_h;
             }
         }
         ShapeKind::Collapsible => {
             painter.rect_filled(srect, CornerRadius::same(corner as u8), fill);
-            let header_h = (30.0 * app.bridge.viewport.zoom).clamp(20.0, 36.0);
+            let zoom = app.bridge.viewport.zoom;
+            let header_h = (30.0 * zoom).clamp(5.0, 110.0);
             let header_rect = EguiRect::from_min_size(srect.min, Vec2::new(srect.width(), header_h));
             painter.rect_filled(header_rect, CornerRadius::same(4), Color32::from_rgb(220, 226, 238));
             draw_rect_border(painter, srect, corner, stroke, node.style.border_style, dash_offset);
             let chev = if node.collapsed { ">" } else { "v" };
-            painter.text(
-                Pos2::new(srect.min.x + 10.0, srect.min.y + header_h * 0.5),
-                Align2::LEFT_CENTER,
-                format!("{chev} {}", node.title),
-                FontId::proportional((12.5 * app.bridge.viewport.zoom).clamp(9.0, 18.0)),
-                to_color32(node.text_style.color),
-            );
-            if !node.collapsed && !node.body.is_empty() {
+            let title_sz = (12.5 * zoom).clamp(2.5, 96.0);
+            if title_sz >= 3.0 {
                 painter.text(
-                    Pos2::new(srect.min.x + 10.0, srect.min.y + header_h + 10.0),
+                    Pos2::new(srect.min.x + (10.0 * zoom).clamp(2.0, 24.0), srect.min.y + header_h * 0.5),
+                    Align2::LEFT_CENTER,
+                    format!("{chev} {}", node.title),
+                    FontId::proportional(title_sz),
+                    to_color32(node.text_style.color),
+                );
+            }
+            let body_sz = (11.0 * zoom).clamp(2.5, 96.0);
+            if !node.collapsed && !node.body.is_empty() && body_sz >= 3.0 {
+                painter.text(
+                    Pos2::new(
+                        srect.min.x + (10.0 * zoom).clamp(2.0, 24.0),
+                        srect.min.y + header_h + (10.0 * zoom).clamp(2.0, 24.0),
+                    ),
                     Align2::LEFT_TOP,
                     &node.body,
-                    FontId::proportional((11.0 * app.bridge.viewport.zoom).clamp(8.0, 16.0)),
+                    FontId::proportional(body_sz),
                     to_color32(node.text_style.color),
                 );
             }
@@ -1239,8 +1258,10 @@ pub(super) fn draw_node(
         node.shape,
         ShapeKind::Section | ShapeKind::FolderTree | ShapeKind::Collapsible | ShapeKind::ImageNode
     ) {
-        let font_size = (node.text_style.font_size * app.bridge.viewport.zoom).clamp(8.5, 28.0);
-        let max_chars = ((srect.width() / (font_size * 0.56)).floor() as usize).max(4);
+        let zoom = app.bridge.viewport.zoom;
+        let font_size = (node.text_style.font_size * zoom).clamp(2.5, 96.0);
+        let draw_text = font_size >= 3.0;
+        let max_chars = ((srect.width() / (font_size * 0.56).max(1.0)).floor() as usize).max(4);
         let label = if node.title.chars().count() > max_chars {
             let truncated: String = node.title.chars().take(max_chars.saturating_sub(1)).collect();
             format!("{truncated}...")
@@ -1248,7 +1269,7 @@ pub(super) fn draw_node(
             node.title.clone()
         };
         let has_body = node_supports_body(&node.shape) && !node.body.trim().is_empty();
-        let (title_pos, _) = node_title_screen_pos(srect, node, app.bridge.viewport.zoom);
+        let (title_pos, _) = node_title_screen_pos(srect, node, zoom);
         let title_align = match node.text_style.position {
             rustflow_core::NodeTextPosition::Left => Align2::RIGHT_CENTER,
             rustflow_core::NodeTextPosition::Right => Align2::LEFT_CENTER,
@@ -1256,15 +1277,15 @@ pub(super) fn draw_node(
         };
         if let Some(icon) = node.icon {
             let icon_sz = (srect.width().min(srect.height() * if has_body { 0.50 } else { 0.68 }))
-                .max(16.0);
-            let icon_center_y = srect.min.y + icon_sz * 0.5 + (4.0 * app.bridge.viewport.zoom).clamp(2.0, 8.0);
+                .max(4.0);
+            let icon_center_y = srect.min.y + icon_sz * 0.5 + (4.0 * zoom).clamp(1.0, 12.0);
             let icon_rect = EguiRect::from_center_size(
                 Pos2::new(srect.center().x, icon_center_y),
                 Vec2::splat(icon_sz),
             );
             draw_symbol_icon(painter, icon_rect, icon);
             let title_y = title_pos.y;
-            if !editing_title_inline {
+            if !editing_title_inline && draw_text {
                 painter.text(
                     title_pos,
                     title_align,
@@ -1273,13 +1294,13 @@ pub(super) fn draw_node(
                     to_color32(node.text_style.color),
                 );
             }
-            if has_body {
-                let body_font = (font_size * 0.80).clamp(8.0, 18.0);
-                let body_max_chars = ((srect.width() - 14.0) / (body_font * 0.54)).floor().max(6.0) as usize;
-                let mut by = title_y + body_font * 0.8 + 4.0;
-                let line_h = body_font + 2.5;
+            let body_font = (font_size * 0.80).clamp(2.5, 72.0);
+            if has_body && body_font >= 3.0 {
+                let body_max_chars = ((srect.width() - (14.0 * zoom).clamp(2.0, 24.0)) / (body_font * 0.54).max(1.0)).floor().max(6.0) as usize;
+                let mut by = title_y + body_font * 0.8 + (4.0 * zoom).clamp(1.0, 10.0);
+                let line_h = body_font + (2.5 * zoom).clamp(0.8, 8.0);
                 for raw_line in node.body.lines() {
-                    if by > srect.max.y - 5.0 {
+                    if by > srect.max.y - (5.0 * zoom).clamp(1.0, 10.0) {
                         break;
                     }
                     let clipped: String = if raw_line.chars().count() > body_max_chars {
@@ -1304,7 +1325,7 @@ pub(super) fn draw_node(
             }
         } else if has_body {
             let title_y = title_pos.y;
-            if !editing_title_inline {
+            if !editing_title_inline && draw_text {
                 painter.text(
                     title_pos,
                     title_align,
@@ -1313,34 +1334,36 @@ pub(super) fn draw_node(
                     to_color32(node.text_style.color),
                 );
             }
-            let body_font = (font_size * 0.82).clamp(8.0, 20.0);
-            let body_max_chars = ((srect.width() - 16.0) / (body_font * 0.54)).floor().max(6.0) as usize;
-            let mut by = title_y + body_font + 6.0;
-            let line_h = body_font + 3.0;
-            for raw_line in node.body.lines() {
-                if by > srect.max.y - 6.0 {
-                    break;
+            let body_font = (font_size * 0.82).clamp(2.5, 72.0);
+            if body_font >= 3.0 {
+                let body_max_chars = ((srect.width() - (16.0 * zoom).clamp(2.0, 26.0)) / (body_font * 0.54).max(1.0)).floor().max(6.0) as usize;
+                let mut by = title_y + body_font + (6.0 * zoom).clamp(1.0, 12.0);
+                let line_h = body_font + (3.0 * zoom).clamp(1.0, 8.0);
+                for raw_line in node.body.lines() {
+                    if by > srect.max.y - (6.0 * zoom).clamp(1.0, 12.0) {
+                        break;
+                    }
+                    let clipped: String = if raw_line.chars().count() > body_max_chars {
+                        format!("{}...", raw_line.chars().take(body_max_chars.saturating_sub(3)).collect::<String>())
+                    } else {
+                        raw_line.to_string()
+                    };
+                    painter.text(
+                        Pos2::new(title_pos.x, by),
+                        Align2::CENTER_TOP,
+                        clipped,
+                        FontId::proportional(body_font),
+                        Color32::from_rgba_unmultiplied(
+                            to_color32(node.text_style.color).r(),
+                            to_color32(node.text_style.color).g(),
+                            to_color32(node.text_style.color).b(),
+                            215,
+                        ),
+                    );
+                    by += line_h;
                 }
-                let clipped: String = if raw_line.chars().count() > body_max_chars {
-                    format!("{}...", raw_line.chars().take(body_max_chars.saturating_sub(3)).collect::<String>())
-                } else {
-                    raw_line.to_string()
-                };
-                painter.text(
-                    Pos2::new(title_pos.x, by),
-                    Align2::CENTER_TOP,
-                    clipped,
-                    FontId::proportional(body_font),
-                    Color32::from_rgba_unmultiplied(
-                        to_color32(node.text_style.color).r(),
-                        to_color32(node.text_style.color).g(),
-                        to_color32(node.text_style.color).b(),
-                        215,
-                    ),
-                );
-                by += line_h;
             }
-        } else if !editing_title_inline {
+        } else if !editing_title_inline && draw_text {
             let mut text_col = to_color32(node.text_style.color);
             if matches!(node.shape, ShapeKind::TextBox) && node.style.fill.a <= 0.02 {
                 let bg = canvas_bg_color(app.theme_mode);
@@ -1459,31 +1482,35 @@ pub(super) fn draw_node(
     }
 
     if node.instance_count > 1 && !node.is_section && !matches!(node.shape, ShapeKind::Section) {
-        let badge_text = format!("x{}", node.instance_count);
-        let galley = painter.layout_no_wrap(
-            badge_text,
-            FontId::proportional((10.0 * app.bridge.viewport.zoom.sqrt()).clamp(8.5, 13.0)),
-            Color32::WHITE,
-        );
-        let pad = Vec2::new(5.5, 2.0);
-        let pill_sz = galley.size() + pad * 2.0;
-        let x_shift = if node.locked { -18.0 } else { 4.0 };
-        let pill_rect = EguiRect::from_min_size(
-            Pos2::new(srect.max.x - pill_sz.x + x_shift, srect.min.y - pill_sz.y * 0.45),
-            pill_sz,
-        );
-        painter.rect_filled(
-            pill_rect,
-            CornerRadius::same((pill_sz.y * 0.45).min(8.0) as u8),
-            Color32::from_rgba_unmultiplied(15, 118, 110, 240),
-        );
-        painter.rect_stroke(
-            pill_rect,
-            CornerRadius::same((pill_sz.y * 0.45).min(8.0) as u8),
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 220)),
-            egui::StrokeKind::Inside,
-        );
-        painter.galley(pill_rect.min + pad, galley, Color32::WHITE);
+        let zoom = app.bridge.viewport.zoom;
+        let badge_font = (10.0 * zoom).clamp(3.0, 28.0);
+        if badge_font >= 4.0 {
+            let badge_text = format!("x{}", node.instance_count);
+            let galley = painter.layout_no_wrap(
+                badge_text,
+                FontId::proportional(badge_font),
+                Color32::WHITE,
+            );
+            let pad = Vec2::new((5.5 * zoom).clamp(1.5, 10.0), (2.0 * zoom).clamp(0.8, 5.0));
+            let pill_sz = galley.size() + pad * 2.0;
+            let x_shift = if node.locked { -18.0 * zoom.clamp(0.4, 1.5) } else { 4.0 * zoom.clamp(0.4, 1.5) };
+            let pill_rect = EguiRect::from_min_size(
+                Pos2::new(srect.max.x - pill_sz.x + x_shift, srect.min.y - pill_sz.y * 0.45),
+                pill_sz,
+            );
+            painter.rect_filled(
+                pill_rect,
+                CornerRadius::same((pill_sz.y * 0.45).min(10.0) as u8),
+                Color32::from_rgba_unmultiplied(15, 118, 110, 240),
+            );
+            painter.rect_stroke(
+                pill_rect,
+                CornerRadius::same((pill_sz.y * 0.45).min(10.0) as u8),
+                Stroke::new((1.0 * zoom).clamp(0.5, 1.8), Color32::from_rgba_unmultiplied(255, 255, 255, 220)),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(pill_rect.min + pad, galley, Color32::WHITE);
+        }
     }
 
     if node.flow_rule.enabled {
@@ -1889,29 +1916,29 @@ fn polyline_world_bounds(pts: &[Point]) -> Rect {
 
 pub(super) fn node_title_screen_pos(srect: EguiRect, node: &Node, zoom: f32) -> (Pos2, f32) {
     use rustflow_core::NodeTextPosition;
-    let font_size = (node.text_style.font_size * zoom).clamp(8.5, 28.0);
+    let font_size = (node.text_style.font_size * zoom).clamp(2.5, 96.0);
     let has_body = node_supports_body(&node.shape) && !node.body.trim().is_empty();
-    let pad = (10.0 * zoom).clamp(6.0, 18.0);
+    let pad = (10.0 * zoom).clamp(1.5, 36.0);
     let base_pos = match node.text_style.position {
         NodeTextPosition::Auto => {
             if node.icon.is_some() {
                 let icon_sz = (srect.width().min(srect.height() * if has_body { 0.50 } else { 0.68 }))
-                    .max(16.0);
-                let icon_bottom = srect.min.y + icon_sz + (4.0 * zoom).clamp(2.0, 8.0);
-                let title_y = icon_bottom + (font_size * 0.68) + 3.0;
+                    .max(4.0);
+                let icon_bottom = srect.min.y + icon_sz + (4.0 * zoom).clamp(1.0, 12.0);
+                let title_y = icon_bottom + (font_size * 0.68) + (3.0 * zoom).clamp(0.5, 8.0);
                 Pos2::new(srect.center().x, title_y)
             } else if has_body {
-                let title_y = srect.min.y + (16.0 * zoom).clamp(12.0, 26.0);
+                let title_y = srect.min.y + (16.0 * zoom).clamp(3.0, 48.0);
                 Pos2::new(srect.center().x, title_y)
             } else if matches!(node.shape, ShapeKind::Actor)
                 || (node.shape.is_isometric_25d() && !matches!(node.shape, ShapeKind::IsoPlatform))
             {
-                Pos2::new(srect.center().x, srect.max.y - (8.0 * zoom).clamp(6.0, 14.0))
+                Pos2::new(srect.center().x, srect.max.y - (8.0 * zoom).clamp(1.5, 24.0))
             } else if matches!(
                 node.shape,
                 ShapeKind::Section | ShapeKind::FolderTree | ShapeKind::Collapsible
             ) {
-                Pos2::new(srect.center().x, srect.min.y + (12.0 * zoom).clamp(10.0, 18.0))
+                Pos2::new(srect.center().x, srect.min.y + (12.0 * zoom).clamp(2.5, 36.0))
             } else {
                 srect.center()
             }
@@ -1919,10 +1946,10 @@ pub(super) fn node_title_screen_pos(srect: EguiRect, node: &Node, zoom: f32) -> 
         NodeTextPosition::Center => srect.center(),
         NodeTextPosition::Top => Pos2::new(srect.center().x, srect.min.y + pad + font_size * 0.45),
         NodeTextPosition::Bottom => Pos2::new(srect.center().x, srect.max.y - pad - font_size * 0.45),
-        NodeTextPosition::Above => Pos2::new(srect.center().x, srect.min.y - (font_size * 0.72) - 4.0),
-        NodeTextPosition::Below => Pos2::new(srect.center().x, srect.max.y + (font_size * 0.72) + 4.0),
-        NodeTextPosition::Left => Pos2::new(srect.min.x - 8.0 * zoom.clamp(0.5, 2.0), srect.center().y),
-        NodeTextPosition::Right => Pos2::new(srect.max.x + 8.0 * zoom.clamp(0.5, 2.0), srect.center().y),
+        NodeTextPosition::Above => Pos2::new(srect.center().x, srect.min.y - (font_size * 0.72) - 4.0 * zoom),
+        NodeTextPosition::Below => Pos2::new(srect.center().x, srect.max.y + (font_size * 0.72) + 4.0 * zoom),
+        NodeTextPosition::Left => Pos2::new(srect.min.x - 8.0 * zoom, srect.center().y),
+        NodeTextPosition::Right => Pos2::new(srect.max.x + 8.0 * zoom, srect.center().y),
     };
     let pos = Pos2::new(
         base_pos.x + node.text_style.offset_x * zoom,
@@ -2765,8 +2792,9 @@ pub(super) fn draw_edge(
     if !edge.label.is_empty() && app.editing_edge != Some(edge.id) {
         let ls = edge.label_style.clone();
         let label_text = edge.label.clone();
-        let zoom = app.bridge.viewport.zoom.max(0.1);
-        let font_px = (ls.font_size * zoom).clamp(8.5, 28.0);
+        let zoom = app.bridge.viewport.zoom.max(0.05);
+        let font_px = (ls.font_size * zoom).clamp(2.5, 96.0);
+        if font_px >= 3.0 {
         if matches!(ls.placement, rustflow_core::EdgeLabelPlacement::AlongPath) {
             let fast = app.is_interacting();
             draw_curved_edge_label(
@@ -2789,7 +2817,7 @@ pub(super) fn draw_edge(
                 to_color32(ls.text_color),
             );
             let gsize = galley.size();
-            let pill_size = gsize + Vec2::new(14.0, 7.0);
+            let pill_size = gsize + Vec2::new((14.0 * zoom).clamp(3.0, 24.0), (7.0 * zoom).clamp(1.5, 14.0));
             let pose_world_center = if app.is_interacting() {
                 rustflow_renderer::sample_polyline_at(&world_pts, ls.position.clamp(0.08, 0.92))
             } else {
@@ -2809,8 +2837,9 @@ pub(super) fn draw_edge(
                 let mid = world_to_screen(canvas_rect, app, world_center);
                 let pill = EguiRect::from_center_size(mid, pill_size);
                 if ls.show_bg {
-                    painter.rect_filled(pill, 4.0, to_color32(ls.bg_color));
-                    painter.rect_stroke(pill, 4.0, Stroke::new(1.0_f32, color), egui::StrokeKind::Inside);
+                    let cr = (4.0 * zoom).clamp(1.0, 8.0);
+                    painter.rect_filled(pill, cr, to_color32(ls.bg_color));
+                    painter.rect_stroke(pill, cr, Stroke::new((1.0 * zoom).clamp(0.5, 2.0), color), egui::StrokeKind::Inside);
                 }
                 painter.galley(
                     Pos2::new(mid.x - gsize.x * 0.5, mid.y - gsize.y * 0.5),
@@ -2818,6 +2847,7 @@ pub(super) fn draw_edge(
                     to_color32(ls.text_color),
                 );
             }
+        }
         }
     }
 
