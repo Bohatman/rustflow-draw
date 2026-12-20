@@ -36,6 +36,12 @@ pub enum StudioInspectorTab {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteTab {
+    Symbols,
+    Templates,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteViewMode {
     IconOnly,
     IconAndName,
@@ -233,7 +239,7 @@ pub struct BohatDrawApp {
     pub ai_tokens: Vec<crate::inventory::AiTokenInfo>,
     pub ai_last_created_token: Option<String>,
     pub ai_tokens_loaded: bool,
-    pub show_templates_modal: bool,
+    pub palette_tab: PaletteTab,
     pub template_category: crate::templates::TemplateCategory,
     pub template_search: String,
     pub selected_template_id: String,
@@ -656,7 +662,7 @@ impl BohatDrawApp {
             ai_tokens: Vec::new(),
             ai_last_created_token: None,
             ai_tokens_loaded: false,
-            show_templates_modal: false,
+            palette_tab: PaletteTab::Symbols,
             template_category: crate::templates::TemplateCategory::All,
             template_search: String::new(),
             selected_template_id: "apache-kafka".to_string(),

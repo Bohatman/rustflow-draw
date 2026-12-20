@@ -61,7 +61,8 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                                 ui.close_menu();
                             }
                             if ui.button("Architecture Templates...").clicked() {
-                                app.show_templates_modal = true;
+                                app.show_palette = true;
+                                app.palette_tab = crate::app::PaletteTab::Templates;
                                 ui.close_menu();
                             }
                             if ui.button("Templates / Welcome...").clicked() {
@@ -998,29 +999,39 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                     ctx.copy_text(share_url.clone());
                     app.set_status(format!("Copied unique link: {share_url}"));
                 }
+                let templates_active =
+                    app.show_palette && app.palette_tab == crate::app::PaletteTab::Templates;
                 if ui
                     .add(
                         egui::Button::new(
                             RichText::new("Templates")
                                 .size(11.0)
                                 .strong()
-                                .color(if app.show_templates_modal {
+                                .color(if templates_active {
                                     Color32::WHITE
                                 } else {
                                     Color32::from_rgb(15, 118, 110)
                                 }),
                         )
-                        .fill(if app.show_templates_modal {
+                        .fill(if templates_active {
                             Color32::from_rgb(15, 118, 110)
                         } else {
                             Color32::from_rgb(240, 253, 250)
                         })
                         .stroke(Stroke::new(1.0_f32, Color32::from_rgb(94, 234, 212))),
                     )
-                    .on_hover_text("Architecture & Flow Templates (Kafka KRaft/ZK, Confluent, Red Hat, AWS MSK, Azure, AI RAG)")
+                    .on_hover_text("Open Templates tab in the left Symbols panel")
                     .clicked()
                 {
-                    app.show_templates_modal = !app.show_templates_modal;
+                    if templates_active {
+                        app.palette_tab = crate::app::PaletteTab::Symbols;
+                    } else {
+                        app.show_palette = true;
+                        app.palette_tab = crate::app::PaletteTab::Templates;
+                        if narrow {
+                            app.show_inspector = false;
+                        }
+                    }
                 }
                 if ui
                     .add(
