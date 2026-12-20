@@ -308,6 +308,55 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         if !pending_hits.is_empty() {
             draw_node_hit_effects(&painter, canvas_rect, app, &pending_hits, now_f32);
         }
+
+        // Subtle dashed group outline around any currently selected group(s)
+        {
+            let mut active_groups: Vec<u64> = Vec::new();
+            for &sid in &app.bridge.selection.selected_nodes {
+                if let Some(gid) = app.bridge.scene.get_node(sid).and_then(|n| n.group_id) {
+                    if !active_groups.contains(&gid) {
+                        active_groups.push(gid);
+                    }
+                }
+            }
+            for gid in active_groups {
+                let mut g_rect: Option<EguiRect> = None;
+                for n in app.bridge.scene.nodes() {
+                    if n.visible && n.group_id == Some(gid) {
+                        let sr = rect_to_screen(canvas_rect, app, n.bounds);
+                        g_rect = Some(match g_rect {
+                            Some(acc) => acc.union(sr),
+                            None => sr,
+                        });
+                    }
+                }
+                if let Some(gr) = g_rect {
+                    let pad = (8.0 * app.bridge.viewport.zoom).clamp(4.0, 14.0);
+                    let outer = gr.expand(pad);
+                    let gcol = Color32::from_rgb(15, 118, 110);
+                    render::draw_rect_border(
+                        &painter,
+                        outer,
+                        6.0,
+                        Stroke::new(1.3_f32, gcol),
+                        BorderStyle::Dashed,
+                        0.0,
+                    );
+                    let badge_font = (9.5 * app.bridge.viewport.zoom).clamp(7.5, 11.5);
+                    let gal = painter.layout_no_wrap(
+                        "Group".to_string(),
+                        FontId::proportional(badge_font),
+                        Color32::WHITE,
+                    );
+                    let pill = EguiRect::from_min_size(
+                        Pos2::new(outer.min.x, outer.min.y - gal.size().y - 4.0),
+                        gal.size() + Vec2::new(8.0, 2.0),
+                    );
+                    painter.rect_filled(pill, CornerRadius::same(3), gcol);
+                    painter.galley(pill.min + Vec2::new(4.0, 1.0), gal, Color32::WHITE);
+                }
+            }
+        }
     }
 
     if (app.dragging_nodes || app.dragging_waypoint.is_some())

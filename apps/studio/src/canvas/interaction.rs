@@ -773,6 +773,9 @@ pub(super) fn handle_canvas_input(
                     } else {
                         if !app.bridge.selection.selected_nodes.contains(&nid) {
                             app.bridge.selection.select_node(nid, modifiers.shift);
+                            if !modifiers.alt {
+                                app.expand_selection_to_groups();
+                            }
                         }
                         let mut moving_ids: Vec<NodeId> = Vec::new();
                         for &sid in &app.bridge.selection.selected_nodes {
@@ -1765,6 +1768,9 @@ pub(super) fn handle_canvas_input(
                         });
                     } else {
                         app.bridge.selection.select_node(nid, modifiers.shift);
+                        if !modifiers.alt {
+                            app.expand_selection_to_groups();
+                        }
                         app.collab.send(&ClientMsg::Lock { item_id: nid });
                     }
                 }
@@ -1803,6 +1809,7 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
             } else if let Some(nid) = hit_nid {
                 if !app.bridge.selection.selected_nodes.contains(&nid) {
                     app.bridge.selection.select_node(nid, false);
+                    app.expand_selection_to_groups();
                 }
             } else {
                 app.bridge.selection.clear();
@@ -1832,6 +1839,7 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
                     app.bridge.selection.selected_edges.push(eid);
                 } else if let Some(nid) = hit_nid {
                     app.bridge.selection.select_node(nid, false);
+                    app.expand_selection_to_groups();
                 }
             }
         }
@@ -1850,6 +1858,14 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
             ui.separator();
             if ids.len() == 1 && !all_locked && ui.button("Edit Text").clicked() {
                 app.start_inline_edit(ids[0], false);
+                ui.close_menu();
+            }
+            if ids.len() >= 2 && ui.button("Group (Ctrl+G)").clicked() {
+                app.group_selected_nodes();
+                ui.close_menu();
+            }
+            if app.selected_has_group() && ui.button("Ungroup (Ctrl+Shift+G)").clicked() {
+                app.ungroup_selected_nodes();
                 ui.close_menu();
             }
             let lock_label = match (ids.len(), any_unlocked) {

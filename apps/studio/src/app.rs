@@ -1377,6 +1377,94 @@ impl BohatDrawApp {
         self.broadcast_scene_snapshot();
     }
 
+    pub fn selected_has_group(&self) -> bool {
+        self.bridge
+            .selection
+            .selected_nodes
+            .iter()
+            .any(|&id| self.bridge.scene.get_node(id).and_then(|n| n.group_id).is_some())
+    }
+
+    pub fn expand_selection_to_groups(&mut self) {
+        let mut gids: Vec<u64> = Vec::new();
+        for &id in &self.bridge.selection.selected_nodes {
+            if let Some(gid) = self.bridge.scene.get_node(id).and_then(|n| n.group_id) {
+                if !gids.contains(&gid) {
+                    gids.push(gid);
+                }
+            }
+        }
+        if gids.is_empty() {
+            return;
+        }
+        let members: Vec<NodeId> = self
+            .bridge
+            .scene
+            .nodes()
+            .iter()
+            .filter(|n| n.visible && n.group_id.is_some_and(|g| gids.contains(&g)))
+            .map(|n| n.id)
+            .collect();
+        for mid in members {
+            if !self.bridge.selection.selected_nodes.contains(&mid) {
+                self.bridge.selection.selected_nodes.push(mid);
+            }
+        }
+    }
+
+    pub fn group_selected_nodes(&mut self) {
+        self.expand_selection_to_groups();
+        let ids = self.bridge.selection.selected_nodes.clone();
+        if ids.len() < 2 {
+            self.set_status("Select 2 or more symbols to group");
+            return;
+        }
+        self.push_undo();
+        let gid = self.bridge.scene.allocate_id();
+        for &id in &ids {
+            if let Some(n) = self.bridge.scene.get_node_mut(id) {
+                n.group_id = Some(gid);
+            }
+        }
+        self.mark_dirty();
+        self.set_status(format!("Grouped {} items (Ctrl+Shift+G to ungroup)", ids.len()));
+        self.broadcast_scene_snapshot();
+    }
+
+    pub fn ungroup_selected_nodes(&mut self) {
+        let mut gids: Vec<u64> = Vec::new();
+        for &id in &self.bridge.selection.selected_nodes {
+            if let Some(gid) = self.bridge.scene.get_node(id).and_then(|n| n.group_id) {
+                if !gids.contains(&gid) {
+                    gids.push(gid);
+                }
+            }
+        }
+        if gids.is_empty() {
+            self.set_status("Selected items are not grouped");
+            return;
+        }
+        self.push_undo();
+        let mut count = 0usize;
+        let all_ids: Vec<NodeId> = self
+            .bridge
+            .scene
+            .nodes()
+            .iter()
+            .filter(|n| n.group_id.is_some_and(|g| gids.contains(&g)))
+            .map(|n| n.id)
+            .collect();
+        for id in all_ids {
+            if let Some(n) = self.bridge.scene.get_node_mut(id) {
+                n.group_id = None;
+                count += 1;
+            }
+        }
+        self.mark_dirty();
+        self.set_status(format!("Ungrouped {} items", count));
+        self.broadcast_scene_snapshot();
+    }
+
     pub fn apply_diagram_template(&mut self, template_id: &str, variant_id: &str, append: bool) {
         let tpl = crate::templates::TEMPLATES
             .iter()
@@ -2625,6 +2713,8 @@ impl BohatDrawApp {
             do_save,
             do_select_all,
             do_duplicate,
+            do_group,
+            do_ungroup,
             do_cmd_palette,
             do_fit,
             do_zoom_in,
@@ -2650,6 +2740,8 @@ impl BohatDrawApp {
             let do_save = cmd && i.key_pressed(egui::Key::S);
             let do_select_all = cmd && i.key_pressed(egui::Key::A);
             let do_duplicate = cmd && i.key_pressed(egui::Key::D);
+            let do_group = cmd && !i.modifiers.shift && i.key_pressed(egui::Key::G);
+            let do_ungroup = cmd && i.modifiers.shift && i.key_pressed(egui::Key::G);
             let do_cmd_palette = cmd && i.key_pressed(egui::Key::K);
             let do_fit = cmd && (i.key_pressed(egui::Key::Num0) || i.key_pressed(egui::Key::Num1));
             let do_zoom_in = cmd && i.key_pressed(egui::Key::Plus);
@@ -2681,6 +2773,8 @@ impl BohatDrawApp {
                 do_save,
                 do_select_all,
                 do_duplicate,
+                do_group,
+                do_ungroup,
                 do_cmd_palette,
                 do_fit,
                 do_zoom_in,
@@ -2719,6 +2813,12 @@ impl BohatDrawApp {
         }
         if do_duplicate {
             self.duplicate_selection();
+        }
+        if do_group {
+            self.group_selected_nodes();
+        }
+        if do_ungroup {
+            self.ungroup_selected_nodes();
         }
         if do_cmd_palette {
             self.show_cmd_palette = !self.show_cmd_palette;

@@ -1728,6 +1728,27 @@ fn render_arrange_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
     }
 
     ui.separator();
+    ui.label(RichText::new("Group").strong());
+    ui.horizontal(|ui| {
+        let can_group = ids.len() >= 2;
+        if ui
+            .add_enabled(can_group, egui::Button::new("Group (Ctrl+G)"))
+            .on_hover_text("Group selected symbols so they select & move together (Alt+Click to pick one)")
+            .clicked()
+        {
+            app.group_selected_nodes();
+        }
+        let can_ungroup = app.selected_has_group();
+        if ui
+            .add_enabled(can_ungroup, egui::Button::new("Ungroup"))
+            .on_hover_text("Ungroup selected symbols (Ctrl+Shift+G)")
+            .clicked()
+        {
+            app.ungroup_selected_nodes();
+        }
+    });
+
+    ui.separator();
     ui.label(RichText::new("Align & Distribute").strong());
     ui.horizontal_wrapped(|ui| {
         for (icon, tip, mode) in [

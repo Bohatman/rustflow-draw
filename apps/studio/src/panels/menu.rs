@@ -228,6 +228,23 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                         });
 
                         ui.menu_button("Arrange", |ui| {
+                            let can_group = app.bridge.selection.selected_nodes.len() >= 2;
+                            if ui
+                                .add_enabled(can_group, egui::Button::new("Group (Ctrl+G)"))
+                                .clicked()
+                            {
+                                app.group_selected_nodes();
+                                ui.close_menu();
+                            }
+                            let can_ungroup = app.selected_has_group();
+                            if ui
+                                .add_enabled(can_ungroup, egui::Button::new("Ungroup (Ctrl+Shift+G)"))
+                                .clicked()
+                            {
+                                app.ungroup_selected_nodes();
+                                ui.close_menu();
+                            }
+                            ui.separator();
                             if ui.button("Auto-Layout: Hierarchical").clicked() {
                                 app.push_undo();
                                 app.bridge.trigger_auto_layout(LayoutAlgorithm::Hierarchical, 0.35);
