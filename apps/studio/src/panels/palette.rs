@@ -201,7 +201,7 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
 
                         // Top tab switcher: Symbols | Templates
                         ui.horizontal(|ui| {
-                            let tab_w = ((inner_w - 6.0) * 0.5).max(70.0);
+                            let tab_w = ((inner_w - 8.0) * 0.5).max(48.0);
                             let sym_active = app.palette_tab == PaletteTab::Symbols;
                             if ui
                                 .add_sized(
@@ -1858,23 +1858,26 @@ fn render_templates_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui, inner_w: f32,
     }
 
     let mut apply_request: Option<(String, String, bool)> = None;
-
-    // Reserve height for bottom configurator drawer so the 2-col visual grid stays crisp & scrollable
-    let drawer_h = 248.0_f32;
-    let grid_h = (ui.available_height() - drawer_h).max(120.0);
+    let content_w = (inner_w - 10.0).max(110.0);
 
     ScrollArea::vertical()
         .id_salt("palette_templates_grid_scroll")
-        .max_height(grid_h)
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            ui.set_max_width(content_w);
             if filtered.is_empty() {
                 ui.label(RichText::new("No templates match your filter.").size(11.0).color(muted));
                 return;
             }
-            let cols = 2usize;
+            let cols = if is_phone || content_w < 205.0 { 1usize } else { 2usize };
             let gap = 6.0_f32;
-            let tile_w = ((inner_w - 10.0 - gap) * 0.5).max(88.0);
+            let tile_outer_w = if cols == 1 {
+                content_w
+            } else {
+                ((content_w - gap) * 0.5).max(72.0)
+            };
+            let tile_inner_w = (tile_outer_w - 14.0).max(56.0);
+
             for chunk in filtered.chunks(cols) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
@@ -1900,7 +1903,8 @@ fn render_templates_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui, inner_w: f32,
                             .corner_radius(6.0)
                             .inner_margin(Margin::symmetric(6, 5))
                             .show(ui, |ui| {
-                                ui.set_width(tile_w - 14.0);
+                                ui.set_width(tile_inner_w);
+                                ui.set_max_width(tile_inner_w);
                                 // Icon + version badge header
                                 ui.horizontal(|ui| {
                                     let (ir, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
@@ -1918,8 +1922,10 @@ fn render_templates_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui, inner_w: f32,
                                 });
                                 ui.add_space(3.0);
                                 // Mini topology preview
-                                let preview_w = (tile_w - 14.0).max(60.0);
-                                let (pr, _) = ui.allocate_exact_size(Vec2::new(preview_w, 34.0), Sense::hover());
+                                let (pr, _) = ui.allocate_exact_size(
+                                    Vec2::new(tile_inner_w, if cols == 1 { 38.0 } else { 32.0 }),
+                                    Sense::hover(),
+                                );
                                 let pv_id = if is_sel {
                                     app.selected_variant_id.as_str()
                                 } else {
@@ -1935,8 +1941,14 @@ fn render_templates_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui, inner_w: f32,
                                     app.template_config.primary_instances,
                                 );
                                 ui.add_space(3.0);
-                                ui.label(RichText::new(tpl.short_name).strong().size(11.0));
-                                ui.label(RichText::new(tpl.vendor).size(9.5).color(muted));
+                                ui.add(
+                                    egui::Label::new(RichText::new(tpl.short_name).strong().size(11.0))
+                                        .truncate(),
+                                );
+                                ui.add(
+                                    egui::Label::new(RichText::new(tpl.vendor).size(9.5).color(muted))
+                                        .truncate(),
+                                );
                             })
                             .response
                             .interact(Sense::click())
@@ -1962,148 +1974,158 @@ fn render_templates_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui, inner_w: f32,
                         }
                     }
                 });
-                ui.add_space(6.0);
-            }
-        });
-
-    // Bottom pinned configurator drawer for selected template
-    if let Some(tpl) = crate::templates::TEMPLATES
-        .iter()
-        .find(|t| t.id == app.selected_template_id)
-    {
-        if !tpl.variants.iter().any(|v| v.id == app.selected_variant_id) {
-            if let Some(v0) = tpl.variants.first() {
-                app.selected_variant_id = v0.id.to_string();
-            }
-        }
-        let accent = Color32::from_rgb(tpl.accent_rgb[0], tpl.accent_rgb[1], tpl.accent_rgb[2]);
-        ui.separator();
-        Frame::new()
-            .fill(if is_dark {
-                Color32::from_rgb(31, 36, 46)
-            } else {
-                Color32::from_rgb(241, 245, 249)
-            })
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 140)))
-            .corner_radius(6.0)
-            .inner_margin(Margin::symmetric(8, 6))
-            .show(ui, |ui| {
-                ui.set_width((inner_w - 16.0).max(120.0));
-                ui.horizontal(|ui| {
-                    let (ir, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-                    draw_symbol_icon(ui.painter(), ir, tpl.icon);
-                    ui.label(RichText::new(tpl.short_name).strong().size(12.0));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new(tpl.vendor).size(10.0).color(muted));
-                    });
-                });
-                ui.add_space(4.0);
-
-                // Live mini-architecture preview for the active version
-                let (pr, _) = ui.allocate_exact_size(
-                    Vec2::new(ui.available_width().max(80.0), 46.0),
-                    Sense::hover(),
-                );
-                draw_template_mini_preview(
-                    ui.painter(),
-                    pr,
-                    tpl.id,
-                    &app.selected_variant_id,
-                    accent,
-                    is_dark,
-                    app.template_config.primary_instances,
-                );
                 ui.add_space(5.0);
+            }
 
-                // Segmented version pills
-                let mut active_note = "";
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-                    for var in tpl.variants {
-                        let v_sel = app.selected_variant_id == var.id;
-                        if v_sel {
-                            active_note = var.architecture_note;
-                        }
-                        let btn = egui::Button::new(
-                            RichText::new(var.short_label)
-                                .size(10.5)
-                                .strong()
-                                .color(if v_sel { Color32::WHITE } else { ui.visuals().text_color() }),
-                        )
-                        .fill(if v_sel { accent } else { card_bg })
-                        .corner_radius(4.0);
-                        if ui.add(btn).on_hover_text(var.label).clicked() {
-                            app.selected_variant_id = var.id.to_string();
-                            active_note = var.architecture_note;
-                        }
+            // Configurator card for selected template (scrolls cleanly with the list on small screens)
+            if let Some(tpl) = crate::templates::TEMPLATES
+                .iter()
+                .find(|t| t.id == app.selected_template_id)
+            {
+                if !tpl.variants.iter().any(|v| v.id == app.selected_variant_id) {
+                    if let Some(v0) = tpl.variants.first() {
+                        app.selected_variant_id = v0.id.to_string();
                     }
-                });
-                if !active_note.is_empty() {
-                    ui.add_space(2.0);
-                    ui.label(RichText::new(active_note).size(9.8).color(muted));
                 }
+                let accent = Color32::from_rgb(tpl.accent_rgb[0], tpl.accent_rgb[1], tpl.accent_rgb[2]);
+                let drawer_inner_w = (content_w - 16.0).max(96.0);
+                ui.add_space(2.0);
+                ui.separator();
+                ui.add_space(4.0);
+                Frame::new()
+                    .fill(if is_dark {
+                        Color32::from_rgb(31, 36, 46)
+                    } else {
+                        Color32::from_rgb(241, 245, 249)
+                    })
+                    .stroke(Stroke::new(
+                        1.0_f32,
+                        Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 140),
+                    ))
+                    .corner_radius(6.0)
+                    .inner_margin(Margin::symmetric(7, 6))
+                    .show(ui, |ui| {
+                        ui.set_width(drawer_inner_w);
+                        ui.set_max_width(drawer_inner_w);
+                        ui.horizontal(|ui| {
+                            let (ir, _) = ui.allocate_exact_size(Vec2::splat(15.0), Sense::hover());
+                            draw_symbol_icon(ui.painter(), ir, tpl.icon);
+                            ui.add(
+                                egui::Label::new(RichText::new(tpl.short_name).strong().size(11.5))
+                                    .truncate(),
+                            );
+                        });
+                        ui.add_space(4.0);
 
-                ui.add_space(5.0);
-                let (l_pri, l_ctl, l_wrk) = crate::templates::template_config_labels(tpl.id);
-                for (lbl, val) in [
-                    (l_pri, &mut app.template_config.primary_instances),
-                    (l_ctl, &mut app.template_config.control_instances),
-                    (l_wrk, &mut app.template_config.worker_instances),
-                ] {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(lbl).size(10.5));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("+").clicked() && *val < 99 {
-                                *val += 1;
+                        // Live mini-architecture preview for the active version
+                        let (pr, _) = ui.allocate_exact_size(
+                            Vec2::new(drawer_inner_w, 44.0),
+                            Sense::hover(),
+                        );
+                        draw_template_mini_preview(
+                            ui.painter(),
+                            pr,
+                            tpl.id,
+                            &app.selected_variant_id,
+                            accent,
+                            is_dark,
+                            app.template_config.primary_instances,
+                        );
+                        ui.add_space(5.0);
+
+                        // Segmented version pills
+                        let mut active_note = "";
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                            for var in tpl.variants {
+                                let v_sel = app.selected_variant_id == var.id;
+                                if v_sel {
+                                    active_note = var.architecture_note;
+                                }
+                                let btn = egui::Button::new(
+                                    RichText::new(var.short_label)
+                                        .size(10.0)
+                                        .strong()
+                                        .color(if v_sel { Color32::WHITE } else { ui.visuals().text_color() }),
+                                )
+                                .fill(if v_sel { accent } else { card_bg })
+                                .corner_radius(4.0);
+                                if ui.add(btn).on_hover_text(var.label).clicked() {
+                                    app.selected_variant_id = var.id.to_string();
+                                    active_note = var.architecture_note;
+                                }
                             }
-                            ui.add(egui::DragValue::new(val).range(1..=99).prefix("x"));
-                            if ui.small_button("-").clicked() && *val > 1 {
-                                *val -= 1;
+                        });
+                        if !active_note.is_empty() {
+                            ui.add_space(2.0);
+                            ui.add(
+                                egui::Label::new(RichText::new(active_note).size(9.5).color(muted))
+                                    .wrap(),
+                            );
+                        }
+
+                        ui.add_space(5.0);
+                        let (l_pri, l_ctl, l_wrk) = crate::templates::template_config_labels(tpl.id);
+                        for (lbl, val) in [
+                            (l_pri, &mut app.template_config.primary_instances),
+                            (l_ctl, &mut app.template_config.control_instances),
+                            (l_wrk, &mut app.template_config.worker_instances),
+                        ] {
+                            ui.horizontal(|ui| {
+                                ui.add(egui::Label::new(RichText::new(lbl).size(10.0)).truncate());
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.small_button("+").clicked() && *val < 99 {
+                                        *val += 1;
+                                    }
+                                    ui.add(egui::DragValue::new(val).range(1..=99).prefix("x"));
+                                    if ui.small_button("-").clicked() && *val > 1 {
+                                        *val -= 1;
+                                    }
+                                });
+                            });
+                        }
+
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            let btn_w = ((drawer_inner_w - 6.0) * 0.5).max(46.0);
+                            if ui
+                                .add_sized(
+                                    [btn_w, 26.0],
+                                    egui::Button::new(
+                                        RichText::new("+ Insert")
+                                            .size(10.5)
+                                            .strong()
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(teal),
+                                )
+                                .on_hover_text("Insert template below existing diagram")
+                                .clicked()
+                            {
+                                apply_request = Some((
+                                    tpl.id.to_string(),
+                                    app.selected_variant_id.clone(),
+                                    true,
+                                ));
+                            }
+                            if ui
+                                .add_sized(
+                                    [btn_w, 26.0],
+                                    egui::Button::new(RichText::new("Replace").size(10.5).strong()),
+                                )
+                                .on_hover_text("Clear current canvas and load this template")
+                                .clicked()
+                            {
+                                apply_request = Some((
+                                    tpl.id.to_string(),
+                                    app.selected_variant_id.clone(),
+                                    false,
+                                ));
                             }
                         });
                     });
-                }
-
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    let btn_w = ((ui.available_width() - 6.0) * 0.5).max(60.0);
-                    if ui
-                        .add_sized(
-                            [btn_w, 26.0],
-                            egui::Button::new(
-                                RichText::new("+ Insert")
-                                    .size(11.0)
-                                    .strong()
-                                    .color(Color32::WHITE),
-                            )
-                            .fill(teal),
-                        )
-                        .on_hover_text("Insert template below existing diagram")
-                        .clicked()
-                    {
-                        apply_request = Some((
-                            tpl.id.to_string(),
-                            app.selected_variant_id.clone(),
-                            true,
-                        ));
-                    }
-                    if ui
-                        .add_sized(
-                            [btn_w, 26.0],
-                            egui::Button::new(RichText::new("Replace").size(11.0).strong()),
-                        )
-                        .on_hover_text("Clear current canvas and load this template")
-                        .clicked()
-                    {
-                        apply_request = Some((
-                            tpl.id.to_string(),
-                            app.selected_variant_id.clone(),
-                            false,
-                        ));
-                    }
-                });
-            });
-    }
+            }
+        });
 
     if let Some((tid, vid, append)) = apply_request {
         app.apply_diagram_template(&tid, &vid, append);
