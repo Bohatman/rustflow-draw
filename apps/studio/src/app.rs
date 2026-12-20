@@ -16,9 +16,10 @@ use rustflow_core::{
 };
 use rustflow_io_formats::{
     compute_export_dimensions, compute_fit_viewport, export_animated_gif_bytes_with_camera,
-    export_animated_svg, export_document_serde_json, export_drawio_xml, export_mermaid_flowchart,
-    export_png_bytes_with_camera, export_scene_serde_json, import_document_serde_json,
-    import_drawio_xml, import_mermaid_flowchart, import_scene_serde_json,
+    export_animated_svg_with_bg, export_document_serde_json, export_drawio_xml,
+    export_mermaid_flowchart, export_png_bytes_with_camera, export_scene_serde_json,
+    import_document_serde_json, import_drawio_xml, import_mermaid_flowchart,
+    import_scene_serde_json,
 };
 use rustflow_renderer::{ExportBgStyle, HeadlessFramebuffer};
 use rustflow_ui_bridge::{EngineBridge, StencilCategory};
@@ -1992,8 +1993,53 @@ impl BohatDrawApp {
         }
     }
 
+    fn current_canvas_bg_meta(&self) -> rustflow_core::CanvasBackgroundMeta {
+        let bg_style = match self.bg_style {
+            CanvasBgStyle::Dots => "dots",
+            CanvasBgStyle::Grid => "grid",
+            CanvasBgStyle::Crosshair => "crosshair",
+            CanvasBgStyle::Isometric => "isometric",
+            CanvasBgStyle::None => "none",
+        }
+        .to_string();
+        let theme_mode = match self.theme_mode {
+            ThemeMode::Light => "light",
+            ThemeMode::Dark => "dark",
+            ThemeMode::HighContrast => "high_contrast",
+        }
+        .to_string();
+        rustflow_core::CanvasBackgroundMeta {
+            bg_style,
+            show_grid: self.show_grid,
+            theme_mode,
+        }
+    }
+
+    fn apply_document_canvas_bg(&mut self) {
+        let Some(meta) = self.bridge.document.canvas_bg.clone() else {
+            return;
+        };
+        self.bg_style = match meta.bg_style.trim().to_ascii_lowercase().as_str() {
+            "dots" => CanvasBgStyle::Dots,
+            "grid" => CanvasBgStyle::Grid,
+            "crosshair" => CanvasBgStyle::Crosshair,
+            "isometric" => CanvasBgStyle::Isometric,
+            "none" => CanvasBgStyle::None,
+            _ => self.bg_style,
+        };
+        self.show_grid = meta.show_grid;
+        self.theme_mode = match meta.theme_mode.trim().to_ascii_lowercase().as_str() {
+            "dark" => ThemeMode::Dark,
+            "high_contrast" => ThemeMode::HighContrast,
+            "light" => ThemeMode::Light,
+            _ => self.theme_mode,
+        };
+        self.bg_tile_tex = None;
+    }
+
     pub fn serialize_full_document_json(&mut self) -> Result<String, String> {
         self.bridge.sync_active_page_to_document();
+        self.bridge.document.canvas_bg = Some(self.current_canvas_bg_meta());
         export_document_serde_json(&self.bridge.document).map_err(|e| e.to_string())
     }
 
@@ -2112,7 +2158,9 @@ impl BohatDrawApp {
     }
 
     pub fn export_svg_file(&mut self) {
-        let svg = export_animated_svg(&self.bridge.scene);
+        let clear = canvas_clear_rgba(self.theme_mode);
+        let bg = self.current_export_bg();
+        let svg = export_animated_svg_with_bg(&self.bridge.scene, clear, bg);
         match platform::save_bytes_dialog("diagram.svg", svg.as_bytes()) {
             Ok(msg) => self.status_message = msg,
             Err(err) => self.status_message = err,
@@ -2388,6 +2436,7 @@ impl BohatDrawApp {
             Ok(doc) => {
                 let page_count = doc.pages().len();
                 self.bridge.document = doc;
+                self.apply_document_canvas_bg();
                 self.bridge.load_active_page_from_document();
                 self.bridge.scene.normalize_layer_order();
                 self.bridge.selection.clear();
@@ -2955,6 +3004,7 @@ impl BohatDrawApp {
                         Ok(doc) => {
                             let page_count = doc.pages().len();
                             self.bridge.document = doc;
+                            self.apply_document_canvas_bg();
                             self.bridge.load_active_page_from_document();
                             self.bridge.scene.normalize_layer_order();
                             self.bridge.selection.clear();

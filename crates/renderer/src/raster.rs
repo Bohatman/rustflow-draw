@@ -280,7 +280,7 @@ impl HeadlessFramebuffer {
         bg_style: ExportBgStyle,
     ) {
         let canvas_bg = self.pixels.first().copied().unwrap_or([248, 250, 252, 255]);
-        self.render_background(vp, bg_style);
+        self.render_background(vp, bg_style, canvas_bg);
 
         let frustum = vp.visible_world_rect();
         let visible_nodes = scene.query_visible_nodes(&frustum);
@@ -585,66 +585,109 @@ impl HeadlessFramebuffer {
         }
     }
 
-    fn render_background(&mut self, vp: &Viewport, bg_style: ExportBgStyle) {
-        let step = (vp.grid_size * vp.zoom).clamp(14.0, 80.0);
+    fn render_background(&mut self, vp: &Viewport, bg_style: ExportBgStyle, canvas_bg: [u8; 4]) {
+        let mut step = (vp.grid_size * vp.zoom).max(2.0);
+        while step < 18.0 {
+            step *= 2.0;
+        }
+        step = step.min(80.0);
         let ox = vp.pan.x.rem_euclid(step);
         let oy = vp.pan.y.rem_euclid(step);
-        let dot_col = [110, 122, 150, 74];
-        let minor_col = [136, 148, 174, 42];
-        let major_col = [112, 124, 154, 72];
+        let is_dark = srgb_luminance(canvas_bg) < 0.45;
+        let (dot_col, minor_col, major_col, iso_col) = if is_dark {
+            (
+                [150, 165, 195, 68],
+                [120, 135, 165, 36],
+                [150, 165, 200, 68],
+                [120, 135, 165, 32],
+            )
+        } else {
+            (
+                [92, 104, 134, 88],
+                [130, 142, 168, 52],
+                [100, 114, 146, 86],
+                [130, 142, 168, 44],
+            )
+        };
+        let line_w = (step / 32.0).round().clamp(1.0, 2.0) as i32;
 
         match bg_style {
             ExportBgStyle::None => {}
             ExportBgStyle::Dots => {
-                for dot in compute_visible_grid_dots(vp) {
-                    self.fill_circle_aa(dot.x.round() as i32, dot.y.round() as i32, 1, dot_col);
-                }
-            }
-            ExportBgStyle::Grid => {
-                let mut ix = 0i32;
-                let mut x = ox;
-                while x < self.width as f32 {
-                    let c = if ix % 5 == 0 { major_col } else { minor_col };
-                    self.draw_thick_line_aa(
-                        Point::new(x, 0.0),
-                        Point::new(x, self.height as f32),
-                        c,
-                        1,
-                    );
-                    x += step;
-                    ix += 1;
-                }
-                let mut iy = 0i32;
-                let mut y = oy;
-                while y < self.height as f32 {
-                    let c = if iy % 5 == 0 { major_col } else { minor_col };
-                    self.draw_thick_line_aa(
-                        Point::new(0.0, y),
-                        Point::new(self.width as f32, y),
-                        c,
-                        1,
-                    );
-                    y += step;
-                    iy += 1;
-                }
-            }
-            ExportBgStyle::Crosshair => {
-                let arm = 4.0;
+                // Match live canvas 3x3/32px tiled dot proportions at any export scale (1x, 2x, etc.)
+                let dot_sz = ((step * 3.0 / 32.0).round() as i32).clamp(1, 5);
                 let mut y = oy;
                 while y < self.height as f32 {
                     let mut x = ox;
+                    while x < self.width as f32 {
+                        let ix = x.round() as i32;
+                        let iy = y.round() as i32;
+                        if dot_sz <= 1 {
+                            self.blend_pixel(ix, iy, dot_col);
+                        } else {
+                            self.fill_rect_aa(ix, iy, ix + dot_sz, iy + dot_sz, dot_col);
+                        }
+                        x += step;
+                    }
+                    y += step;
+                }
+            }
+            ExportBgStyle::Grid => {
+                let mut x = ox;
+                while x < self.width as f32 {
+                    self.draw_thick_line_aa(
+                        Point::new(x, 0.0),
+                        Point::new(x, self.height as f32),
+                        minor_col,
+                        line_w,
+                    );
+                    x += step;
+                }
+                let mut y = oy;
+                while y < self.height as f32 {
+                    self.draw_thick_line_aa(
+                        Point::new(0.0, y),
+                        Point::new(self.width as f32, y),
+                        minor_col,
+                        line_w,
+                    );
+                    y += step;
+                }
+                let mut y = oy;
+                while y < self.height as f32 {
+                    let mut x = ox;
+                    while x < self.width as f32 {
+                        let ix = x.round() as i32;
+                        let iy = y.round() as i32;
+                        self.fill_rect_aa(ix, iy, ix + line_w, iy + line_w, major_col);
+                        x += step;
+                    }
+                    y += step;
+                }
+            }
+            ExportBgStyle::Crosshair => {
+                let arm = (step * 4.0 / 32.0).clamp(2.5, 10.0);
+                let mut y = oy + step * 0.5;
+                if y >= step {
+                    y -= step;
+                }
+                while y < self.height as f32 {
+                    let mut x = ox + step * 0.5;
+                    if x >= step {
+                        x -= step;
+                    }
                     while x < self.width as f32 {
                         self.draw_thick_line_aa(
                             Point::new(x - arm, y),
                             Point::new(x + arm, y),
                             major_col,
-                            1,
+                            line_w,
                         );
                         self.draw_thick_line_aa(
                             Point::new(x, y - arm),
                             Point::new(x, y + arm),
                             major_col,
-                            1,
+                            line_w,
                         );
                         x += step;
                     }
@@ -652,7 +695,7 @@ impl HeadlessFramebuffer {
                 }
             }
             ExportBgStyle::Isometric => {
-                let iso_step = step * 1.6;
+                let iso_step = (step * 1.6).max(1.0);
                 let h = self.height as f32;
                 let w = self.width as f32;
                 let mut d = -h * 1.8 + vp.pan.x.rem_euclid(iso_step);
@@ -660,14 +703,14 @@ impl HeadlessFramebuffer {
                     self.draw_thick_line_aa(
                         Point::new(d, 0.0),
                         Point::new(d + h * 1.732, h),
-                        minor_col,
-                        1,
+                        iso_col,
+                        line_w,
                     );
                     self.draw_thick_line_aa(
                         Point::new(d, 0.0),
                         Point::new(d - h * 1.732, h),
-                        minor_col,
-                        1,
+                        iso_col,
+                        line_w,
                     );
                     d += iso_step;
                 }

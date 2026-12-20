@@ -4,6 +4,32 @@ use crate::command::CommandHistory;
 use crate::scene::{NodeId, PageId, SceneGraph};
 use crate::selection::SelectionState;
 use crate::{Point, Rect, Viewport};
+use serde::{Deserialize, Serialize};
+
+fn default_show_grid() -> bool {
+    true
+}
+
+/// Canvas background & theme metadata attached to a saved document file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanvasBackgroundMeta {
+    #[serde(default)]
+    pub bg_style: String,
+    #[serde(default = "default_show_grid")]
+    pub show_grid: bool,
+    #[serde(default)]
+    pub theme_mode: String,
+}
+
+impl Default for CanvasBackgroundMeta {
+    fn default() -> Self {
+        Self {
+            bg_style: "dots".to_string(),
+            show_grid: true,
+            theme_mode: "light".to_string(),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Page {
@@ -32,6 +58,7 @@ impl Page {
 #[derive(Debug, Clone)]
 pub struct Document {
     pub title: String,
+    pub canvas_bg: Option<CanvasBackgroundMeta>,
     pages: Vec<Page>,
     active_page_id: PageId,
     next_page_id: PageId,
@@ -49,6 +76,7 @@ impl Document {
         let first_page = Page::new(1, "Page-1", width, height);
         Self {
             title: title.into(),
+            canvas_bg: None,
             pages: vec![first_page],
             active_page_id: 1,
             next_page_id: 2,

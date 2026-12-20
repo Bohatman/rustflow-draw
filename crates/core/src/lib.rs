@@ -12,7 +12,7 @@ pub mod telemetry;
 
 pub use command::{Command, CommandHistory};
 pub use crdt::{CrdtOp, CrdtReplica, HlcTimestamp, ThemeTokens};
-pub use document::{Document, MinimapNodeBox, MinimapSnapshot, Page};
+pub use document::{CanvasBackgroundMeta, Document, MinimapNodeBox, MinimapSnapshot, Page};
 pub use math3d::{Camera3D, ProjectionMode, Vec3};
 pub use plugin::{
     CustomLayoutPlugin, EdgeShaderPlugin, PluginRegistry, PluginStencilDescriptor,

@@ -1077,6 +1077,14 @@ fn emit_svg_layer_shape(
 
 /// Export a `SceneGraph` to animated SVG with embedded CSS `@keyframes` and `<animateMotion>`.
 pub fn export_animated_svg(scene: &SceneGraph) -> String {
+    export_animated_svg_with_bg(scene, [255, 255, 255, 0], ExportBgStyle::None)
+}
+
+pub fn export_animated_svg_with_bg(
+    scene: &SceneGraph,
+    clear_rgba: [u8; 4],
+    bg_style: ExportBgStyle,
+) -> String {
     let bounds = scene
         .world_bounds()
         .unwrap_or_else(|| Rect::new(0.0, 0.0, 800.0, 600.0))
@@ -1094,6 +1102,72 @@ pub fn export_animated_svg(scene: &SceneGraph) -> String {
     svg.push_str("    .rfd-node-body { font-family: Inter, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; font-weight: 400; }\n");
     svg.push_str("    .rfd-edge-label { font-family: Inter, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; font-weight: 500; }\n");
     svg.push_str("  </style>\n");
+
+    let is_dark = (clear_rgba[0] as u32 * 299 + clear_rgba[1] as u32 * 587 + clear_rgba[2] as u32 * 114) < 128_000;
+    if clear_rgba[3] > 0 {
+        svg.push_str(&format!(
+            "  <rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" fill=\"rgb({},{},{})\" fill-opacity=\"{:.2}\"/>\n",
+            bounds.x,
+            bounds.y,
+            bounds.width,
+            bounds.height,
+            clear_rgba[0],
+            clear_rgba[1],
+            clear_rgba[2],
+            clear_rgba[3] as f32 / 255.0
+        ));
+    }
+    if !matches!(bg_style, ExportBgStyle::None) {
+        let (dot_col, minor_col, major_col, iso_col) = if is_dark {
+            (
+                "rgba(150,165,195,0.27)",
+                "rgba(120,135,165,0.14)",
+                "rgba(150,165,200,0.27)",
+                "rgba(120,135,165,0.13)",
+            )
+        } else {
+            (
+                "rgba(92,104,134,0.35)",
+                "rgba(130,142,168,0.20)",
+                "rgba(100,114,146,0.34)",
+                "rgba(130,142,168,0.17)",
+            )
+        };
+        let step = 24.0_f32;
+        svg.push_str("  <defs>\n");
+        match bg_style {
+            ExportBgStyle::Dots => {
+                svg.push_str(&format!(
+                    "    <pattern id=\"rfd-bg\" width=\"{step}\" height=\"{step}\" patternUnits=\"userSpaceOnUse\">\n      <rect x=\"0\" y=\"0\" width=\"2.2\" height=\"2.2\" fill=\"{dot_col}\"/>\n    </pattern>\n"
+                ));
+            }
+            ExportBgStyle::Grid => {
+                svg.push_str(&format!(
+                    "    <pattern id=\"rfd-bg\" width=\"{step}\" height=\"{step}\" patternUnits=\"userSpaceOnUse\">\n      <path d=\"M {step} 0 L 0 0 0 {step}\" fill=\"none\" stroke=\"{minor_col}\" stroke-width=\"1\"/>\n      <rect x=\"0\" y=\"0\" width=\"1.5\" height=\"1.5\" fill=\"{major_col}\"/>\n    </pattern>\n"
+                ));
+            }
+            ExportBgStyle::Crosshair => {
+                let half = step * 0.5;
+                svg.push_str(&format!(
+                    "    <pattern id=\"rfd-bg\" width=\"{step}\" height=\"{step}\" patternUnits=\"userSpaceOnUse\">\n      <path d=\"M {:.1} {:.1} L {:.1} {:.1} M {:.1} {:.1} L {:.1} {:.1}\" stroke=\"{major_col}\" stroke-width=\"1\"/>\n    </pattern>\n",
+                    half - 3.0, half, half + 3.0, half, half, half - 3.0, half, half + 3.0
+                ));
+            }
+            ExportBgStyle::Isometric => {
+                let iso_w = step * 1.6;
+                let iso_h = iso_w / 1.732;
+                svg.push_str(&format!(
+                    "    <pattern id=\"rfd-bg\" width=\"{iso_w:.2}\" height=\"{iso_h:.2}\" patternUnits=\"userSpaceOnUse\">\n      <path d=\"M 0 0 L {iso_w:.2} {iso_h:.2} M {iso_w:.2} 0 L 0 {iso_h:.2}\" fill=\"none\" stroke=\"{iso_col}\" stroke-width=\"1\"/>\n    </pattern>\n"
+                ));
+            }
+            ExportBgStyle::None => {}
+        }
+        svg.push_str("  </defs>\n");
+        svg.push_str(&format!(
+            "  <rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" fill=\"url(#rfd-bg)\"/>\n",
+            bounds.x, bounds.y, bounds.width, bounds.height
+        ));
+    }
 
     let emit_node_svg = |svg: &mut String, node: &Node| {
         if !node.visible {
@@ -1114,6 +1188,16 @@ pub fn export_animated_svg(scene: &SceneGraph) -> String {
             node.style.corner_radius
         ));
         if node.custom_layers.is_empty() || node.image_data.is_some() {
+            let stroke_w = if matches!(node.style.border_style, rustflow_core::BorderStyle::None) {
+                0.0
+            } else {
+                node.style.stroke_width
+            };
+            let stroke_attr = if stroke_w <= 0.01 {
+                "none".to_string()
+            } else {
+                node.style.stroke.to_css_hex()
+            };
             svg.push_str(&format!(
                 "    <rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{:.1}\" fill=\"{}\" fill-opacity=\"{:.2}\" stroke=\"{}\" stroke-width=\"{:.1}\"/>\n",
                 node.bounds.x,
@@ -1123,8 +1207,8 @@ pub fn export_animated_svg(scene: &SceneGraph) -> String {
                 node.style.corner_radius,
                 node.style.fill.to_css_hex(),
                 fill_opacity,
-                node.style.stroke.to_css_hex(),
-                node.style.stroke_width
+                stroke_attr,
+                stroke_w
             ));
         }
         if let Some(bytes) = node.image_data.as_deref() {
@@ -1769,6 +1853,8 @@ struct SerdeDocumentPayload {
     title: String,
     #[serde(default)]
     active_page_index: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    canvas_bg: Option<rustflow_core::CanvasBackgroundMeta>,
     pages: Vec<SerdePagePayload>,
 }
 
@@ -1864,6 +1950,7 @@ pub fn export_document_serde_json(doc: &Document) -> Result<String, FormatError>
         version: NATIVE_FORMAT_VERSION.to_string(),
         title: doc.title.clone(),
         active_page_index,
+        canvas_bg: doc.canvas_bg.clone(),
         pages,
     };
     serde_json::to_string_pretty(&payload)
@@ -1902,6 +1989,7 @@ pub fn import_document_serde_json(
                 doc_payload.title
             };
             let mut doc = Document::new(title, safe_w, safe_h);
+            doc.canvas_bg = doc_payload.canvas_bg;
             let mut page_ids = Vec::with_capacity(doc_payload.pages.len());
             for (idx, p) in doc_payload.pages.into_iter().enumerate() {
                 let scene = build_sanitized_scene(p.nodes, p.edges)?;
