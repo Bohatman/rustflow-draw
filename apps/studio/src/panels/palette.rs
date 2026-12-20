@@ -2261,8 +2261,11 @@ fn render_templates_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui, inner_w: f32,
                                     (l_wrk, &mut app.template_config.worker_instances),
                                 ] {
                                     ui.horizontal(|ui| {
+                                        ui.set_max_width(card_inner_w);
+                                        ui.spacing_mut().item_spacing.x = 3.0;
                                         ui.add(egui::Label::new(RichText::new(lbl).size(10.0)).truncate());
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            ui.spacing_mut().item_spacing.x = 3.0;
                                             if ui.small_button("+").clicked() && *val < 99 {
                                                 *val += 1;
                                             }
@@ -2276,11 +2279,14 @@ fn render_templates_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui, inner_w: f32,
 
                                 ui.add_space(5.0);
                                 ui.horizontal(|ui| {
-                                    let third = ((card_inner_w - 8.0) / 3.0).max(40.0);
+                                    ui.set_max_width(card_inner_w);
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    ui.spacing_mut().button_padding = Vec2::new(3.0, 3.0);
+                                    let third = ((card_inner_w - 8.0) / 3.0).floor().max(32.0);
                                     if ui
                                         .add_sized(
                                             [third, 24.0],
-                                            egui::Button::new(RichText::new("Preview").size(10.0).strong()),
+                                            egui::Button::new(RichText::new("Preview").size(9.5).strong()),
                                         )
                                         .on_hover_text("Open full-size labeled diagram preview")
                                         .clicked()
@@ -2292,7 +2298,7 @@ fn render_templates_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui, inner_w: f32,
                                             [third, 24.0],
                                             egui::Button::new(
                                                 RichText::new("+ Insert")
-                                                    .size(10.0)
+                                                    .size(9.5)
                                                     .strong()
                                                     .color(Color32::WHITE),
                                             )
@@ -2310,7 +2316,7 @@ fn render_templates_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui, inner_w: f32,
                                     if ui
                                         .add_sized(
                                             [third, 24.0],
-                                            egui::Button::new(RichText::new("Replace").size(10.0).strong()),
+                                            egui::Button::new(RichText::new("Replace").size(9.5).strong()),
                                         )
                                         .on_hover_text("Clear current canvas and load this template")
                                         .clicked()
