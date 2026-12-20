@@ -235,13 +235,25 @@ impl HeadlessFramebuffer {
             return;
         }
         let dst = self.pixels[idx];
-        let a = src[3] as f32 / 255.0;
-        let inv = 1.0 - a;
+        let sa = src[3] as f32 / 255.0;
+        let da = dst[3] as f32 / 255.0;
+        let out_a = sa + da * (1.0 - sa);
+        if out_a <= 1e-6 {
+            self.pixels[idx] = [0, 0, 0, 0];
+            return;
+        }
+        let da_term = da * (1.0 - sa);
         self.pixels[idx] = [
-            (src[0] as f32 * a + dst[0] as f32 * inv).round() as u8,
-            (src[1] as f32 * a + dst[1] as f32 * inv).round() as u8,
-            (src[2] as f32 * a + dst[2] as f32 * inv).round() as u8,
-            255,
+            ((src[0] as f32 * sa + dst[0] as f32 * da_term) / out_a)
+                .round()
+                .clamp(0.0, 255.0) as u8,
+            ((src[1] as f32 * sa + dst[1] as f32 * da_term) / out_a)
+                .round()
+                .clamp(0.0, 255.0) as u8,
+            ((src[2] as f32 * sa + dst[2] as f32 * da_term) / out_a)
+                .round()
+                .clamp(0.0, 255.0) as u8,
+            (out_a * 255.0).round().clamp(0.0, 255.0) as u8,
         ];
     }
 
@@ -279,8 +291,17 @@ impl HeadlessFramebuffer {
         time_seconds: f32,
         bg_style: ExportBgStyle,
     ) {
-        let canvas_bg = self.pixels.first().copied().unwrap_or([248, 250, 252, 255]);
-        self.render_background(vp, bg_style, canvas_bg);
+        let raw_bg = self.pixels.first().copied().unwrap_or([248, 250, 252, 255]);
+        // Transparent export canvas ([0,0,0,0]) should keep authored text contrast (light assumption),
+        // not treat alpha=0 as a black dark-mode background.
+        let canvas_bg = if raw_bg[3] == 0 {
+            [248, 250, 252, 255]
+        } else {
+            raw_bg
+        };
+        if !matches!(bg_style, ExportBgStyle::None) {
+            self.render_background(vp, bg_style, canvas_bg);
+        }
 
         let frustum = vp.visible_world_rect();
         let visible_nodes = scene.query_visible_nodes(&frustum);

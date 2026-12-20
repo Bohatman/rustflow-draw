@@ -162,6 +162,7 @@ pub struct BohatDrawApp {
     pub theme_mode: ThemeMode,
     pub show_grid: bool,
     pub bg_style: CanvasBgStyle,
+    pub export_transparent: bool,
     pub snap_to_grid: bool,
     pub show_minimap: bool,
     pub show_palette: bool,
@@ -575,6 +576,7 @@ impl BohatDrawApp {
             theme_mode: ThemeMode::Light,
             show_grid: true,
             bg_style: CanvasBgStyle::Dots,
+            export_transparent: true,
             snap_to_grid: true,
             show_minimap: true,
             show_palette: true,
@@ -1957,9 +1959,16 @@ impl BohatDrawApp {
         }
     }
 
+    fn current_export_clear_and_bg(&self) -> ([u8; 4], ExportBgStyle) {
+        if self.export_transparent {
+            ([0, 0, 0, 0], ExportBgStyle::None)
+        } else {
+            (canvas_clear_rgba(self.theme_mode), self.current_export_bg())
+        }
+    }
+
     pub fn copy_diagram_png(&mut self) {
-        let clear = canvas_clear_rgba(self.theme_mode);
-        let bg = self.current_export_bg();
+        let (clear, bg) = self.current_export_clear_and_bg();
         let cam = if self.camera_3d.is_active() {
             Some(self.camera_3d)
         } else {
@@ -1976,8 +1985,7 @@ impl BohatDrawApp {
     }
 
     pub fn copy_diagram_gif(&mut self) {
-        let clear = canvas_clear_rgba(self.theme_mode);
-        let bg = self.current_export_bg();
+        let (clear, bg) = self.current_export_clear_and_bg();
         let cam = if self.camera_3d.is_active() {
             Some(self.camera_3d)
         } else {
@@ -2158,8 +2166,7 @@ impl BohatDrawApp {
     }
 
     pub fn export_svg_file(&mut self) {
-        let clear = canvas_clear_rgba(self.theme_mode);
-        let bg = self.current_export_bg();
+        let (clear, bg) = self.current_export_clear_and_bg();
         let svg = export_animated_svg_with_bg(&self.bridge.scene, clear, bg);
         match platform::save_bytes_dialog("diagram.svg", svg.as_bytes()) {
             Ok(msg) => self.status_message = msg,
@@ -2168,8 +2175,7 @@ impl BohatDrawApp {
     }
 
     pub fn export_png_file(&mut self) {
-        let clear = canvas_clear_rgba(self.theme_mode);
-        let bg = self.current_export_bg();
+        let (clear, bg) = self.current_export_clear_and_bg();
         let cam = if self.camera_3d.is_active() {
             Some(self.camera_3d)
         } else {
@@ -2186,8 +2192,7 @@ impl BohatDrawApp {
     }
 
     pub fn export_gif_file(&mut self) {
-        let clear = canvas_clear_rgba(self.theme_mode);
-        let bg = self.current_export_bg();
+        let (clear, bg) = self.current_export_clear_and_bg();
         let cam = if self.camera_3d.is_active() {
             Some(self.camera_3d)
         } else {

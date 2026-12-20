@@ -129,6 +129,7 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                                 app.export_drawio_file();
                                 ui.close_menu();
                             }
+                            ui.checkbox(&mut app.export_transparent, "Transparent Export BG");
                             if ui.button("Export Animated SVG").clicked() {
                                 app.export_svg_file();
                                 ui.close_menu();
@@ -1158,6 +1159,7 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                             app.export_json_file();
                             ui.close_menu();
                         }
+                        ui.checkbox(&mut app.export_transparent, "Transparent Export BG");
                         if ui.button("Export PNG").clicked() {
                             app.export_png_file();
                             ui.close_menu();

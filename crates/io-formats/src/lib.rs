@@ -1824,6 +1824,9 @@ pub fn export_animated_gif_bytes_with_camera(
             // Speed=6 balances sharp text palette quality with fast WASM main-thread encoding.
             let mut frame = gif::Frame::from_rgba_speed(width as u16, height as u16, &mut rgba, 6);
             frame.delay = delay_cs;
+            if clear_rgba[3] == 0 {
+                frame.dispose = gif::DisposalMethod::Background;
+            }
             encoder
                 .write_frame(&frame)
                 .map_err(|e| FormatError::EncodeError(format!("GIF frame error: {e}")))?;
