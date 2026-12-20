@@ -962,6 +962,294 @@ pub fn render_extra_modals(app: &mut BohatDrawApp, ctx: &egui::Context) {
         app.show_ai_modal = open;
     }
 
+    if app.show_template_preview {
+        let mut open = app.show_template_preview;
+        let is_dark = matches!(app.theme_mode, ThemeMode::Dark);
+        let screen = ctx.screen_rect();
+        let win_w = (screen.width() - 24.0).clamp(280.0, 760.0);
+        let win_h = (screen.height() - 48.0).clamp(320.0, 520.0);
+        let mut apply_request: Option<(String, String, bool)> = None;
+
+        if let Some(tpl) = crate::templates::TEMPLATES
+            .iter()
+            .find(|t| t.id == app.selected_template_id)
+        {
+            if !tpl.variants.iter().any(|v| v.id == app.selected_variant_id) {
+                if let Some(v0) = tpl.variants.first() {
+                    app.selected_variant_id = v0.id.to_string();
+                }
+            }
+            let accent = Color32::from_rgb(tpl.accent_rgb[0], tpl.accent_rgb[1], tpl.accent_rgb[2]);
+            let teal = Color32::from_rgb(15, 118, 110);
+            let muted = if is_dark {
+                Color32::from_rgb(156, 163, 175)
+            } else {
+                Color32::from_rgb(100, 116, 139)
+            };
+
+            egui::Window::new(format!("Template Preview - {}", tpl.name))
+                .open(&mut open)
+                .resizable(true)
+                .collapsible(false)
+                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .default_size(Vec2::new(win_w, win_h))
+                .show(ctx, |ui| {
+                    // Version toggle strip
+                    let mut active_note = "";
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Version:").strong().size(11.5));
+                        for var in tpl.variants {
+                            let v_sel = app.selected_variant_id == var.id;
+                            if v_sel {
+                                active_note = var.architecture_note;
+                            }
+                            let btn = egui::Button::new(
+                                RichText::new(var.short_label)
+                                    .size(11.0)
+                                    .strong()
+                                    .color(if v_sel { Color32::WHITE } else { ui.visuals().text_color() }),
+                            )
+                            .fill(if v_sel { accent } else { ui.visuals().faint_bg_color })
+                            .corner_radius(4.0);
+                            if ui.add(btn).on_hover_text(var.label).clicked() {
+                                app.selected_variant_id = var.id.to_string();
+                                active_note = var.architecture_note;
+                            }
+                        }
+                    });
+                    if !active_note.is_empty() {
+                        ui.label(RichText::new(active_note).size(10.5).color(muted));
+                    }
+                    ui.add_space(4.0);
+
+                    // Build real preview scene
+                    let mut preview_scene = rustflow_core::SceneGraph::new();
+                    crate::templates::instantiate_template(
+                        &mut preview_scene,
+                        tpl.id,
+                        &app.selected_variant_id,
+                        app.template_config,
+                        0.0,
+                        0.0,
+                    );
+                    preview_scene.normalize_layer_order();
+
+                    // Vector canvas area
+                    let avail = ui.available_size();
+                    let canvas_h = (avail.y - 44.0).max(160.0);
+                    let (crect, _) = ui.allocate_exact_size(
+                        Vec2::new(avail.x.max(200.0), canvas_h),
+                        Sense::hover(),
+                    );
+                    let painter = ui.painter_at(crect);
+                    let bg = if is_dark {
+                        Color32::from_rgb(20, 24, 32)
+                    } else {
+                        Color32::from_rgb(248, 250, 252)
+                    };
+                    painter.rect_filled(crect, egui::CornerRadius::same(6), bg);
+                    painter.rect_stroke(
+                        crect,
+                        egui::CornerRadius::same(6),
+                        Stroke::new(1.0_f32, Color32::from_rgb(148, 163, 184)),
+                        egui::StrokeKind::Inside,
+                    );
+
+                    if let Some(wb) = preview_scene.world_bounds() {
+                        let pad = 22.0_f32;
+                        let sx = ((crect.width() - pad * 2.0) / wb.width.max(1.0)).max(0.05);
+                        let sy = ((crect.height() - pad * 2.0) / wb.height.max(1.0)).max(0.05);
+                        let scale = sx.min(sy).min(1.15);
+                        let ox = crect.center().x - (wb.x + wb.width * 0.5) * scale;
+                        let oy = crect.center().y - (wb.y + wb.height * 0.5) * scale;
+                        let map_pt = |wx: f32, wy: f32| egui::Pos2::new(ox + wx * scale, oy + wy * scale);
+                        let map_rect = |r: Rect| {
+                            egui::Rect::from_min_max(
+                                map_pt(r.x, r.y),
+                                map_pt(r.right(), r.bottom()),
+                            )
+                        };
+
+                        // 1. Sections
+                        for node in preview_scene.nodes() {
+                            if !node.is_section && !matches!(node.shape, ShapeKind::Section) {
+                                continue;
+                            }
+                            let nr = map_rect(node.bounds);
+                            let sc = to_color32(node.style.stroke);
+                            painter.rect_filled(
+                                nr,
+                                egui::CornerRadius::same(6),
+                                Color32::from_rgba_unmultiplied(sc.r(), sc.g(), sc.b(), if is_dark { 30 } else { 20 }),
+                            );
+                            painter.rect_stroke(
+                                nr,
+                                egui::CornerRadius::same(6),
+                                Stroke::new(1.2_f32, sc),
+                                egui::StrokeKind::Inside,
+                            );
+                            painter.text(
+                                egui::Pos2::new(nr.min.x + 6.0, nr.min.y + 4.0),
+                                Align2::LEFT_TOP,
+                                &node.title,
+                                FontId::proportional((11.0 * scale).clamp(8.0, 12.0)),
+                                sc,
+                            );
+                        }
+
+                        // 2. Edges
+                        for edge in preview_scene.edges() {
+                            let Some(sn) = preview_scene.nodes().iter().find(|n| n.id == edge.source_node) else {
+                                continue;
+                            };
+                            let Some(tn) = preview_scene.nodes().iter().find(|n| n.id == edge.target_node) else {
+                                continue;
+                            };
+                            let a = map_pt(sn.bounds.center().x, sn.bounds.center().y);
+                            let b = map_pt(tn.bounds.center().x, tn.bounds.center().y);
+                            let ec = to_color32(edge.stroke);
+                            painter.line_segment([a, b], Stroke::new((1.6 * scale).clamp(1.0, 2.2), ec));
+                            if !edge.label.is_empty() && scale >= 0.42 {
+                                let mid = egui::Pos2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+                                let gal = painter.layout_no_wrap(
+                                    edge.label.clone(),
+                                    FontId::proportional((9.5 * scale).clamp(7.5, 10.5)),
+                                    if is_dark { Color32::from_rgb(226, 232, 240) } else { Color32::from_rgb(30, 41, 59) },
+                                );
+                                let pill = egui::Rect::from_center_size(mid, gal.size() + Vec2::new(6.0, 2.0));
+                                painter.rect_filled(
+                                    pill,
+                                    egui::CornerRadius::same(3),
+                                    if is_dark {
+                                        Color32::from_rgba_unmultiplied(15, 23, 42, 220)
+                                    } else {
+                                        Color32::from_rgba_unmultiplied(255, 255, 255, 225)
+                                    },
+                                );
+                                painter.galley(pill.min + Vec2::new(3.0, 1.0), gal, Color32::WHITE);
+                            }
+                        }
+
+                        // 3. Nodes (with stacked replica layers, icons, titles, and xN badges)
+                        for node in preview_scene.nodes() {
+                            if node.is_section || matches!(node.shape, ShapeKind::Section) {
+                                continue;
+                            }
+                            let nr = map_rect(node.bounds);
+                            let sc = to_color32(node.style.stroke);
+                            let card_fill = if is_dark {
+                                Color32::from_rgb(36, 42, 54)
+                            } else {
+                                Color32::WHITE
+                            };
+                            if node.instance_count > 1 {
+                                let layers = (node.instance_count - 1).min(2);
+                                let step = (4.5 * scale).clamp(2.0, 6.0);
+                                for i in (1..=layers).rev() {
+                                    let rr = nr.translate(Vec2::new(step * i as f32, -step * i as f32));
+                                    painter.rect_filled(rr, egui::CornerRadius::same(4), card_fill);
+                                    painter.rect_stroke(
+                                        rr,
+                                        egui::CornerRadius::same(4),
+                                        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(sc.r(), sc.g(), sc.b(), 170)),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
+                            }
+                            painter.rect_filled(nr, egui::CornerRadius::same(4), card_fill);
+                            painter.rect_stroke(
+                                nr,
+                                egui::CornerRadius::same(4),
+                                Stroke::new((1.5 * scale).clamp(1.0, 2.0), sc),
+                                egui::StrokeKind::Inside,
+                            );
+
+                            let text_col = if is_dark {
+                                Color32::from_rgb(241, 245, 249)
+                            } else {
+                                Color32::from_rgb(15, 23, 42)
+                            };
+                            let mut text_y = nr.center().y;
+                            if let Some(icon) = node.icon {
+                                let isz = (nr.height() * 0.34).clamp(10.0, 20.0);
+                                let ir = egui::Rect::from_center_size(
+                                    egui::Pos2::new(nr.center().x, nr.min.y + isz * 0.72 + 2.0),
+                                    Vec2::splat(isz),
+                                );
+                                draw_symbol_icon(&painter, ir, icon);
+                                text_y = ir.max.y + (nr.max.y - ir.max.y) * 0.38;
+                            }
+                            let t_font = FontId::proportional((11.5 * scale).clamp(7.5, 12.0));
+                            painter.text(
+                                egui::Pos2::new(nr.center().x, text_y),
+                                Align2::CENTER_CENTER,
+                                &node.title,
+                                t_font,
+                                text_col,
+                            );
+                            if !node.body.is_empty() && nr.height() >= 34.0 {
+                                painter.text(
+                                    egui::Pos2::new(nr.center().x, (text_y + 11.0 * scale).min(nr.max.y - 6.0)),
+                                    Align2::CENTER_CENTER,
+                                    &node.body,
+                                    FontId::proportional((9.5 * scale).clamp(6.8, 10.0)),
+                                    muted,
+                                );
+                            }
+                            if node.instance_count > 1 {
+                                let btxt = format!("x{}", node.instance_count);
+                                let gal = painter.layout_no_wrap(
+                                    btxt,
+                                    FontId::proportional((9.5 * scale).clamp(8.0, 11.0)),
+                                    Color32::WHITE,
+                                );
+                                let psz = gal.size() + Vec2::new(8.0, 3.0);
+                                let pr = egui::Rect::from_min_size(
+                                    egui::Pos2::new(nr.max.x - psz.x + 3.0, nr.min.y - psz.y * 0.45),
+                                    psz,
+                                );
+                                painter.rect_filled(pr, egui::CornerRadius::same(6), teal);
+                                painter.galley(pr.min + Vec2::new(4.0, 1.5), gal, Color32::WHITE);
+                            }
+                        }
+                    }
+
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("+ Insert into Canvas")
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(teal),
+                            )
+                            .clicked()
+                        {
+                            apply_request = Some((
+                                tpl.id.to_string(),
+                                app.selected_variant_id.clone(),
+                                true,
+                            ));
+                        }
+                        if ui.button("Replace Canvas").clicked() {
+                            apply_request = Some((
+                                tpl.id.to_string(),
+                                app.selected_variant_id.clone(),
+                                false,
+                            ));
+                        }
+                    });
+                });
+        }
+        app.show_template_preview = open;
+        if let Some((tid, vid, append)) = apply_request {
+            app.apply_diagram_template(&tid, &vid, append);
+            app.show_template_preview = false;
+        }
+    }
+
     if app.show_guide_tour {
         let steps: [(&str, &str, &str); 6] = [
             (
