@@ -1903,52 +1903,66 @@ fn render_templates_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui, inner_w: f32,
                             .corner_radius(6.0)
                             .inner_margin(Margin::symmetric(6, 5))
                             .show(ui, |ui| {
-                                ui.set_width(tile_inner_w);
-                                ui.set_max_width(tile_inner_w);
-                                // Icon + version badge header
-                                ui.horizontal(|ui| {
-                                    let (ir, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-                                    draw_symbol_icon(ui.painter(), ir, tpl.icon);
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if tpl.variants.len() > 1 {
-                                            ui.label(
-                                                RichText::new(format!("{} ver", tpl.variants.len()))
-                                                    .size(9.5)
-                                                    .strong()
-                                                    .color(accent),
+                                ui.vertical(|ui| {
+                                    ui.set_width(tile_inner_w);
+                                    ui.set_max_width(tile_inner_w);
+                                    // Icon + version badge header
+                                    ui.horizontal(|ui| {
+                                        let (ir, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                                        draw_symbol_icon(ui.painter(), ir, tpl.icon);
+                                        if cols == 1 {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(tpl.short_name).strong().size(11.5),
+                                                )
+                                                .truncate(),
                                             );
                                         }
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            if tpl.variants.len() > 1 {
+                                                ui.label(
+                                                    RichText::new(format!("{} ver", tpl.variants.len()))
+                                                        .size(9.5)
+                                                        .strong()
+                                                        .color(accent),
+                                                );
+                                            }
+                                        });
                                     });
+                                    ui.add_space(3.0);
+                                    // Mini topology preview
+                                    let (pr, _) = ui.allocate_exact_size(
+                                        Vec2::new(tile_inner_w, if cols == 1 { 40.0 } else { 32.0 }),
+                                        Sense::hover(),
+                                    );
+                                    let pv_id = if is_sel {
+                                        app.selected_variant_id.as_str()
+                                    } else {
+                                        tpl.variants.first().map(|v| v.id).unwrap_or("")
+                                    };
+                                    draw_template_mini_preview(
+                                        ui.painter(),
+                                        pr,
+                                        tpl.id,
+                                        pv_id,
+                                        accent,
+                                        is_dark,
+                                        app.template_config.primary_instances,
+                                    );
+                                    ui.add_space(3.0);
+                                    if cols > 1 {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(tpl.short_name).strong().size(11.0),
+                                            )
+                                            .truncate(),
+                                        );
+                                    }
+                                    ui.add(
+                                        egui::Label::new(RichText::new(tpl.vendor).size(9.5).color(muted))
+                                            .truncate(),
+                                    );
                                 });
-                                ui.add_space(3.0);
-                                // Mini topology preview
-                                let (pr, _) = ui.allocate_exact_size(
-                                    Vec2::new(tile_inner_w, if cols == 1 { 38.0 } else { 32.0 }),
-                                    Sense::hover(),
-                                );
-                                let pv_id = if is_sel {
-                                    app.selected_variant_id.as_str()
-                                } else {
-                                    tpl.variants.first().map(|v| v.id).unwrap_or("")
-                                };
-                                draw_template_mini_preview(
-                                    ui.painter(),
-                                    pr,
-                                    tpl.id,
-                                    pv_id,
-                                    accent,
-                                    is_dark,
-                                    app.template_config.primary_instances,
-                                );
-                                ui.add_space(3.0);
-                                ui.add(
-                                    egui::Label::new(RichText::new(tpl.short_name).strong().size(11.0))
-                                        .truncate(),
-                                );
-                                ui.add(
-                                    egui::Label::new(RichText::new(tpl.vendor).size(9.5).color(muted))
-                                        .truncate(),
-                                );
                             })
                             .response
                             .interact(Sense::click())
