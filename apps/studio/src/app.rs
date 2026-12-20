@@ -233,6 +233,11 @@ pub struct BohatDrawApp {
     pub ai_tokens: Vec<crate::inventory::AiTokenInfo>,
     pub ai_last_created_token: Option<String>,
     pub ai_tokens_loaded: bool,
+    pub show_templates_modal: bool,
+    pub template_category: crate::templates::TemplateCategory,
+    pub template_search: String,
+    pub selected_template_id: String,
+    pub selected_variant_id: String,
     pub show_cmd_palette: bool,
     pub cmd_query: String,
     pub show_shortcuts: bool,
@@ -651,6 +656,11 @@ impl BohatDrawApp {
             ai_tokens: Vec::new(),
             ai_last_created_token: None,
             ai_tokens_loaded: false,
+            show_templates_modal: false,
+            template_category: crate::templates::TemplateCategory::All,
+            template_search: String::new(),
+            selected_template_id: "apache-kafka".to_string(),
+            selected_variant_id: "kraft".to_string(),
             show_cmd_palette: false,
             cmd_query: String::new(),
             show_shortcuts: false,
@@ -1354,6 +1364,57 @@ impl BohatDrawApp {
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.set_status("Loaded Flowchart template");
+        self.broadcast_scene_snapshot();
+    }
+
+    pub fn apply_diagram_template(&mut self, template_id: &str, variant_id: &str, append: bool) {
+        let tpl = crate::templates::TEMPLATES
+            .iter()
+            .find(|t| t.id == template_id);
+        let title = tpl.map(|t| t.name).unwrap_or("Template");
+        let variant_label = tpl
+            .and_then(|t| t.variants.iter().find(|v| v.id == variant_id))
+            .map(|v| v.label)
+            .unwrap_or(variant_id);
+
+        self.push_undo();
+        let (ox, oy) = if append {
+            if let Some(b) = self.bridge.scene.world_bounds() {
+                (b.x, b.y + b.height + 90.0)
+            } else {
+                (0.0, 0.0)
+            }
+        } else {
+            self.bridge.scene = SceneGraph::new();
+            self.linked_flow.clear();
+            (0.0, 0.0)
+        };
+
+        let created = crate::templates::instantiate_template(
+            &mut self.bridge.scene,
+            template_id,
+            variant_id,
+            ox,
+            oy,
+        );
+        self.bridge.scene.normalize_layer_order();
+        self.bridge.scene.rebuild_spatial_index();
+
+        self.bridge.selection.clear();
+        if append {
+            for nid in &created {
+                self.bridge.selection.selected_nodes.push(*nid);
+            }
+        }
+        self.fit_view();
+        self.bridge.sync_active_page_to_document();
+        self.mark_dirty();
+        self.set_status(format!(
+            "{} template: {} ({})",
+            if append { "Inserted" } else { "Loaded" },
+            title,
+            variant_label
+        ));
         self.broadcast_scene_snapshot();
     }
 

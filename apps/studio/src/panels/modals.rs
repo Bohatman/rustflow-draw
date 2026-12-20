@@ -962,6 +962,276 @@ pub fn render_extra_modals(app: &mut BohatDrawApp, ctx: &egui::Context) {
         app.show_ai_modal = open;
     }
 
+    if app.show_templates_modal {
+        let mut open = app.show_templates_modal;
+        let is_dark = matches!(app.theme_mode, ThemeMode::Dark);
+        let card_bg = if is_dark {
+            Color32::from_rgb(38, 43, 54)
+        } else {
+            Color32::from_rgb(248, 250, 252)
+        };
+        let card_sel_bg = if is_dark {
+            Color32::from_rgb(30, 58, 72)
+        } else {
+            Color32::from_rgb(236, 253, 245)
+        };
+        let muted = if is_dark {
+            Color32::from_rgb(156, 163, 175)
+        } else {
+            Color32::from_rgb(100, 116, 139)
+        };
+
+        let mut apply_request: Option<(String, String, bool)> = None;
+
+        egui::Window::new("Architecture & Flow Templates")
+            .open(&mut open)
+            .resizable(true)
+            .default_width(780.0)
+            .default_height(520.0)
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new(
+                        "Pick a vendor & version variant to start from a production-ready diagram or insert into your current canvas.",
+                    )
+                    .size(11.5)
+                    .color(muted),
+                );
+                ui.add_space(6.0);
+
+                // Category tabs + search
+                ui.horizontal_wrapped(|ui| {
+                    for cat in [
+                        crate::templates::TemplateCategory::All,
+                        crate::templates::TemplateCategory::Streaming,
+                        crate::templates::TemplateCategory::Cloud,
+                        crate::templates::TemplateCategory::AiData,
+                        crate::templates::TemplateCategory::DevOps,
+                    ] {
+                        let active = app.template_category == cat;
+                        if ui
+                            .selectable_label(active, RichText::new(cat.label()).size(11.5))
+                            .clicked()
+                        {
+                            app.template_category = cat;
+                        }
+                    }
+                    ui.separator();
+                    ui.add(
+                        egui::TextEdit::singleline(&mut app.template_search)
+                            .hint_text("Search Kafka, Confluent, Red Hat, MSK, RAG...")
+                            .desired_width(210.0),
+                    );
+                });
+                ui.separator();
+
+                let q = app.template_search.trim().to_lowercase();
+                let filtered: Vec<&crate::templates::DiagramTemplate> = crate::templates::TEMPLATES
+                    .iter()
+                    .filter(|t| {
+                        let cat_ok = app.template_category == crate::templates::TemplateCategory::All
+                            || t.category == app.template_category;
+                        if !cat_ok {
+                            return false;
+                        }
+                        if q.is_empty() {
+                            return true;
+                        }
+                        t.name.to_lowercase().contains(&q)
+                            || t.vendor.to_lowercase().contains(&q)
+                            || t.summary.to_lowercase().contains(&q)
+                            || t.variants.iter().any(|v| {
+                                v.label.to_lowercase().contains(&q)
+                                    || v.architecture_note.to_lowercase().contains(&q)
+                            })
+                    })
+                    .collect();
+
+                // Ensure selected template is in filtered list (if non-empty)
+                if !filtered.is_empty() && !filtered.iter().any(|t| t.id == app.selected_template_id) {
+                    app.selected_template_id = filtered[0].id.to_string();
+                    if let Some(v0) = filtered[0].variants.first() {
+                        app.selected_variant_id = v0.id.to_string();
+                    }
+                }
+
+                ui.columns(2, |cols| {
+                    // Left column: template list
+                    cols[0].label(RichText::new(format!("Templates ({})", filtered.len())).strong().size(12.0));
+                    cols[0].add_space(4.0);
+                    ScrollArea::vertical()
+                        .id_salt("templates_list_scroll")
+                        .max_height(380.0)
+                        .show(&mut cols[0], |ui| {
+                            if filtered.is_empty() {
+                                ui.label(RichText::new("No templates match your filter.").color(muted));
+                            }
+                            for tpl in &filtered {
+                                let is_sel = tpl.id == app.selected_template_id;
+                                let resp = Frame::new()
+                                    .fill(if is_sel { card_sel_bg } else { card_bg })
+                                    .stroke(Stroke::new(
+                                        if is_sel { 1.5_f32 } else { 1.0_f32 },
+                                        if is_sel {
+                                            Color32::from_rgb(15, 118, 110)
+                                        } else {
+                                            Color32::from_rgb(203, 213, 225)
+                                        },
+                                    ))
+                                    .corner_radius(6.0)
+                                    .inner_margin(Margin::symmetric(10, 8))
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new(tpl.name).strong().size(12.5));
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                ui.label(
+                                                    RichText::new(format!("{} ver", tpl.variants.len()))
+                                                        .small()
+                                                        .color(Color32::from_rgb(15, 118, 110)),
+                                                );
+                                            });
+                                        });
+                                        ui.label(
+                                            RichText::new(format!("{} | {}", tpl.vendor, tpl.category.label()))
+                                                .small()
+                                                .color(muted),
+                                        );
+                                        ui.label(RichText::new(tpl.summary).size(11.0).color(muted));
+                                    })
+                                    .response
+                                    .interact(Sense::click());
+                                if resp.clicked() {
+                                    app.selected_template_id = tpl.id.to_string();
+                                    if !tpl.variants.iter().any(|v| v.id == app.selected_variant_id) {
+                                        if let Some(v0) = tpl.variants.first() {
+                                            app.selected_variant_id = v0.id.to_string();
+                                        }
+                                    }
+                                }
+                                ui.add_space(6.0);
+                            }
+                        });
+
+                    // Right column: version / architecture variants & actions
+                    if let Some(tpl) = crate::templates::TEMPLATES
+                        .iter()
+                        .find(|t| t.id == app.selected_template_id)
+                    {
+                        if !tpl.variants.iter().any(|v| v.id == app.selected_variant_id) {
+                            if let Some(v0) = tpl.variants.first() {
+                                app.selected_variant_id = v0.id.to_string();
+                            }
+                        }
+
+                        cols[1].label(RichText::new(tpl.name).strong().size(15.0));
+                        cols[1].label(
+                            RichText::new(format!("Vendor: {}  |  Category: {}", tpl.vendor, tpl.category.label()))
+                                .small()
+                                .color(muted),
+                        );
+                        cols[1].add_space(4.0);
+                        cols[1].label(RichText::new(tpl.summary).size(11.5));
+                        cols[1].add_space(8.0);
+                        cols[1].label(
+                            RichText::new("Select Version / Architecture Design:")
+                                .strong()
+                                .size(12.0),
+                        );
+                        cols[1].add_space(4.0);
+
+                        ScrollArea::vertical()
+                            .id_salt("templates_variant_scroll")
+                            .max_height(245.0)
+                            .show(&mut cols[1], |ui| {
+                                for var in tpl.variants {
+                                    let v_sel = app.selected_variant_id == var.id;
+                                    let resp = Frame::new()
+                                        .fill(if v_sel { card_sel_bg } else { card_bg })
+                                        .stroke(Stroke::new(
+                                            if v_sel { 1.5_f32 } else { 1.0_f32 },
+                                            if v_sel {
+                                                Color32::from_rgb(15, 118, 110)
+                                            } else {
+                                                Color32::from_rgb(203, 213, 225)
+                                            },
+                                        ))
+                                        .corner_radius(6.0)
+                                        .inner_margin(Margin::symmetric(10, 8))
+                                        .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
+                                            ui.horizontal(|ui| {
+                                                let marker = if v_sel { "[x]" } else { "[ ]" };
+                                                ui.label(
+                                                    RichText::new(format!("{marker} {}", var.label))
+                                                        .strong()
+                                                        .size(12.0),
+                                                );
+                                            });
+                                            ui.add_space(2.0);
+                                            ui.label(
+                                                RichText::new(var.architecture_note)
+                                                    .size(11.0)
+                                                    .color(muted),
+                                            );
+                                        })
+                                        .response
+                                        .interact(Sense::click());
+                                    if resp.clicked() {
+                                        app.selected_variant_id = var.id.to_string();
+                                    }
+                                    ui.add_space(6.0);
+                                }
+                            });
+
+                        cols[1].add_space(8.0);
+                        cols[1].separator();
+                        cols[1].add_space(6.0);
+                        cols[1].horizontal(|ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Replace Canvas")
+                                            .strong()
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(Color32::from_rgb(15, 118, 110)),
+                                )
+                                .on_hover_text("Clear the current canvas and load this template")
+                                .clicked()
+                            {
+                                apply_request = Some((
+                                    tpl.id.to_string(),
+                                    app.selected_variant_id.clone(),
+                                    false,
+                                ));
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("+ Insert into Canvas").strong(),
+                                    ),
+                                )
+                                .on_hover_text("Append this template below existing nodes so you can combine architectures")
+                                .clicked()
+                            {
+                                apply_request = Some((
+                                    tpl.id.to_string(),
+                                    app.selected_variant_id.clone(),
+                                    true,
+                                ));
+                            }
+                        });
+                    }
+                });
+            });
+
+        app.show_templates_modal = open;
+        if let Some((tid, vid, append)) = apply_request {
+            app.apply_diagram_template(&tid, &vid, append);
+            app.show_templates_modal = false;
+        }
+    }
+
     if app.show_guide_tour {
         let steps: [(&str, &str, &str); 6] = [
             (

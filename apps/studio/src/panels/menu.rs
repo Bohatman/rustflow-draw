@@ -60,6 +60,10 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                                 app.new_blank_diagram();
                                 ui.close_menu();
                             }
+                            if ui.button("Architecture Templates...").clicked() {
+                                app.show_templates_modal = true;
+                                ui.close_menu();
+                            }
                             if ui.button("Templates / Welcome...").clicked() {
                                 app.show_welcome = true;
                                 ui.close_menu();
@@ -993,6 +997,30 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                     let share_url = crate::platform::share_room_url(&room);
                     ctx.copy_text(share_url.clone());
                     app.set_status(format!("Copied unique link: {share_url}"));
+                }
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("Templates")
+                                .size(11.0)
+                                .strong()
+                                .color(if app.show_templates_modal {
+                                    Color32::WHITE
+                                } else {
+                                    Color32::from_rgb(15, 118, 110)
+                                }),
+                        )
+                        .fill(if app.show_templates_modal {
+                            Color32::from_rgb(15, 118, 110)
+                        } else {
+                            Color32::from_rgb(240, 253, 250)
+                        })
+                        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(94, 234, 212))),
+                    )
+                    .on_hover_text("Architecture & Flow Templates (Kafka KRaft/ZK, Confluent, Red Hat, AWS MSK, Azure, AI RAG)")
+                    .clicked()
+                {
+                    app.show_templates_modal = !app.show_templates_modal;
                 }
                 if ui
                     .add(

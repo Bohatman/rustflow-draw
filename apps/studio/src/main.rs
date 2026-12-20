@@ -4,6 +4,7 @@ mod collab;
 mod inventory;
 mod panels;
 mod platform;
+mod templates;
 mod theme;
 
 use app::BohatDrawApp;
