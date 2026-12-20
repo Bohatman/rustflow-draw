@@ -377,105 +377,118 @@ pub fn instantiate_template(
     let ctl = config.control_instances.clamp(1, 99);
     let wrk = config.worker_instances.clamp(1, 99);
 
-    // Unified architectural layout grid (zero overlap, equal-height aligned tiers, generous label gutters)
+    // Unified architectural layout grid (zero overlap, zero edge-crossing, generous label gutters)
     const TOP_Y: f32 = 40.0;
-    const NW: f32 = 176.0;
-    const NH: f32 = 84.0;
-    const W1: f32 = 224.0; // 1-column section width (24 + 176 + 24)
-    const W2: f32 = 464.0; // 2-column section width (24 + 176 + 64 + 176 + 24)
-    const H2: f32 = 322.0; // 2-row section height (54 + 84 + 72 + 84 + 28)
-    const H1: f32 = 166.0; // 1-row section height (54 + 84 + 28)
+    const NW: f32 = 188.0;
+    const NH: f32 = 96.0;
+    const PAD_X: f32 = 26.0;
+    const PAD_TOP: f32 = 56.0;
+    const PAD_BOT: f32 = 28.0;
+    const COL_GAP: f32 = 104.0;
+    const ROW_GAP: f32 = 86.0;
+    const SEC_GAP: f32 = 112.0;
 
-    // Standard 3-tier X coordinates: [1-col] -> [2-col] -> [1-col]
+    const W1: f32 = PAD_X * 2.0 + NW; // 240.0
+    const W2: f32 = PAD_X * 2.0 + NW * 2.0 + COL_GAP; // 532.0
+    const H1: f32 = PAD_TOP + NH + PAD_BOT; // 180.0
+    const H2: f32 = PAD_TOP + NH * 2.0 + ROW_GAP + PAD_BOT; // 362.0
+    const H3: f32 = PAD_TOP + NH * 3.0 + ROW_GAP * 2.0 + PAD_BOT; // 544.0
+
+    // Row Y coordinates
+    const R0: f32 = TOP_Y + PAD_TOP; // 96.0
+    const R1: f32 = R0 + NH + ROW_GAP; // 278.0
+    const R2: f32 = R1 + NH + ROW_GAP; // 460.0
+    const RM2: f32 = R0 + (NH + ROW_GAP) * 0.5; // 187.0 (center of 2-row section)
+
+    // Standard 3-tier [W1] -> [W2] -> [W1]
     const X1: f32 = 40.0;
-    const X2: f32 = 350.0; // 40 + 224 + 86 gutter
-    const X3: f32 = 900.0; // 350 + 464 + 86 gutter
+    const X2: f32 = X1 + W1 + SEC_GAP; // 392.0
+    const X3_AFTER_W2: f32 = X2 + W2 + SEC_GAP; // 1036.0
+    const X3_AFTER_W1: f32 = X2 + W1 + SEC_GAP; // 744.0
 
-    // Column X inside each tier
-    const C1: f32 = X1 + 24.0;
-    const C2A: f32 = X2 + 24.0;
-    const C2B: f32 = X2 + 24.0 + NW + 64.0;
-    const C3: f32 = X3 + 24.0;
-
-    // Row Y inside 2-row sections
-    const R0: f32 = TOP_Y + 54.0; // 94.0
-    const R1: f32 = R0 + NH + 72.0; // 250.0
-    const RM: f32 = R0 + (NH + 72.0) * 0.5; // 172.0 (vertically centered)
+    // Column X inside sections
+    const C1: f32 = X1 + PAD_X;
+    const C2A: f32 = X2 + PAD_X;
+    const C2B: f32 = X2 + PAD_X + NW + COL_GAP;
+    const C3_W2: f32 = X3_AFTER_W2 + PAD_X;
+    const C3_W1: f32 = X3_AFTER_W1 + PAD_X;
+    const C3B_W1: f32 = X3_AFTER_W1 + PAD_X + NW + COL_GAP;
 
     let mut b = Builder::new(scene, origin_x, origin_y);
 
     match (template_id, variant_id) {
         ("apache-kafka", "zookeeper") => {
-            let s1 = b.section("1. Producers", X1, TOP_Y, W1, H2, blue);
+            // Hub-centered 3-row layout: Producers -> [ZK / Brokers / Schema] -> [Consumers / Connect -> Warehouse]
+            let s1 = b.section("1. Producers", X1, TOP_Y, W1, H3, blue);
             let p1 = b.node("App Producer", "Events / JSON", C1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
-            let p2 = b.node("CDC Source", "Debezium / DB", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Postgres), blue, s1);
+            let p2 = b.node("CDC Source", "Debezium / DB", C1, R2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Postgres), blue, s1);
 
-            let s2 = b.section("2. Apache Kafka 2.x/3.x (ZooKeeper)", X2, TOP_Y, W2, H2, indigo);
+            let s2 = b.section("2. Apache Kafka 2.x/3.x (ZooKeeper)", X2, TOP_Y, W1, H3, indigo);
             let zk = b.node("ZooKeeper Ensemble", "Metadata Quorum", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::ServerNode), amber, s2);
-            let sr = b.node("Schema Registry", "Avro / Protobuf", C2B, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Storage), purple, s2);
             let brokers = b.node("Kafka Brokers", "Partitions & Replicas", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), indigo, s2);
-            let connect = b.node("Kafka Connect", "Source & Sink Tasks", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s2);
+            let sr = b.node("Schema Registry", "Avro / Protobuf", C2A, R2, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Storage), purple, s2);
             b.set_instances(zk, ctl);
             b.set_instances(brokers, pri);
-            b.set_instances(connect, wrk);
 
-            let s3 = b.section("3. Consumers & Sinks", X3, TOP_Y, W1, H2, emerald);
-            let c1 = b.node("Consumer Group", "Real-Time Analytics", C3, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
-            let c2 = b.node("Data Warehouse", "Sink DB / Lake", C3, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s3);
+            let s3 = b.section("3. Consumers & Sinks", X3_AFTER_W1, TOP_Y, W2, H3, emerald);
+            let c1 = b.node("Consumer Group", "Real-Time Analytics", C3_W1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            let connect = b.node("Kafka Connect", "Sink Workers", C3_W1, R2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            let c2 = b.node("Data Warehouse", "Sink DB / Lake", C3B_W1, R2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s3);
             b.set_instances(c1, wrk);
+            b.set_instances(connect, wrk);
 
             b.edge(p1, brokers, "Produce", blue, EdgeArrowStyle::OneWay);
             b.edge(p2, brokers, "CDC Events", blue, EdgeArrowStyle::OneWay);
             b.edge(brokers, zk, "ZK Quorum", amber, EdgeArrowStyle::TwoWay);
-            b.edge(brokers, sr, "Validate", purple, EdgeArrowStyle::TwoWay);
-            b.edge(brokers, connect, "Topics", emerald, EdgeArrowStyle::OneWay);
+            b.edge(brokers, sr, "Schemas", purple, EdgeArrowStyle::TwoWay);
             b.edge(brokers, c1, "Consume", indigo, EdgeArrowStyle::OneWay);
+            b.edge(brokers, connect, "Topics", emerald, EdgeArrowStyle::OneWay);
             b.edge(connect, c2, "Sink", emerald, EdgeArrowStyle::OneWay);
         }
         ("apache-kafka", _) => {
-            // KRaft 3.7+ / 4.0 (No ZooKeeper)
-            let s1 = b.section("1. Producers", X1, TOP_Y, W1, H2, blue);
+            // KRaft 3.7+ / 4.0 (No ZooKeeper): clean 3-row hub layout, zero crossing edges
+            let s1 = b.section("1. Producers", X1, TOP_Y, W1, H3, blue);
             let p1 = b.node("Microservices", "Order / Click Events", C1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
-            let p2 = b.node("IoT / Edge", "Telemetry Stream", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Globe), blue, s1);
+            let p2 = b.node("IoT / Edge", "Telemetry Stream", C1, R2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Globe), blue, s1);
 
-            let s2 = b.section("2. Apache Kafka 3.7+ / 4.0 (KRaft)", X2, TOP_Y, W2, H2, indigo);
+            let s2 = b.section("2. Apache Kafka 3.7+ / 4.0 (KRaft)", X2, TOP_Y, W1, H3, indigo);
             let kraft = b.node("KRaft Controllers", "Raft Metadata Quorum", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Lock), emerald, s2);
-            let sr = b.node("Schema Registry", "Avro / JSON Schema", C2B, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Storage), purple, s2);
             let brokers = b.node("Kafka Brokers", "KRaft Partition Leaders", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), indigo, s2);
-            let connect = b.node("Kafka Connect", "Sink / Source Tasks", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s2);
+            let sr = b.node("Schema Registry", "Avro / JSON Schema", C2A, R2, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Storage), purple, s2);
             b.set_instances(kraft, ctl);
             b.set_instances(brokers, pri);
-            b.set_instances(connect, wrk);
 
-            let s3 = b.section("3. Consumers & Sinks", X3, TOP_Y, W1, H2, emerald);
-            let c1 = b.node("Consumer Group", "Stream Processors", C3, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
-            let c2 = b.node("Analytics Store", "Postgres / ClickHouse", C3, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Postgres), emerald, s3);
+            let s3 = b.section("3. Consumers & Sinks", X3_AFTER_W1, TOP_Y, W2, H3, emerald);
+            let c1 = b.node("Consumer Group", "Stream Processors", C3_W1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            let connect = b.node("Kafka Connect", "Sink / Source Tasks", C3_W1, R2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            let c2 = b.node("Analytics Store", "Postgres / ClickHouse", C3B_W1, R2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Postgres), emerald, s3);
             b.set_instances(c1, wrk);
+            b.set_instances(connect, wrk);
 
             b.edge(p1, brokers, "Produce", blue, EdgeArrowStyle::OneWay);
             b.edge(p2, brokers, "Telemetry", blue, EdgeArrowStyle::OneWay);
             b.edge(kraft, brokers, "KRaft Log", emerald, EdgeArrowStyle::TwoWay);
             b.edge(brokers, sr, "Schemas", purple, EdgeArrowStyle::TwoWay);
-            b.edge(brokers, connect, "Topics", emerald, EdgeArrowStyle::OneWay);
             b.edge(brokers, c1, "Consume", indigo, EdgeArrowStyle::OneWay);
+            b.edge(brokers, connect, "Topics", emerald, EdgeArrowStyle::OneWay);
             b.edge(connect, c2, "Batch Sink", emerald, EdgeArrowStyle::OneWay);
         }
         ("confluent-kafka", "platform") => {
-            let s1 = b.section("1. Producers", X1, TOP_Y, W1, H2, blue);
-            let p1 = b.node("App Producers", "Services & APIs", C1, RM, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
+            let s1 = b.section("1. Producers", X1, TOP_Y, W1, H3, blue);
+            let p1 = b.node("App Producers", "Services & APIs", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
 
-            let s2 = b.section("2. Confluent Platform (Self-Managed)", X2, TOP_Y, W2, H2, blue);
+            let s2 = b.section("2. Confluent Platform (Self-Managed)", X2, TOP_Y, W2, H3, blue);
             let cc = b.node("Control Center", "Monitoring & Ops", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Monitor), purple, s2);
-            let sr = b.node("Schema Registry", "Data Contracts", C2B, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Lock), purple, s2);
             let brokers = b.node("Confluent Server", "KRaft + Tiered Storage", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), blue, s2);
+            let sr = b.node("Schema Registry", "Data Contracts", C2A, R2, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Lock), purple, s2);
             let ksql = b.node("ksqlDB / Connect", "SQL Stream Processing", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s2);
             b.set_instances(brokers, pri);
             b.set_instances(sr, ctl.min(3));
             b.set_instances(ksql, wrk);
 
-            let s3 = b.section("3. Consumers & Sinks", X3, TOP_Y, W1, H2, emerald);
-            let c1 = b.node("Consumer Apps", "Downstream Services", C3, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
-            let db = b.node("Enterprise DB", "Postgres / Snowflake", C3, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Postgres), emerald, s3);
+            let s3 = b.section("3. Consumers & Sinks", X3_AFTER_W2, TOP_Y, W1, H3, emerald);
+            let c1 = b.node("Consumer Apps", "Downstream Services", C3_W2, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            let db = b.node("Enterprise DB", "Postgres / Snowflake", C3_W2, R2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Postgres), emerald, s3);
             b.set_instances(c1, wrk);
 
             b.edge(p1, brokers, "Produce", blue, EdgeArrowStyle::OneWay);
@@ -488,19 +501,19 @@ pub fn instantiate_template(
         ("confluent-kafka", _) => {
             // Confluent Cloud (Serverless Kora)
             let s1 = b.section("1. Sources", X1, TOP_Y, W1, H2, blue);
-            let p1 = b.node("App & SaaS", "Producers / Webhooks", C1, RM, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Globe), blue, s1);
+            let p1 = b.node("App & SaaS", "Producers / Webhooks", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Globe), blue, s1);
 
             let s2 = b.section("2. Confluent Cloud (Kora Serverless)", X2, TOP_Y, W2, H2, blue);
             let sr = b.node("Stream Governance", "Schema + Data Catalog", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Lock), purple, s2);
-            let flink = b.node("Confluent Flink", "Serverless Flink SQL", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsFlink), indigo, s2);
             let kora = b.node("Kora Cluster", "Elastic Compute + S3", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), blue, s2);
+            let flink = b.node("Confluent Flink", "Serverless Flink SQL", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsFlink), indigo, s2);
             let conn = b.node("Managed Connect", "Zero-Ops Connectors", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s2);
             b.set_instances(kora, pri);
             b.set_instances(conn, wrk);
 
-            let s3 = b.section("3. Apps & Data Lake", X3, TOP_Y, W1, H2, emerald);
-            let c1 = b.node("Real-Time Apps", "Consumers / AI Agents", C3, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
-            let lake = b.node("Cloud Data Lake", "Iceberg / S3 / BQ", C3, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::AwsS3), emerald, s3);
+            let s3 = b.section("3. Apps & Data Lake", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let c1 = b.node("Real-Time Apps", "Consumers / AI Agents", C3_W2, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            let lake = b.node("Cloud Data Lake", "Iceberg / S3 / BQ", C3_W2, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::AwsS3), emerald, s3);
             b.set_instances(c1, wrk);
 
             b.edge(p1, kora, "TLS / SASL", blue, EdgeArrowStyle::OneWay);
@@ -511,45 +524,45 @@ pub fn instantiate_template(
             b.edge(conn, lake, "Tableflow", emerald, EdgeArrowStyle::OneWay);
         }
         ("redhat-amq-streams", "zk-openshift") => {
-            let s1 = b.section("1. OpenShift Producers", X1, TOP_Y, W1, H2, red);
-            let p1 = b.node("OpenShift Apps", "Quarkus / Spring", C1, RM, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), red, s1);
+            let s1 = b.section("1. OpenShift Producers", X1, TOP_Y, W1, H3, red);
+            let p1 = b.node("OpenShift Apps", "Quarkus / Spring", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), red, s1);
 
-            let s2 = b.section("2. OpenShift AMQ Streams 2.x (ZooKeeper)", X2, TOP_Y, W2, H2, red);
+            let s2 = b.section("2. OpenShift AMQ Streams 2.x (ZK)", X2, TOP_Y, W2, H3, red);
             let op = b.node("Cluster Operator", "Strimzi Reconciler", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Kubernetes), red, s2);
             let zk = b.node("ZooKeeper Pods", "StatefulSet Quorum", C2B, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::ServerNode), amber, s2);
-            let brokers = b.node("Kafka Brokers", "StatefulSet + PVC", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), red, s2);
-            let ent = b.node("Entity Operator", "Topic & User Ops", C2B, R1, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Microservice), slate, s2);
+            let brokers = b.node("Kafka Brokers", "StatefulSet + PVC", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), red, s2);
+            let ent = b.node("Entity Operator", "Topic & User Ops", C2B, R2, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Microservice), slate, s2);
             b.set_instances(zk, ctl);
             b.set_instances(brokers, pri);
 
-            let s3 = b.section("3. Consumers", X3, TOP_Y, W1, H2, emerald);
-            let c1 = b.node("Consumers", "Quarkus / Microservices", C3, RM, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            let s3 = b.section("3. Consumers", X3_AFTER_W2, TOP_Y, W1, H3, emerald);
+            let c1 = b.node("Consumers", "Quarkus / Microservices", C3_W2, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
             b.set_instances(c1, wrk);
 
             b.edge(p1, brokers, "Produce", red, EdgeArrowStyle::OneWay);
-            b.edge(op, brokers, "Manage", slate, EdgeArrowStyle::OneWay);
-            b.edge(op, zk, "Manage", slate, EdgeArrowStyle::OneWay);
+            b.edge(op, zk, "Manage ZK", slate, EdgeArrowStyle::OneWay);
+            b.edge(op, brokers, "Reconcile", slate, EdgeArrowStyle::OneWay);
             b.edge(brokers, zk, "ZK Quorum", amber, EdgeArrowStyle::TwoWay);
             b.edge(ent, brokers, "Topics/ACLs", slate, EdgeArrowStyle::OneWay);
             b.edge(brokers, c1, "Consume", emerald, EdgeArrowStyle::OneWay);
         }
         ("redhat-amq-streams", _) => {
-            // Streams 2.7+ KRaft NodePools on OpenShift
-            let s1 = b.section("1. OpenShift Producers", X1, TOP_Y, W1, H2, red);
-            let p1 = b.node("OpenShift Apps", "Producers", C1, RM, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), red, s1);
+            // Streams 2.7+ KRaft NodePools on OpenShift (zero crossing!)
+            let s1 = b.section("1. OpenShift Producers", X1, TOP_Y, W1, H3, red);
+            let p1 = b.node("OpenShift Apps", "Producers", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), red, s1);
 
-            let s2 = b.section("2. OpenShift Streams 2.7+ (KRaft)", X2, TOP_Y, W2, H2, red);
+            let s2 = b.section("2. OpenShift Streams 2.7+ (KRaft)", X2, TOP_Y, W1, H3, red);
             let op = b.node("Strimzi Operator", "KafkaNodePool CRDs", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Kubernetes), red, s2);
-            let cc = b.node("Cruise Control", "Auto Rebalance", C2B, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::LoadBalancer), purple, s2);
             let brokers = b.node("KRaft NodePools", "Controller + Brokers", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), red, s2);
-            let mm2 = b.node("MirrorMaker 2", "Cross-Cluster Sync", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s2);
+            let cc = b.node("Cruise Control", "Auto Rebalance", C2A, R2, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::LoadBalancer), purple, s2);
             b.set_instances(brokers, pri);
-            b.set_instances(mm2, wrk);
 
-            let s3 = b.section("3. Consumers & DR", X3, TOP_Y, W1, H2, emerald);
-            let c1 = b.node("Consumers", "Quarkus / Services", C3, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
-            let dr = b.node("DR Cluster", "Secondary OpenShift", C3, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), slate, s3);
+            let s3 = b.section("3. Consumers & DR", X3_AFTER_W1, TOP_Y, W2, H3, emerald);
+            let c1 = b.node("Consumers", "Quarkus / Services", C3_W1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            let mm2 = b.node("MirrorMaker 2", "Cross-Cluster Sync", C3_W1, R2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), red, s3);
+            let dr = b.node("DR Cluster", "Secondary OpenShift", C3B_W1, R2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), slate, s3);
             b.set_instances(c1, wrk);
+            b.set_instances(mm2, wrk);
 
             b.edge(p1, brokers, "Produce", red, EdgeArrowStyle::OneWay);
             b.edge(op, brokers, "Reconcile", slate, EdgeArrowStyle::OneWay);
@@ -560,27 +573,27 @@ pub fn instantiate_template(
         }
         ("aws-msk", "serverless") => {
             let s1 = b.section("1. AWS Producers", X1, TOP_Y, W1, H2, amber);
-            let p1 = b.node("AWS Producers", "API GW / ECS / Lambda", C1, RM, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsApiGateway), amber, s1);
+            let p1 = b.node("AWS Producers", "API GW / ECS / Lambda", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsApiGateway), amber, s1);
 
             let s2 = b.section("2. AWS VPC (MSK Serverless)", X2, TOP_Y, W2, H2, amber);
-            let msk = b.node("MSK Serverless", "Auto-Scale + IAM Auth", C2A, RM, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsMsk), amber, s2);
+            let msk = b.node("MSK Serverless", "Auto-Scale + IAM Auth", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsMsk), amber, s2);
             let lam = b.node("AWS Lambda", "Event Source Mapping", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsLambda), amber, s2);
             let flink = b.node("Managed Flink", "Real-Time SQL / Java", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsFlink), indigo, s2);
             b.set_instances(lam, wrk);
             b.set_instances(flink, wrk);
 
-            let s3 = b.section("3. Storage & Lake", X3, TOP_Y, W1, H2, emerald);
-            let s3_node = b.node("Amazon S3", "Iceberg Data Lake", C3, RM, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::AwsS3), emerald, s3);
+            let s3 = b.section("3. Storage & Lake", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let s3_node = b.node("Amazon S3", "Iceberg Data Lake", C3_W2, RM2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::AwsS3), emerald, s3);
 
             b.edge(p1, msk, "IAM Auth", amber, EdgeArrowStyle::OneWay);
             b.edge(msk, lam, "Trigger", amber, EdgeArrowStyle::OneWay);
             b.edge(msk, flink, "Stream", indigo, EdgeArrowStyle::OneWay);
-            b.edge(flink, s3_node, "Parquet", emerald, EdgeArrowStyle::OneWay);
             b.edge(lam, s3_node, "Archive", emerald, EdgeArrowStyle::OneWay);
+            b.edge(flink, s3_node, "Parquet", emerald, EdgeArrowStyle::OneWay);
         }
         ("aws-msk", "provisioned-zk") => {
             let s1 = b.section("1. AWS Producers", X1, TOP_Y, W1, H2, amber);
-            let p1 = b.node("Producers", "EC2 / EKS Services", C1, RM, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsEc2), amber, s1);
+            let p1 = b.node("Producers", "EC2 / EKS Services", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsEc2), amber, s1);
 
             let s2 = b.section("2. AWS VPC (MSK Provisioned - ZK)", X2, TOP_Y, W2, H2, amber);
             let zk = b.node("Managed ZooKeeper", "AWS Quorum Nodes", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::ServerNode), slate, s2);
@@ -590,8 +603,8 @@ pub fn instantiate_template(
             b.set_instances(msk, pri);
             b.set_instances(conn, wrk);
 
-            let s3 = b.section("3. Storage & Lake", X3, TOP_Y, W1, H2, emerald);
-            let s3_node = b.node("Amazon S3", "Data Lake Sink", C3, RM, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::AwsS3), emerald, s3);
+            let s3 = b.section("3. Storage & Lake", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let s3_node = b.node("Amazon S3", "Data Lake Sink", C3_W2, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::AwsS3), emerald, s3);
 
             b.edge(p1, msk, "Produce", amber, EdgeArrowStyle::OneWay);
             b.edge(msk, zk, "Metadata", slate, EdgeArrowStyle::TwoWay);
@@ -601,19 +614,19 @@ pub fn instantiate_template(
         ("aws-msk", _) => {
             // MSK Provisioned (KRaft 3.7+)
             let s1 = b.section("1. AWS Producers", X1, TOP_Y, W1, H2, amber);
-            let p1 = b.node("Producers", "EKS / EC2 / API GW", C1, RM, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsApiGateway), amber, s1);
+            let p1 = b.node("Producers", "EKS / EC2 / API GW", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsApiGateway), amber, s1);
 
             let s2 = b.section("2. AWS VPC (MSK KRaft 3.7+)", X2, TOP_Y, W2, H2, amber);
             let glue = b.node("Glue Schema Reg", "Avro / Protobuf", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::AwsGlue), purple, s2);
-            let flink = b.node("Managed Flink", "Stateful Stream App", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsFlink), indigo, s2);
             let msk = b.node("MSK KRaft Cluster", "Multi-AZ + Tiered", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsMsk), amber, s2);
+            let flink = b.node("Managed Flink", "Stateful Stream App", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsFlink), indigo, s2);
             let conn = b.node("MSK Connect", "Sink Connectors", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s2);
             b.set_instances(msk, pri);
             b.set_instances(flink, wrk);
             b.set_instances(conn, wrk);
 
-            let s3 = b.section("3. Storage & Analytics", X3, TOP_Y, W1, H2, emerald);
-            let s3_node = b.node("Amazon S3", "Data Lake / Athena", C3, RM, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::AwsS3), emerald, s3);
+            let s3 = b.section("3. Storage & Analytics", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let s3_node = b.node("Amazon S3", "Data Lake / Athena", C3_W2, RM2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::AwsS3), emerald, s3);
 
             b.edge(p1, msk, "Produce", amber, EdgeArrowStyle::OneWay);
             b.edge(msk, glue, "Schemas", purple, EdgeArrowStyle::TwoWay);
@@ -624,17 +637,17 @@ pub fn instantiate_template(
         }
         ("azure-eventhubs-kafka", _) => {
             let s1 = b.section("1. Kafka Producers", X1, TOP_Y, W1, H2, blue);
-            let p1 = b.node("Kafka Clients", "Standard Kafka API", C1, RM, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
+            let p1 = b.node("Kafka Clients", "Standard Kafka API", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
 
             let s2 = b.section("2. Azure Event Hubs (Kafka API)", X2, TOP_Y, W2, H2, blue);
-            let eh = b.node("Event Hubs", "Kafka Endpoint", C2A, RM, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AzureEventHubs), blue, s2);
+            let eh = b.node("Event Hubs", "Kafka Endpoint", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AzureEventHubs), blue, s2);
             let fn_node = b.node("Azure Functions", "Event Consumers", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AzureFunctions), indigo, s2);
             let lake = b.node("Data Lake Gen2", "Auto Capture", C2B, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::AzureDataLake), emerald, s2);
             b.set_instances(eh, pri);
             b.set_instances(fn_node, wrk);
 
-            let s3 = b.section("3. Serving Layer", X3, TOP_Y, W1, H2, emerald);
-            let db = b.node("Azure Cosmos DB", "Serving Store", C3, RM, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::AzureCosmosDb), emerald, s3);
+            let s3 = b.section("3. Serving Layer", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let db = b.node("Azure Cosmos DB", "Serving Store", C3_W2, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::AzureCosmosDb), emerald, s3);
 
             b.edge(p1, eh, "Kafka API", blue, EdgeArrowStyle::OneWay);
             b.edge(eh, fn_node, "Consume", indigo, EdgeArrowStyle::OneWay);
@@ -652,11 +665,9 @@ pub fn instantiate_template(
             b.set_instances(s1_svc, pri);
             b.set_instances(s2_svc, wrk);
 
-            let x3_narrow = X2 + W1 + 86.0;
-            let c3_narrow = x3_narrow + 24.0;
-            let s3 = b.section("3. Data & Cache", x3_narrow, TOP_Y, W1, H2, emerald);
-            let redis = b.node("Redis Cache", "Hot Reads", c3_narrow, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Redis), red, s3);
-            let db = b.node("PostgreSQL", "Primary DB", c3_narrow, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Postgres), emerald, s3);
+            let s3 = b.section("3. Data & Cache", X3_AFTER_W1, TOP_Y, W1, H2, emerald);
+            let redis = b.node("Redis Cache", "Hot Reads", C3_W1, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Redis), red, s3);
+            let db = b.node("PostgreSQL", "Primary DB", C3_W1, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Postgres), emerald, s3);
             b.set_instances(db, ctl);
 
             b.edge(users, gw, "HTTPS", blue, EdgeArrowStyle::OneWay);
@@ -674,13 +685,13 @@ pub fn instantiate_template(
             let s2 = b.section("2. Microservices & Event Bus", X2, TOP_Y, W2, H2, indigo);
             let svc1 = b.node("Order Service", "Producer", C2A, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s2);
             let svc2 = b.node("Payment Service", "Producer", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s2);
-            let kafka = b.node("Apache Kafka", "Event Backbone", C2B, RM, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), purple, s2);
+            let kafka = b.node("Apache Kafka", "Event Backbone", C2B, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), purple, s2);
             b.set_instances(svc1, pri);
             b.set_instances(svc2, wrk);
             b.set_instances(kafka, pri);
 
-            let s3 = b.section("3. Persistence", X3, TOP_Y, W1, H2, emerald);
-            let db = b.node("PostgreSQL", "Read/Write Store", C3, RM, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Postgres), emerald, s3);
+            let s3 = b.section("3. Persistence", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let db = b.node("PostgreSQL", "Read/Write Store", C3_W2, RM2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Postgres), emerald, s3);
             b.set_instances(db, ctl);
 
             b.edge(users, gw, "HTTPS", blue, EdgeArrowStyle::OneWay);
@@ -692,18 +703,18 @@ pub fn instantiate_template(
         }
         ("ai-rag-pipeline", "azure-openai") => {
             let s1 = b.section("1. Client", X1, TOP_Y, W1, H2, blue);
-            let user = b.node("Enterprise User", "Web / Teams", C1, RM, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::MsTeams), blue, s1);
+            let user = b.node("Enterprise User", "Web / Teams", C1, RM2, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::MsTeams), blue, s1);
 
             let s2 = b.section("2. Azure AI RAG Pipeline", X2, TOP_Y, W2, H2, indigo);
-            let orch = b.node("AI Orchestrator", "Prompt + Guardrails", C2A, RM, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), indigo, s2);
+            let orch = b.node("AI Orchestrator", "Prompt + Guardrails", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), indigo, s2);
             let search = b.node("Azure AI Search", "Hybrid Vector Index", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AzureAiSearch), emerald, s2);
             let llm = b.node("Azure OpenAI", "GPT-4o / Embeddings", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AzureOpenAi), purple, s2);
             b.set_instances(orch, pri);
             b.set_instances(search, ctl);
             b.set_instances(llm, wrk);
 
-            let s3 = b.section("3. Knowledge Source", X3, TOP_Y, W1, H2, blue);
-            let blob = b.node("Azure Blob", "PDF / Docs Source", C3, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::AzureBlob), blue, s3);
+            let s3 = b.section("3. Knowledge Source", X3_AFTER_W2, TOP_Y, W1, H2, blue);
+            let blob = b.node("Azure Blob", "PDF / Docs Source", C3_W2, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::AzureBlob), blue, s3);
 
             b.edge(user, orch, "Prompt", blue, EdgeArrowStyle::TwoWay);
             b.edge(orch, search, "Top-K", emerald, EdgeArrowStyle::TwoWay);
@@ -712,18 +723,18 @@ pub fn instantiate_template(
         }
         ("ai-rag-pipeline", _) => {
             let s1 = b.section("1. Client", X1, TOP_Y, W1, H2, blue);
-            let user = b.node("User App", "Chat / Copilot UI", C1, RM, NW, NH, ShapeKind::BrowserWindow, Some(SymbolIcon::Users), blue, s1);
+            let user = b.node("User App", "Chat / Copilot UI", C1, RM2, NW, NH, ShapeKind::BrowserWindow, Some(SymbolIcon::Users), blue, s1);
 
             let s2 = b.section("2. AWS Bedrock RAG Pipeline", X2, TOP_Y, W2, H2, amber);
-            let orch = b.node("Agent Orchestrator", "Lambda / ECS", C2A, RM, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsLambda), amber, s2);
+            let orch = b.node("Agent Orchestrator", "Lambda / ECS", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsLambda), amber, s2);
             let kb = b.node("Vector Store", "OpenSearch / pgvec", C2B, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s2);
             let llm = b.node("Amazon Bedrock", "Foundation Models", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsBedrock), purple, s2);
             b.set_instances(orch, pri);
             b.set_instances(kb, ctl);
             b.set_instances(llm, wrk);
 
-            let s3 = b.section("3. Knowledge Base", X3, TOP_Y, W1, H2, emerald);
-            let s3_kb = b.node("S3 Knowledge Base", "Documents", C3, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::AwsS3), emerald, s3);
+            let s3 = b.section("3. Knowledge Base", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let s3_kb = b.node("S3 Knowledge Base", "Documents", C3_W2, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::AwsS3), emerald, s3);
 
             b.edge(user, orch, "Prompt", blue, EdgeArrowStyle::TwoWay);
             b.edge(orch, kb, "Search", emerald, EdgeArrowStyle::TwoWay);
@@ -740,8 +751,8 @@ pub fn instantiate_template(
             let reg = b.node("Container Registry", "Signed Images", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Docker), blue, s2);
             b.set_instances(ci, pri);
 
-            let s3 = b.section("3. Deployment", X3, TOP_Y, W1, H1, emerald);
-            let k8s = b.node("Kubernetes", "GitOps Rollout", C3, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kubernetes), emerald, s3);
+            let s3 = b.section("3. Deployment", X3_AFTER_W2, TOP_Y, W1, H1, emerald);
+            let k8s = b.node("Kubernetes", "GitOps Rollout", C3_W2, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kubernetes), emerald, s3);
             b.set_instances(k8s, wrk);
 
             b.edge(git, ci, "Trigger", indigo, EdgeArrowStyle::OneWay);
@@ -759,6 +770,21 @@ mod tests {
 
     fn rects_overlap(a: Rect, b: Rect) -> bool {
         a.x < b.right() && a.right() > b.x && a.y < b.bottom() && a.bottom() > b.y
+    }
+
+    fn segment_hits_rect_interior(a: rustflow_core::Point, b: rustflow_core::Point, r: Rect) -> bool {
+        let inset = Rect::new(r.x + 2.0, r.y + 2.0, (r.width - 4.0).max(1.0), (r.height - 4.0).max(1.0));
+        // Sample along the segment (orthogonal / smoothstep segments are fast & exact)
+        let steps = 24;
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let px = a.x + (b.x - a.x) * t;
+            let py = a.y + (b.y - a.y) * t;
+            if px > inset.x && px < inset.right() && py > inset.y && py < inset.bottom() {
+                return true;
+            }
+        }
+        false
     }
 
     #[test]
@@ -786,6 +812,10 @@ mod tests {
                     tpl.id,
                     var.id
                 );
+                let sections: Vec<&Node> = scene.nodes().iter().filter(|n| n.is_section).collect();
+                let children: Vec<&Node> = scene.nodes().iter().filter(|n| !n.is_section).collect();
+                assert!(sections.len() >= 3, "template {}/{} should have 3 tier sections", tpl.id, var.id);
+
                 for edge in scene.edges() {
                     assert!(scene.nodes().iter().any(|n| n.id == edge.source_node));
                     assert!(scene.nodes().iter().any(|n| n.id == edge.target_node));
@@ -801,10 +831,24 @@ mod tests {
                         tpl.id,
                         var.id
                     );
+                    // Verify the rendered edge path NEVER crosses through any third-party symbol
+                    let pts = rustflow_renderer::tessellate_edge_path(&scene, edge);
+                    for seg in pts.windows(2) {
+                        for other in &children {
+                            if other.id == edge.source_node || other.id == edge.target_node {
+                                continue;
+                            }
+                            assert!(
+                                !segment_hits_rect_interior(seg[0], seg[1], other.bounds),
+                                "template {}/{} edge '{}' crosses over symbol '{}'",
+                                tpl.id,
+                                var.id,
+                                edge.label,
+                                other.title
+                            );
+                        }
+                    }
                 }
-                let sections: Vec<&Node> = scene.nodes().iter().filter(|n| n.is_section).collect();
-                let children: Vec<&Node> = scene.nodes().iter().filter(|n| !n.is_section).collect();
-                assert!(sections.len() >= 3, "template {}/{} should have 3 tier sections", tpl.id, var.id);
 
                 // Sections must never overlap each other
                 for i in 0..sections.len() {
