@@ -1,19 +1,35 @@
 # Bohat Draw (RustFlow Draw) — 100% Rust 2D & 3D Diagram Studio
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-draw.bohat.info-1d4ed8?style=for-the-badge)](https://draw.bohat.info/)
+[![32 Templates](https://img.shields.io/badge/Templates-32%20Architectures-0f766e?style=for-the-badge)](https://draw.bohat.info/templates)
+[![Public MCP](https://img.shields.io/badge/AI%20MCP-Public%20Endpoint-7c3aed?style=for-the-badge)](https://draw.bohat.info/api/mcp)
 
 ![Bohat Draw 2D & 3D Animated Architecture Diagram Studio](apps/studio/assets/og-preview.png)
 
-> **Try it live right now (no signup required):** **https://draw.bohat.info/**
+> **Try it live right now (no signup required):** **https://draw.bohat.info/**  
+> **Browse 32 Architecture Templates (53 variants):** **https://draw.bohat.info/templates**
 
 A **100% Rust**, 120 FPS diagramming studio built with `egui`/`eframe` (Native Desktop + WebAssembly) and an `axum` HTTP/WebSocket collaboration server—**zero JS frameworks, 100% offline/airgap-ready**.
 
 ### Key Features
-- **Interactive 2D ↔ 3D Mode (`Ctrl+3`):** Smoothly switch any diagram between 2D and interactive 3D with orbit/pan/zoom, multi-tier Z-elevation layers, per-symbol 3D shapes, and physical grounded cables.
-- **Live Flow Animations & Incident States:** Marching ants, pulse particles, data packets, neon beams, and static broken-link **Error** / stuttered **Issue** states with always-visible blinking corner badges and hit effects.
-- **1-Click Export:** Export **Animated GIF** (2D or 3D), **2x PNG**, **SVG**, **.drawio XML**, **Mermaid**, or native JSON straight into slides, PRs, and docs.
-- **200+ Cloud, DevOps, UML & Tool Symbols:** AWS, Azure, GCP, Kubernetes, Docker, UML, BPMN, 2.5D Isometric models, and developer tools (VS Code, Postman, GitHub, Grafana, etc.).
-- **Fast Editing UX:** Direct in-place text editing on symbols & edges, mirror symmetry snapping for nodes & edge bends, smart port routing, realtime WebSocket co-op rooms, and a thumb-friendly smartphone dock.
+- **32 Version-Aware Architecture Templates (53 Variants):** Start from production-ready Kafka (KRaft 4.0 vs ZooKeeper), Confluent (Cloud Kora vs Platform), Red Hat OpenShift (Strimzi), AWS MSK (KRaft vs Serverless), Kubernetes (Gateway API vs Ingress), VPC/VPN/DMZ Networking, CQRS, Saga, Transactional Outbox/CDC, AI RAG, and Medallion Lakehouse — with **configurable `xN` replica instance symbols**.
+- **Public AI MCP Server (`https://draw.bohat.info/api/mcp`):** Connect Claude Desktop, Cursor, Windsurf, or OpenClaw to read, draw, and patch diagrams live on your canvas (`get_diagram_catalog`, `read_diagram`, `draw_diagram`, `patch_diagram`, `clear_diagram`).
+- **Paste Directly into PowerPoint / Google Slides:** Selecting symbols and pressing `Ctrl+C` copies a crisp **2x transparent PNG** to the OS clipboard while keeping lossless vector paste inside Bohat Draw.
+- **Interactive 2D <-> 3D Mode (`Ctrl+3`):** Smoothly switch any diagram between 2D and interactive 3D with orbit/pan/zoom, multi-tier Z-elevation layers, and physical grounded cables.
+- **Live Flow Animations & Incident States:** Marching ants, pulse particles, data packets, `IN -> OUT` linked flow rules, and error/warning hit effects, exportable as **Animated GIF**, **2x transparent PNG**, **SVG**, **.drawio XML**, or **Mermaid**.
+- **Embeddable & Collaborative:** Realtime WebSocket co-op rooms, clean `?embed=1` iframe mode for Notion/Confluence/blogs, Group/Ungroup (`Ctrl+G`), and a touch-friendly smartphone UI.
+
+### Connect AI Agents via MCP (Zero Setup)
+Add to Claude Desktop, Cursor, or Windsurf (see [mcp.json](mcp.json)):
+```json
+{
+  "mcpServers": {
+    "bohat-draw": {
+      "url": "https://draw.bohat.info/api/mcp"
+    }
+  }
+}
+```
 
 - **Targets:** Native Desktop (`bohat-draw`) & WebAssembly (`apps/studio/dist`) across **PC, Mac, Smartphone, and Tablet**
 - **100% Rust Architecture:** Zero Node.js, zero JavaScript/TypeScript framework dependencies.

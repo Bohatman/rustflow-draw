@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "bohat-draw": {
+      "url": "https://draw.bohat.info/api/mcp",
+      "transport": "streamable-http",
+      "description": "Bohat Draw live architecture diagramming MCP server — read, draw, and patch system architecture diagrams in real time on https://draw.bohat.info/"
+    }
+  }
+}

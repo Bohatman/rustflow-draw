@@ -455,7 +455,7 @@ pub async fn templates_index_page() -> Html<String> {
 <meta property="og:description" content="Start from production-ready Kafka, Kubernetes, AWS, Network, AI RAG, and Design Pattern templates with 1-click transparent PNG/GIF/SVG export.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://draw.bohat.info/templates">
-<meta property="og:image" content="https://draw.bohat.info/og-preview.jpg">
+<meta property="og:image" content="https://draw.bohat.info/og-preview.png">
 <style>
   *{{box-sizing:border-box}} body{{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f8fafc;color:#0f172a;line-height:1.5}}
   header{{background:#0f172a;color:#fff;padding:28px 20px;border-bottom:3px solid #0f766e}}
@@ -563,7 +563,7 @@ pub async fn template_detail_page(Path(slug): Path<String>) -> Response {
 <meta property="og:description" content="{summary}">
 <meta property="og:type" content="article">
 <meta property="og:url" content="https://draw.bohat.info/templates/{id}">
-<meta property="og:image" content="https://draw.bohat.info/og-preview.jpg">
+<meta property="og:image" content="https://draw.bohat.info/og-preview.png">
 <script type="application/ld+json">{{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Bohat Draw - {name}","applicationCategory":"DeveloperApplication","operatingSystem":"Web","offers":{{"@type":"Offer","price":"0","priceCurrency":"USD"}}}}</script>
 <style>
   *{{box-sizing:border-box}} body{{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f8fafc;color:#0f172a;line-height:1.6}}
