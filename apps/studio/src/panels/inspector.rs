@@ -652,6 +652,40 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                 }
             });
 
+            if !node.is_section && !matches!(node.shape, ShapeKind::Section | ShapeKind::TextBox) {
+                inspector_card(ui, "Instances / Replicas", |ui| {
+                    ui.horizontal(|ui| {
+                        if ui.small_button("-").clicked() && node.instance_count > 1 {
+                            node.instance_count -= 1;
+                            changed = true;
+                        }
+                        let mut cnt = node.instance_count.clamp(1, 99);
+                        if ui
+                            .add(egui::DragValue::new(&mut cnt).range(1..=99).prefix("x"))
+                            .changed()
+                        {
+                            node.instance_count = cnt;
+                            changed = true;
+                        }
+                        if ui.small_button("+").clicked() && node.instance_count < 99 {
+                            node.instance_count += 1;
+                            changed = true;
+                        }
+                        ui.separator();
+                        for preset in [1u16, 2, 3, 5] {
+                            let lbl = format!("x{preset}");
+                            if ui
+                                .selectable_label(node.instance_count == preset, lbl)
+                                .clicked()
+                            {
+                                node.instance_count = preset;
+                                changed = true;
+                            }
+                        }
+                    });
+                });
+            }
+
             inspector_card(ui, "Connect Points / Side", |ui| {
                 let gap = ui.spacing().item_spacing.x;
                 let bw = ((ui.available_width() - gap * 4.0) / 5.0).floor().max(32.0);

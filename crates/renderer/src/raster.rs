@@ -1,6 +1,4 @@
-use crate::{
-    compute_visible_grid_dots, sample_polyline_at, tessellate_edge_path, HeadlessFramebuffer,
-};
+use crate::{sample_polyline_at, tessellate_edge_path, HeadlessFramebuffer};
 use ab_glyph::{Font, FontArc, GlyphId, PxScale, ScaleFont};
 use rustflow_core::{
     BorderStyle, Camera3D, ColorRgba, EdgeAnimation, EdgeArrowStyle, Node, Point, Rect, SceneGraph,
@@ -864,6 +862,37 @@ impl HeadlessFramebuffer {
         };
         let bs = node.style.border_style;
 
+        // Multi-instance stacked replica cards behind the main node
+        if node.instance_count > 1 && !node.is_section && !matches!(node.shape, ShapeKind::Section | ShapeKind::TextBox) {
+            let layers = (node.instance_count - 1).min(2) as i32;
+            let step = (5.0 * vp.zoom).clamp(2.5, 9.0);
+            for i in (1..=layers).rev() {
+                let dx = step * i as f32;
+                let dy = -step * i as f32;
+                let shade = if i == 2 { 0.88 } else { 0.94 };
+                let r_fill = [
+                    (fill[0] as f32 * shade).round() as u8,
+                    (fill[1] as f32 * shade).round() as u8,
+                    (fill[2] as f32 * shade).round() as u8,
+                    fill[3],
+                ];
+                let r_stroke = [stroke[0], stroke[1], stroke[2], ((stroke[3] as f32) * 0.72).round() as u8];
+                self.render_shape_geometry(
+                    &ShapeKind::RoundedRect,
+                    tl.x + dx,
+                    tl.y + dy,
+                    w,
+                    h,
+                    r_fill,
+                    r_stroke,
+                    bw,
+                    corner_r,
+                    bs,
+                    0.0,
+                );
+            }
+        }
+
         if !node.custom_layers.is_empty() {
             let has_25d = node.style.depth_25d > 0.5;
             for layer in &node.custom_layers {
@@ -1373,6 +1402,39 @@ impl HeadlessFramebuffer {
                     self.fill_circle_aa(bx, (by as f32 + r * 0.42).round() as i32, 1, [24, 24, 27, 255]);
                 }
             }
+        }
+
+        if node.instance_count > 1 && !node.is_section && !matches!(node.shape, ShapeKind::Section) {
+            let badge_txt = format!("x{}", node.instance_count);
+            let font_px = (9.5 * vp.zoom.sqrt()).clamp(8.5, 13.0);
+            let tw = self.measure_text_width(&badge_txt, font_px);
+            let pad_x = (5.0 * vp.zoom.sqrt()).clamp(4.0, 8.0);
+            let pad_y = (2.5 * vp.zoom.sqrt()).clamp(2.0, 4.5);
+            let pw = tw + pad_x * 2.0;
+            let ph = font_px + pad_y * 2.0;
+            let px = br.x - pw + (4.0 * vp.zoom).clamp(2.0, 6.0);
+            let py = tl.y - ph * 0.45;
+            self.render_shape_geometry(
+                &ShapeKind::RoundedRect,
+                px,
+                py,
+                pw,
+                ph,
+                [15, 118, 110, 240],
+                [255, 255, 255, 220],
+                1,
+                (ph * 0.45).min(8.0),
+                BorderStyle::Solid,
+                0.0,
+            );
+            self.draw_text_aa(
+                px + pw * 0.5,
+                py + ph * 0.5,
+                &badge_txt,
+                font_px,
+                [255, 255, 255, 255],
+                true,
+            );
         }
     }
 

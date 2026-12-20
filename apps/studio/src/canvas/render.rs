@@ -449,6 +449,37 @@ pub(super) fn draw_node(
         painter.rect_filled(shadow_rect, CornerRadius::same(scr), shadow_col);
     }
 
+    // Multi-instance stacked replica cards behind the main node
+    if node.instance_count > 1 && !node.is_section && !matches!(node.shape, ShapeKind::Section | ShapeKind::TextBox) {
+        let layers = (node.instance_count - 1).min(2);
+        let step = (5.0 * app.bridge.viewport.zoom).clamp(2.5, 9.0);
+        let r_corner = CornerRadius::same(corner.clamp(0.0, 24.0) as u8);
+        for i in (1..=layers).rev() {
+            let offset = Vec2::new(step * i as f32, -step * i as f32);
+            let shade = if i == 2 { 0.88 } else { 0.94 };
+            let r_fill = Color32::from_rgba_unmultiplied(
+                (fill.r() as f32 * shade).round() as u8,
+                (fill.g() as f32 * shade).round() as u8,
+                (fill.b() as f32 * shade).round() as u8,
+                fill.a(),
+            );
+            let r_stroke = Stroke::new(
+                stroke.width,
+                Color32::from_rgba_unmultiplied(
+                    stroke.color.r(),
+                    stroke.color.g(),
+                    stroke.color.b(),
+                    ((stroke.color.a() as f32) * 0.72).round() as u8,
+                ),
+            );
+            let rr = srect.translate(offset);
+            painter.rect_filled(rr, r_corner, r_fill);
+            if !matches!(node.style.border_style, BorderStyle::None) {
+                painter.rect_stroke(rr, r_corner, r_stroke, egui::StrokeKind::Inside);
+            }
+        }
+    }
+
     if !node.custom_layers.is_empty() {
         if let Some(tex) = app.image_textures.get(&node.id) {
             painter.image(
@@ -1425,6 +1456,34 @@ pub(super) fn draw_node(
             [Pos2::new(bc.x - shackle_w * 0.5, shackle_top), Pos2::new(bc.x + shackle_w * 0.5, shackle_top)],
             shackle_stroke,
         );
+    }
+
+    if node.instance_count > 1 && !node.is_section && !matches!(node.shape, ShapeKind::Section) {
+        let badge_text = format!("x{}", node.instance_count);
+        let galley = painter.layout_no_wrap(
+            badge_text,
+            FontId::proportional((10.0 * app.bridge.viewport.zoom.sqrt()).clamp(8.5, 13.0)),
+            Color32::WHITE,
+        );
+        let pad = Vec2::new(5.5, 2.0);
+        let pill_sz = galley.size() + pad * 2.0;
+        let x_shift = if node.locked { -18.0 } else { 4.0 };
+        let pill_rect = EguiRect::from_min_size(
+            Pos2::new(srect.max.x - pill_sz.x + x_shift, srect.min.y - pill_sz.y * 0.45),
+            pill_sz,
+        );
+        painter.rect_filled(
+            pill_rect,
+            CornerRadius::same((pill_sz.y * 0.45).min(8.0) as u8),
+            Color32::from_rgba_unmultiplied(15, 118, 110, 240),
+        );
+        painter.rect_stroke(
+            pill_rect,
+            CornerRadius::same((pill_sz.y * 0.45).min(8.0) as u8),
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 220)),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(pill_rect.min + pad, galley, Color32::WHITE);
     }
 
     if node.flow_rule.enabled {

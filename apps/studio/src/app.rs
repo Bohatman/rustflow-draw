@@ -244,6 +244,7 @@ pub struct BohatDrawApp {
     pub template_search: String,
     pub selected_template_id: String,
     pub selected_variant_id: String,
+    pub template_config: crate::templates::TemplateConfig,
     pub show_cmd_palette: bool,
     pub cmd_query: String,
     pub show_shortcuts: bool,
@@ -667,6 +668,7 @@ impl BohatDrawApp {
             template_search: String::new(),
             selected_template_id: "apache-kafka".to_string(),
             selected_variant_id: "kraft".to_string(),
+            template_config: crate::templates::TemplateConfig::default(),
             show_cmd_palette: false,
             cmd_query: String::new(),
             show_shortcuts: false,
@@ -1400,6 +1402,7 @@ impl BohatDrawApp {
             &mut self.bridge.scene,
             template_id,
             variant_id,
+            self.template_config,
             ox,
             oy,
         );
@@ -1446,6 +1449,10 @@ impl BohatDrawApp {
         let mut node = Node::new_shape(id, label, Rect::new(x, y, w, h), shape);
         node.icon = icon;
         node.custom_layers = layers;
+        if label.eq_ignore_ascii_case("Instance Group") {
+            node.instance_count = 3;
+            node.body = "3x Instances".to_string();
+        }
         if let Some(ref drag) = self.dragging_stencil {
             if let Some(fill) = drag.fill {
                 node.style.fill = fill;

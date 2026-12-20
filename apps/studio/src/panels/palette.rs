@@ -1804,6 +1804,36 @@ fn render_templates_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui, inner_w: f32,
                                 ui.label(RichText::new(active_note).size(10.0).color(muted));
                             }
 
+                            ui.add_space(5.0);
+                            let (l_pri, l_ctl, l_wrk) =
+                                crate::templates::template_config_labels(tpl.id);
+                            ui.label(RichText::new("Instances:").strong().size(10.5));
+                            for (lbl, val) in [
+                                (l_pri, &mut app.template_config.primary_instances),
+                                (l_ctl, &mut app.template_config.control_instances),
+                                (l_wrk, &mut app.template_config.worker_instances),
+                            ] {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(lbl).size(10.5));
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui.small_button("+").clicked() && *val < 99 {
+                                                *val += 1;
+                                            }
+                                            ui.add(
+                                                egui::DragValue::new(val)
+                                                    .range(1..=99)
+                                                    .prefix("x"),
+                                            );
+                                            if ui.small_button("-").clicked() && *val > 1 {
+                                                *val -= 1;
+                                            }
+                                        },
+                                    );
+                                });
+                            }
+
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
                                 let btn_w = ((ui.available_width() - 6.0) * 0.5).max(60.0);

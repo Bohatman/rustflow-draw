@@ -323,6 +323,7 @@ impl PaletteCatalog {
             shape_item("flowchart.merge", "Merge", StencilCategory::Flowchart, ShapeKind::Triangle, 100.0, 82.0, &["flowchart", "merge", "triangle"]),
 
             // Network & Security Shapes
+            icon_item("network.instance_group", "Instance Group", StencilCategory::Network, "Clusters", SymbolIcon::ServerNode, &["instance", "replicas", "cluster", "scale", "nodes", "pool", "multi"]),
             shape_item("network.server", "Server Rack", StencilCategory::Network, ShapeKind::Server, 130.0, 96.0, &["server", "rack", "host", "node"]),
             shape_item("network.cloud", "Cloud Region", StencilCategory::Network, ShapeKind::Cloud, 160.0, 92.0, &["cloud", "region", "vpc"]),
             shape_item("network.queue", "Message Queue", StencilCategory::Network, ShapeKind::Queue, 165.0, 76.0, &["queue", "kafka", "rabbitmq", "pubsub"]),

@@ -1198,6 +1198,25 @@ pub fn export_animated_svg_with_bg(
             } else {
                 node.style.stroke.to_css_hex()
             };
+            if node.instance_count > 1 && !node.is_section && !matches!(node.shape, ShapeKind::Section | ShapeKind::TextBox) {
+                let layers = (node.instance_count - 1).min(2);
+                for i in (1..=layers).rev() {
+                    let dx = 5.0 * i as f32;
+                    let dy = -5.0 * i as f32;
+                    svg.push_str(&format!(
+                        "    <rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{:.1}\" fill=\"{}\" fill-opacity=\"{:.2}\" stroke=\"{}\" stroke-opacity=\"0.72\" stroke-width=\"{:.1}\"/>\n",
+                        node.bounds.x + dx,
+                        node.bounds.y + dy,
+                        node.bounds.width,
+                        node.bounds.height,
+                        node.style.corner_radius,
+                        node.style.fill.to_css_hex(),
+                        (fill_opacity * 0.9).clamp(0.0, 1.0),
+                        stroke_attr,
+                        stroke_w
+                    ));
+                }
+            }
             svg.push_str(&format!(
                 "    <rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{:.1}\" fill=\"{}\" fill-opacity=\"{:.2}\" stroke=\"{}\" stroke-width=\"{:.1}\"/>\n",
                 node.bounds.x,
@@ -1341,6 +1360,23 @@ pub fn export_animated_svg_with_bg(
             ));
         }
         svg.push_str("    </g>\n");
+        if node.instance_count > 1 && !node.is_section && !matches!(node.shape, ShapeKind::Section) {
+            let badge = format!("x{}", node.instance_count);
+            let bw = (badge.len() as f32 * 6.5 + 10.0).max(24.0);
+            let bh = 16.0_f32;
+            let bx = node.bounds.right() - bw + 4.0;
+            let by = node.bounds.y - bh * 0.45;
+            svg.push_str(&format!(
+                "    <rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"7\" fill=\"#0f766e\" stroke=\"#ffffff\" stroke-width=\"1.2\"/>\n",
+                bx, by, bw, bh
+            ));
+            svg.push_str(&format!(
+                "    <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" dominant-baseline=\"middle\" font-family=\"sans-serif\" font-size=\"10\" font-weight=\"bold\" fill=\"#ffffff\">{}</text>\n",
+                bx + bw * 0.5,
+                by + bh * 0.5 + 0.5,
+                badge
+            ));
+        }
         svg.push_str("  </g>\n");
     };
 

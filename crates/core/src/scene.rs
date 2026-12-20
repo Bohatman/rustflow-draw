@@ -724,6 +724,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_instance_count() -> u16 {
+    1
+}
+
 fn default_flow_count() -> u32 {
     1
 }
@@ -806,6 +810,8 @@ pub struct Node {
     pub icon: Option<SymbolIcon>,
     #[serde(default)]
     pub flow_rule: NodeFlowRule,
+    #[serde(default = "default_instance_count")]
+    pub instance_count: u16,
 }
 
 impl Node {
@@ -833,6 +839,7 @@ impl Node {
             custom_layers: Vec::new(),
             icon: None,
             flow_rule: NodeFlowRule::default(),
+            instance_count: 1,
         };
         node.rebuild_ports();
         node
