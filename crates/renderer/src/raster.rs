@@ -455,13 +455,37 @@ impl HeadlessFramebuffer {
                     self.draw_dashed_polyline_aa(&screen_pts, warn_col, thickness, dash, gap, offset);
                     let count = packet_count.clamp(1, 8);
                     let path_len: f32 = pts.windows(2).map(|w| w[0].distance_to(w[1])).sum::<f32>().max(48.0);
-                    let rate = ((speed * 1.1 * speed_factor) / path_len).clamp(0.10, 1.1);
-                    let pr = ((4.5 * vp.zoom).round() as i32).clamp(3, 8);
+                    let vel_px = (if speed > 4.0 { speed * 1.1 } else { speed * 105.0 }) * speed_factor;
+                    let rate = (vel_px / path_len).clamp(0.10, 1.1);
+                    let r = (5.6 * vp.zoom).clamp(4.0, 10.5);
+                    let dark_border = [120, 53, 15, 255];
+                    let dark_fg = [24, 24, 27, 255];
+                    let ex_w = ((r * 0.20).round() as i32).clamp(1, 2);
                     for idx in 0..count {
                         let t = (time_seconds * rate + edge_phase + idx as f32 / count as f32).rem_euclid(1.0);
                         if let Some(wp) = sample_polyline_at(&pts, t) {
                             let sp = vp.world_to_screen(wp);
-                            self.fill_circle_aa(sp.x.round() as i32, sp.y.round() as i32, pr, [245, 158, 11, 255]);
+                            let tri = [
+                                Point::new(sp.x, sp.y - r * 1.05),
+                                Point::new(sp.x + r * 0.95, sp.y + r * 0.78),
+                                Point::new(sp.x - r * 0.95, sp.y + r * 0.78),
+                            ];
+                            self.fill_polygon(&tri, [245, 158, 11, 255]);
+                            self.draw_thick_line_aa(tri[0], tri[1], dark_border, 1);
+                            self.draw_thick_line_aa(tri[1], tri[2], dark_border, 1);
+                            self.draw_thick_line_aa(tri[2], tri[0], dark_border, 1);
+                            self.draw_thick_line_aa(
+                                Point::new(sp.x, sp.y - r * 0.38),
+                                Point::new(sp.x, sp.y + r * 0.16),
+                                dark_fg,
+                                ex_w,
+                            );
+                            self.fill_circle_aa(
+                                sp.x.round() as i32,
+                                (sp.y + r * 0.42).round() as i32,
+                                ((r * 0.14).round() as i32).max(1),
+                                dark_fg,
+                            );
                         }
                     }
                 }
@@ -583,6 +607,67 @@ impl HeadlessFramebuffer {
                 }
             }
         }
+
+        // Draw persistent ErrorShake / WarningAlert corner badges from animated edges on their target nodes
+        let pulse = (time_seconds * 5.2).sin().abs();
+        let mut badged_targets: Vec<u64> = Vec::new();
+        for edge in &visible_edges {
+            if matches!(edge.animation, EdgeAnimation::None) {
+                continue;
+            }
+            if !matches!(
+                edge.hit_effect,
+                rustflow_core::NodeHitEffect::ErrorShake | rustflow_core::NodeHitEffect::WarningAlert
+            ) {
+                continue;
+            }
+            if badged_targets.contains(&edge.target_node) {
+                continue;
+            }
+            let Some(node) = scene.get_node(edge.target_node) else {
+                continue;
+            };
+            if !node.visible || !matches!(node.style.status_effect, rustflow_core::NodeStatusEffect::None) {
+                continue;
+            }
+            badged_targets.push(edge.target_node);
+            let tl = vp.world_to_screen(Point::new(node.bounds.x, node.bounds.y));
+            let br = vp.world_to_screen(Point::new(node.bounds.right(), node.bounds.bottom()));
+            let w = (br.x - tl.x).max(1.0);
+            let h = (br.y - tl.y).max(1.0);
+            let cx = (tl.x + br.x) * 0.5;
+            let br_r = (w.min(h) * 0.105).round().clamp(5.0, 10.0) as i32;
+            let (bx, by) = if node.icon.is_some() {
+                let has_body = !node.body.trim().is_empty();
+                let icon_sz = (w.min(h * if has_body { 0.50 } else { 0.68 })).max(16.0);
+                let iy = tl.y + (4.0 * vp.zoom).clamp(2.0, 16.0);
+                ((cx + icon_sz * 0.44).round() as i32, (iy + icon_sz * 0.06).round() as i32)
+            } else {
+                ((br.x - 3.0).round() as i32, (tl.y + 3.0).round() as i32)
+            };
+            match edge.hit_effect {
+                rustflow_core::NodeHitEffect::ErrorShake => {
+                    self.fill_circle_aa(bx, by, ((br_r as f32) * (1.22 + 0.38 * pulse)).round() as i32, [220, 38, 38, (45.0 + 80.0 * pulse).round() as u8]);
+                    self.fill_circle_aa(bx, by, br_r, [220, 38, 38, 255]);
+                    let xr = br_r as f32 * 0.42;
+                    self.draw_thick_line_aa(Point::new(bx as f32 - xr, by as f32 - xr), Point::new(bx as f32 + xr, by as f32 + xr), [255, 255, 255, 255], 2);
+                    self.draw_thick_line_aa(Point::new(bx as f32 + xr, by as f32 - xr), Point::new(bx as f32 - xr, by as f32 + xr), [255, 255, 255, 255], 2);
+                }
+                rustflow_core::NodeHitEffect::WarningAlert => {
+                    self.fill_circle_aa(bx, by, ((br_r as f32) * (1.22 + 0.38 * pulse)).round() as i32, [245, 158, 11, (42.0 + 78.0 * pulse).round() as u8]);
+                    let r = br_r as f32 * 1.12;
+                    let tri = [
+                        Point::new(bx as f32, by as f32 - r),
+                        Point::new(bx as f32 + r * 0.94, by as f32 + r * 0.72),
+                        Point::new(bx as f32 - r * 0.94, by as f32 + r * 0.72),
+                    ];
+                    self.fill_polygon(&tri, [245, 158, 11, 255]);
+                    self.draw_thick_line_aa(Point::new(bx as f32, by as f32 - r * 0.40), Point::new(bx as f32, by as f32 + r * 0.14), [24, 24, 27, 255], 2);
+                    self.fill_circle_aa(bx, (by as f32 + r * 0.42).round() as i32, 1, [24, 24, 27, 255]);
+                }
+                _ => {}
+            }
+        }
     }
 
     fn render_background(&mut self, vp: &Viewport, bg_style: ExportBgStyle, canvas_bg: [u8; 4]) {
@@ -596,14 +681,14 @@ impl HeadlessFramebuffer {
         let is_dark = srgb_luminance(canvas_bg) < 0.45;
         let (dot_col, minor_col, major_col, iso_col) = if is_dark {
             (
-                [150, 165, 195, 68],
+                [150, 165, 195, 58],
                 [120, 135, 165, 36],
                 [150, 165, 200, 68],
                 [120, 135, 165, 32],
             )
         } else {
             (
-                [92, 104, 134, 88],
+                [92, 104, 134, 68],
                 [130, 142, 168, 52],
                 [100, 114, 146, 86],
                 [130, 142, 168, 44],
@@ -614,19 +699,13 @@ impl HeadlessFramebuffer {
         match bg_style {
             ExportBgStyle::None => {}
             ExportBgStyle::Dots => {
-                // Match live canvas 3x3/32px tiled dot proportions at any export scale (1x, 2x, etc.)
-                let dot_sz = ((step * 3.0 / 32.0).round() as i32).clamp(1, 5);
+                // Crisp subtle round dots (never chunky squares even when zoomed in on small diagrams)
+                let dot_r = ((vp.zoom * 0.75).round() as i32).clamp(1, 2);
                 let mut y = oy;
                 while y < self.height as f32 {
                     let mut x = ox;
                     while x < self.width as f32 {
-                        let ix = x.round() as i32;
-                        let iy = y.round() as i32;
-                        if dot_sz <= 1 {
-                            self.blend_pixel(ix, iy, dot_col);
-                        } else {
-                            self.fill_rect_aa(ix, iy, ix + dot_sz, iy + dot_sz, dot_col);
-                        }
+                        self.fill_circle_aa(x.round() as i32, y.round() as i32, dot_r, dot_col);
                         x += step;
                     }
                     y += step;
