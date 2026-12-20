@@ -573,6 +573,69 @@ pub(super) fn handle_canvas_input(
         }
     }
 
+    // Hold-tap (long-press ~380ms) on a symbol toggles multi-select (touch-friendly Shift+Click)
+    {
+        let (now, prim_pressed, prim_down, prim_released, ptr_pos) = ui.input(|i| {
+            (
+                i.time,
+                i.pointer.primary_pressed(),
+                i.pointer.primary_down(),
+                i.pointer.primary_released(),
+                i.pointer.interact_pos(),
+            )
+        });
+        if prim_pressed && !secondary_down && !middle_down && !app.hand_pan_mode {
+            app.long_press_fired = false;
+            if let Some(pos) = ptr_pos {
+                if canvas_rect.contains(pos) {
+                    let wp = if is_3d {
+                        render3d::unproject_3d_plane(canvas_rect, app, pos, 0.0)
+                            .unwrap_or_else(|| screen_to_world(canvas_rect, app, pos))
+                    } else {
+                        screen_to_world(canvas_rect, app, pos)
+                    };
+                    let hit_nid = if is_3d {
+                        render3d::hit_test_node_3d(canvas_rect, app, pos)
+                    } else {
+                        app.bridge.scene.hit_test_node(wp)
+                    };
+                    app.long_press_start = Some((now, pos, hit_nid));
+                } else {
+                    app.long_press_start = None;
+                }
+            }
+        }
+        if prim_down {
+            if let Some((start_t, start_pos, hit_opt)) = app.long_press_start {
+                let moved_far = ptr_pos.is_some_and(|p| p.distance(start_pos) > 8.0);
+                if moved_far || app.dragging_nodes || app.resizing_node.is_some() || app.connecting_from.is_some() {
+                    app.long_press_start = None;
+                } else if !app.long_press_fired {
+                    if now - start_t >= 0.38 {
+                        app.long_press_fired = true;
+                        app.long_press_start = None;
+                        if let Some(nid) = hit_opt {
+                            app.bridge.selection.select_node(nid, true);
+                            app.expand_selection_to_groups();
+                            let cnt = app.bridge.selection.selected_nodes.len();
+                            app.set_status(format!(
+                                "Hold-tap: {} selected{}",
+                                cnt,
+                                if cnt >= 2 { " (tap Group to combine)" } else { "" }
+                            ));
+                            ui.ctx().request_repaint();
+                        }
+                    } else {
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+                    }
+                }
+            }
+        }
+        if prim_released {
+            app.long_press_start = None;
+        }
+    }
+
     if response.double_clicked() {
         if let Some(pos) = response.interact_pointer_pos() {
             if !is_3d {
@@ -1767,6 +1830,10 @@ pub(super) fn handle_canvas_input(
                             item_label: label,
                         });
                     } else {
+                        if app.long_press_fired {
+                            app.long_press_fired = false;
+                            return;
+                        }
                         app.bridge.selection.select_node(nid, modifiers.shift);
                         if !modifiers.alt {
                             app.expand_selection_to_groups();

@@ -1433,9 +1433,13 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
             });
         });
 
-    // 2. Thumb-friendly Bottom Action Dock (5 evenly spaced buttons, zero scrolling)
+    // 2. Thumb-friendly Bottom Action Dock (5-6 evenly spaced buttons, zero scrolling)
     let has_sel = !app.bridge.selection.selected_nodes.is_empty()
         || !app.bridge.selection.selected_edges.is_empty();
+    let is_single_group = app.selected_is_single_group();
+    let can_group = !is_single_group && app.bridge.selection.selected_nodes.len() >= 2;
+    let can_ungroup = is_single_group || app.selected_has_group();
+    let show_group_btn = has_sel && (can_group || can_ungroup);
     egui::TopBottomPanel::bottom("phone_action_dock")
         .frame(
             Frame::new()
@@ -1449,10 +1453,14 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                 }),
         )
         .show(ctx, |ui| {
-            let gap = 5.0_f32;
+            let btn_count = if show_group_btn { 6.0_f32 } else { 5.0_f32 };
+            let gap = if show_group_btn { 4.0_f32 } else { 5.0_f32 };
             ui.spacing_mut().item_spacing.x = gap;
-            let bw = ((ui.available_width() - gap * 4.0) / 5.0).floor().max(52.0);
+            let bw = ((ui.available_width() - gap * (btn_count - 1.0)) / btn_count)
+                .floor()
+                .max(44.0);
             let bh = 32.0_f32;
+            let font_sz = if show_group_btn { 10.2 } else { 11.5 };
             let dock_btn = |ui: &mut egui::Ui, label: &str, active: bool, danger: bool| -> egui::Response {
                 let (fill, border, txt) = if danger {
                     (Color32::from_rgb(220, 38, 38), Color32::from_rgb(153, 27, 27), Color32::WHITE)
@@ -1465,7 +1473,7 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                 };
                 ui.add_sized(
                     [bw, bh],
-                    egui::Button::new(RichText::new(label).size(11.5).strong().color(txt))
+                    egui::Button::new(RichText::new(label).size(font_sz).strong().color(txt))
                         .fill(fill)
                         .stroke(Stroke::new(1.1_f32, border))
                         .corner_radius(6.0),
@@ -1484,6 +1492,43 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                     app.hand_pan_mode = !app.hand_pan_mode;
                 }
                 if has_sel {
+                    if show_group_btn {
+                        if can_group {
+                            if ui
+                                .add_sized(
+                                    [bw, bh],
+                                    egui::Button::new(
+                                        RichText::new("Group")
+                                            .size(font_sz)
+                                            .strong()
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(Color32::from_rgb(15, 118, 110))
+                                    .stroke(Stroke::new(1.1_f32, Color32::from_rgb(13, 148, 136)))
+                                    .corner_radius(6.0),
+                                )
+                                .clicked()
+                            {
+                                app.group_selected_nodes();
+                            }
+                        } else if ui
+                            .add_sized(
+                                [bw, bh],
+                                egui::Button::new(
+                                    RichText::new("Ungrp")
+                                        .size(font_sz)
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(Color32::from_rgb(217, 119, 6))
+                                .stroke(Stroke::new(1.1_f32, Color32::from_rgb(180, 83, 9)))
+                                .corner_radius(6.0),
+                            )
+                            .clicked()
+                        {
+                            app.ungroup_selected_nodes();
+                        }
+                    }
                     if dock_btn(ui, "Dup", false, false).clicked() {
                         app.duplicate_selection();
                     }

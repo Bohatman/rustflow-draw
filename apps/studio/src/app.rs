@@ -202,6 +202,8 @@ pub struct BohatDrawApp {
     pub dragging_waypoint: Option<(EdgeId, usize)>,
     pub dragging_edge_end: Option<(EdgeId, bool)>,
     pub marquee_screen: Option<(Pos2, Pos2)>,
+    pub long_press_start: Option<(f64, Pos2, Option<NodeId>)>,
+    pub long_press_fired: bool,
     pub editing_node: Option<NodeId>,
     pub editing_focus_body: bool,
     pub editing_needs_focus: bool,
@@ -623,6 +625,8 @@ impl BohatDrawApp {
             dragging_waypoint: None,
             dragging_edge_end: None,
             marquee_screen: None,
+            long_press_start: None,
+            long_press_fired: false,
             editing_node: None,
             editing_focus_body: false,
             editing_needs_focus: false,
@@ -1383,6 +1387,18 @@ impl BohatDrawApp {
             .selected_nodes
             .iter()
             .any(|&id| self.bridge.scene.get_node(id).and_then(|n| n.group_id).is_some())
+    }
+
+    pub fn selected_is_single_group(&self) -> bool {
+        let sel = &self.bridge.selection.selected_nodes;
+        if sel.len() < 2 {
+            return false;
+        }
+        let Some(first_gid) = self.bridge.scene.get_node(sel[0]).and_then(|n| n.group_id) else {
+            return false;
+        };
+        sel.iter()
+            .all(|&id| self.bridge.scene.get_node(id).and_then(|n| n.group_id) == Some(first_gid))
     }
 
     pub fn expand_selection_to_groups(&mut self) {
