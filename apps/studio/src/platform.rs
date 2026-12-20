@@ -333,6 +333,14 @@ fn native_autosave_path() -> Option<std::path::PathBuf> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub fn save_local_clipboard(_json: &str) {}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_local_clipboard() -> Option<String> {
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn save_local_autosave(json: &str) {
     let Some(path) = native_autosave_path() else {
         return;
@@ -711,6 +719,27 @@ pub fn initial_room_from_url() -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn save_local_clipboard(json: &str) {
+    if let Some(win) = web_sys::window() {
+        if let Ok(Some(storage)) = win.local_storage() {
+            let _ = storage.set_item("bohat_draw_clipboard_v1", json);
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn load_local_clipboard() -> Option<String> {
+    let win = web_sys::window()?;
+    let storage = win.local_storage().ok()??;
+    let val = storage.get_item("bohat_draw_clipboard_v1").ok()??;
+    if val.trim().is_empty() {
+        None
+    } else {
+        Some(val)
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

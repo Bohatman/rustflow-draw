@@ -883,20 +883,53 @@ impl BohatDrawApp {
             let count = copied.len();
             self.clipboard_nodes = copied.clone();
             self.clipboard_edges = copied_edges.clone();
-            // Put a text marker/payload on the OS clipboard via egui so egui-winit ALWAYS
-            // delivers Event::Paste on Ctrl/Cmd+V (and enables cross-window paste).
-            let payload = serde_json::to_string(&(&copied, &copied_edges))
-                .map(|j| format!("BOHAT_CLIP_V1:{j}"))
-                .unwrap_or_else(|_| format!("BOHAT_CLIP_V1:{count}"));
-            ctx.copy_text(payload);
-            self.set_status(format!("Copied {count} item(s) — press Ctrl/Cmd+V to paste"));
+            // Store lossless vector payload in localStorage for cross-tab Bohat Draw paste
+            // without polluting the OS clipboard with raw JSON text.
+            if let Ok(j) = serde_json::to_string(&(&copied, &copied_edges)) {
+                platform::save_local_clipboard(&format!("BOHAT_CLIP_V1:{j}"));
+            }
+            // Put a crisp 2x transparent PNG of the selected items on the OS/browser clipboard
+            // so pasting into PowerPoint, Google Slides, Word, Slack, or Notion pastes an image!
+            let mut sub_scene = SceneGraph::new();
+            for n in &copied {
+                sub_scene.insert_node(n.clone());
+            }
+            for e in &copied_edges {
+                sub_scene.insert_edge(e.clone());
+            }
+            sub_scene.normalize_layer_order();
+            let (clear, bg) = self.current_export_clear_and_bg();
+            let cam = if self.camera_3d.is_active() {
+                Some(self.camera_3d)
+            } else {
+                None
+            };
+            let (w, h) = compute_export_dimensions(&sub_scene, 2.0, 24.0, 240, 140, 3200, 2000);
+            match export_png_bytes_with_camera(&sub_scene, w, h, 0.0, clear, bg, cam) {
+                Ok(bytes) => {
+                    let _ = platform::copy_png_to_clipboard(&bytes);
+                    self.set_status(format!(
+                        "Copied {count} item(s) as 2x PNG (paste in PPT/Slides or Ctrl+V here)"
+                    ));
+                }
+                Err(_) => {
+                    self.set_status(format!("Copied {count} item(s) — press Ctrl/Cmd+V to paste"));
+                }
+            }
+            let _ = ctx;
         } else if !self.bridge.scene.nodes().is_empty() {
             self.copy_diagram_png();
         }
     }
 
     pub fn paste_clipboard_with_text(&mut self, pasted_text: Option<&str>) {
-        if let Some(raw) = pasted_text {
+        let local_fallback = if self.clipboard_nodes.is_empty() {
+            platform::load_local_clipboard()
+        } else {
+            None
+        };
+        let raw_opt = pasted_text.or(local_fallback.as_deref());
+        if let Some(raw) = raw_opt {
             if let Some(json) = raw.strip_prefix("BOHAT_CLIP_V1:") {
                 if let Ok((nodes, edges)) = serde_json::from_str::<(Vec<Node>, Vec<Edge>)>(json) {
                     if !nodes.is_empty() {
