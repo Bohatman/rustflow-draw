@@ -273,6 +273,19 @@ pub fn share_room_url(room: &str) -> String {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub fn embed_room_iframe(room: &str) -> String {
+    let url = share_room_url(room);
+    format!(
+        "<iframe src=\"{url}&embed=1\" width=\"100%\" height=\"560\" style=\"border:1px solid #cbd5e1;border-radius:8px\" loading=\"lazy\"></iframe>"
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn url_query_param(_key: &str) -> Option<String> {
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn is_page_https() -> bool {
     false
 }
@@ -669,6 +682,30 @@ pub fn share_room_url(room: &str) -> String {
         return format!("{proto}//{host}/?room={safe}");
     }
     format!("http://127.0.0.1:6129/?room={safe}")
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn embed_room_iframe(room: &str) -> String {
+    let url = share_room_url(room);
+    format!(
+        "<iframe src=\"{url}&embed=1\" width=\"100%\" height=\"560\" style=\"border:1px solid #cbd5e1;border-radius:8px\" loading=\"lazy\"></iframe>"
+    )
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn url_query_param(key: &str) -> Option<String> {
+    let search = web_sys::window()?.location().search().ok()?;
+    let trimmed = search.trim_start_matches('?');
+    let prefix = format!("{key}=");
+    for pair in trimmed.split('&') {
+        if let Some(val) = pair.strip_prefix(&prefix) {
+            let clean = val.trim();
+            if !clean.is_empty() && clean.len() <= 80 {
+                return Some(clean.to_string());
+            }
+        }
+    }
+    None
 }
 
 #[cfg(target_arch = "wasm32")]

@@ -2,6 +2,7 @@ pub mod admin;
 pub mod ai;
 pub mod auth;
 pub mod drive;
+pub mod seo;
 
 use axum::{
     extract::{
@@ -363,6 +364,10 @@ pub fn build_router_with_state(config: &ServerConfig, state: Arc<AppState>) -> R
     let router = Router::new()
         .route("/healthz", get(healthz))
         .route("/api/version", get(healthz))
+        .route("/robots.txt", get(seo::robots_txt))
+        .route("/sitemap.xml", get(seo::sitemap_xml))
+        .route("/templates", get(seo::templates_index_page))
+        .route("/templates/{slug}", get(seo::template_detail_page))
         .route("/api/config", get(admin::public_config))
         .route("/admin", get(admin::admin_page))
         .route("/api/admin/me", get(admin::admin_me))

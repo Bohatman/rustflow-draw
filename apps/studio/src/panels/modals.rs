@@ -91,6 +91,16 @@ pub fn render_collab_and_duel_modals(app: &mut BohatDrawApp, ctx: &egui::Context
                         ctx.copy_text(share_url.clone());
                         app.set_status(format!("Copied link: {share_url}"));
                     }
+                    if ui
+                        .button("Copy Embed")
+                        .on_hover_text("Copy responsive <iframe> embed code for Notion, Confluence, or blogs")
+                        .clicked()
+                    {
+                        let room = crate::platform::sanitize_room_id(app.collab_room_input.trim());
+                        let snippet = crate::platform::embed_room_iframe(&room);
+                        ctx.copy_text(snippet);
+                        app.set_status("Copied <iframe> embed code");
+                    }
                 });
                 ui.separator();
                 ui.label(format!(

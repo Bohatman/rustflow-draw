@@ -173,6 +173,7 @@ pub struct BohatDrawApp {
     pub show_minimap: bool,
     pub show_palette: bool,
     pub show_inspector: bool,
+    pub embed_mode: bool,
     pub hand_pan_mode: bool,
     pub layout_initialized: bool,
     pub last_was_narrow: bool,
@@ -581,6 +582,9 @@ impl BohatDrawApp {
         bridge.sync_active_page_to_document();
 
         let initial_room = platform::initial_room_from_url();
+        let embed_mode = platform::url_query_param("embed").as_deref() == Some("1");
+        let initial_template = platform::url_query_param("template");
+        let initial_variant = platform::url_query_param("variant");
         let room_str = initial_room
             .clone()
             .unwrap_or_else(platform::generate_unique_room_id);
@@ -593,9 +597,10 @@ impl BohatDrawApp {
             bg_style: CanvasBgStyle::Dots,
             export_transparent: true,
             snap_to_grid: true,
-            show_minimap: true,
-            show_palette: true,
-            show_inspector: true,
+            show_minimap: !embed_mode,
+            show_palette: !embed_mode,
+            show_inspector: !embed_mode,
+            embed_mode,
             hand_pan_mode: false,
             layout_initialized: false,
             last_was_narrow: false,
@@ -748,6 +753,20 @@ impl BohatDrawApp {
         });
         app.theme_applied = true;
 
+        if let Some(tid) = initial_template {
+            if let Some(tpl) = crate::templates::TEMPLATES.iter().find(|t| t.id == tid) {
+                let vid = initial_variant
+                    .as_deref()
+                    .filter(|v| tpl.variants.iter().any(|tv| tv.id == *v))
+                    .unwrap_or_else(|| tpl.variants.first().map(|v| v.id).unwrap_or(""));
+                app.selected_template_id = tpl.id.to_string();
+                app.selected_variant_id = vid.to_string();
+                app.apply_diagram_template(tpl.id, vid, false);
+                app.undo_stack.clear();
+                app.is_dirty = false;
+                app.recovered_draft = None;
+            }
+        }
         if let Some(room) = initial_room {
             app.collab.connect(&ws_url, &room, cc.egui_ctx.clone());
         }
@@ -3434,10 +3453,36 @@ impl eframe::App for BohatDrawApp {
             self.show_inspector = false;
         }
 
-        render_menu_and_toolbar(self, ctx, narrow);
-        render_bottom_bar(self, ctx);
-        render_palette_panel(self, ctx);
-        render_inspector_panel(self, ctx);
+        if !self.embed_mode {
+            render_menu_and_toolbar(self, ctx, narrow);
+            render_bottom_bar(self, ctx);
+            render_palette_panel(self, ctx);
+            render_inspector_panel(self, ctx);
+        } else {
+            // Subtle PLG attribution pill on embedded diagrams
+            egui::Area::new(egui::Id::new("embed_attribution_pill"))
+                .anchor(egui::Align2::RIGHT_BOTTOM, egui::Vec2::new(-10.0, -10.0))
+                .order(egui::Order::Foreground)
+                .show(ctx, |ui| {
+                    let room = self.collab_room_input.trim();
+                    let open_url = if !room.is_empty() && self.collab.connected {
+                        platform::share_room_url(room)
+                    } else {
+                        "https://draw.bohat.info/".to_string()
+                    };
+                    let btn = egui::Button::new(
+                        egui::RichText::new("Open in Bohat Draw ->")
+                            .size(11.0)
+                            .strong()
+                            .color(Color32::WHITE),
+                    )
+                    .fill(Color32::from_rgba_unmultiplied(15, 118, 110, 232))
+                    .corner_radius(14.0);
+                    if ui.add(btn).clicked() {
+                        ctx.open_url(egui::OpenUrl::new_tab(open_url));
+                    }
+                });
+        }
 
         egui::CentralPanel::default()
             .frame(
