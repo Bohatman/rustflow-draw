@@ -1235,6 +1235,15 @@ impl HeadlessFramebuffer {
                         }
                         let base_col = rgba_u8(sk.color.r, sk.color.g, sk.color.b, sk.color.a);
                         let sw = (sk.width * vp.zoom).clamp(1.0, 48.0);
+                        let has_p = sk.pressures.len() == sk.points.len();
+                        let seg_p = |idx: usize| -> f32 {
+                            if has_p {
+                                ((sk.pressures[idx] + sk.pressures[idx + 1]) * 0.5).clamp(0.05, 1.0)
+                            } else {
+                                0.65
+                            }
+                        };
+                        let p_mul = |p: f32| -> f32 { 0.25 + 1.15 * p };
                         let pts: Vec<Point> = sk
                             .points
                             .iter()
@@ -1242,46 +1251,51 @@ impl HeadlessFramebuffer {
                             .collect();
                         match sk.pen_style {
                             rustflow_core::PenStyle::Ballpoint => {
-                                let t = sw.round().max(1.0) as i32;
-                                for seg in pts.windows(2) {
+                                for (i, seg) in pts.windows(2).enumerate() {
+                                    let pm = if has_p { p_mul(seg_p(i)) } else { 1.0 };
+                                    let t = (sw * pm).round().max(1.0) as i32;
                                     self.draw_thick_line_aa(seg[0], seg[1], base_col, t);
                                 }
                             }
                             rustflow_core::PenStyle::Marker => {
                                 let col = [base_col[0], base_col[1], base_col[2], 232];
-                                let t = (sw * 2.1).round().max(2.0) as i32;
-                                for seg in pts.windows(2) {
+                                for (i, seg) in pts.windows(2).enumerate() {
+                                    let pm = if has_p { p_mul(seg_p(i)) } else { 1.0 };
+                                    let t = (sw * 2.1 * pm).round().max(2.0) as i32;
                                     self.draw_thick_line_aa(seg[0], seg[1], col, t);
                                 }
                             }
                             rustflow_core::PenStyle::Highlighter => {
                                 let col = [base_col[0], base_col[1], base_col[2], 84];
-                                let t = (sw * 3.6).round().max(4.0) as i32;
-                                for seg in pts.windows(2) {
+                                for (i, seg) in pts.windows(2).enumerate() {
+                                    let pm = if has_p { 0.65 + 0.55 * seg_p(i) } else { 1.0 };
+                                    let t = (sw * 3.6 * pm).round().max(3.0) as i32;
                                     self.draw_thick_line_aa(seg[0], seg[1], col, t);
                                 }
                             }
                             rustflow_core::PenStyle::Calligraphy => {
-                                for seg in pts.windows(2) {
+                                for (i, seg) in pts.windows(2).enumerate() {
                                     let angle = (seg[1].y - seg[0].y).atan2(seg[1].x - seg[0].x);
                                     let nib = (angle - std::f32::consts::FRAC_PI_4).sin().abs();
-                                    let t = (sw * (0.38 + 1.45 * nib)).round().max(1.0) as i32;
+                                    let pm = if has_p { p_mul(seg_p(i)) } else { 1.0 };
+                                    let t = (sw * (0.38 + 1.45 * nib) * pm).round().max(1.0) as i32;
                                     self.draw_thick_line_aa(seg[0], seg[1], base_col, t);
                                 }
                             }
                             rustflow_core::PenStyle::Dashed => {
-                                let t = sw.round().max(1.0) as i32;
                                 let dash = (sw * 2.6).max(6.0);
                                 let gap = (sw * 1.8).max(4.5);
                                 let period = dash + gap;
                                 let mut acc = 0.0_f32;
-                                for seg in pts.windows(2) {
+                                for (i, seg) in pts.windows(2).enumerate() {
                                     let dx = seg[1].x - seg[0].x;
                                     let dy = seg[1].y - seg[0].y;
                                     let d = dx.hypot(dy);
                                     if d < 0.01 {
                                         continue;
                                     }
+                                    let pm = if has_p { p_mul(seg_p(i)) } else { 1.0 };
+                                    let t = (sw * pm).round().max(1.0) as i32;
                                     let mut pos = 0.0_f32;
                                     while pos < d {
                                         let phase = acc % period;
@@ -1302,16 +1316,22 @@ impl HeadlessFramebuffer {
                             }
                             rustflow_core::PenStyle::Dotted => {
                                 let step = (sw * 2.1).max(4.5);
-                                let r = (sw * 0.55).round().max(1.0) as i32;
                                 let mut acc = 0.0_f32;
-                                self.fill_circle_aa(pts[0].x.round() as i32, pts[0].y.round() as i32, r, base_col);
-                                for seg in pts.windows(2) {
+                                let r0 = if has_p {
+                                    (sw * 0.55 * p_mul(sk.pressures[0].clamp(0.05, 1.0))).round().max(1.0) as i32
+                                } else {
+                                    (sw * 0.55).round().max(1.0) as i32
+                                };
+                                self.fill_circle_aa(pts[0].x.round() as i32, pts[0].y.round() as i32, r0, base_col);
+                                for (i, seg) in pts.windows(2).enumerate() {
                                     let dx = seg[1].x - seg[0].x;
                                     let dy = seg[1].y - seg[0].y;
                                     let d = dx.hypot(dy);
                                     if d < 0.01 {
                                         continue;
                                     }
+                                    let pm = if has_p { p_mul(seg_p(i)) } else { 1.0 };
+                                    let r = (sw * 0.55 * pm).round().max(1.0) as i32;
                                     let mut pos = step - acc;
                                     while pos <= d {
                                         let px = (seg[0].x + dx * (pos / d)).round() as i32;
@@ -1323,9 +1343,16 @@ impl HeadlessFramebuffer {
                                 }
                             }
                             rustflow_core::PenStyle::Pencil => {
-                                let soft = [base_col[0], base_col[1], base_col[2], 155];
-                                let t = (sw * 1.15).round().max(1.0) as i32;
-                                for seg in pts.windows(2) {
+                                for (i, seg) in pts.windows(2).enumerate() {
+                                    let p = seg_p(i);
+                                    let a = if has_p {
+                                        ((0.30 + 0.65 * p) * 210.0).clamp(38.0, 215.0) as u8
+                                    } else {
+                                        155
+                                    };
+                                    let pm = if has_p { p_mul(p) } else { 1.0 };
+                                    let soft = [base_col[0], base_col[1], base_col[2], a];
+                                    let t = (sw * 1.15 * pm).round().max(1.0) as i32;
                                     self.draw_thick_line_aa(seg[0], seg[1], soft, t);
                                 }
                             }

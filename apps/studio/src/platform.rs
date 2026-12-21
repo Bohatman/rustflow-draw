@@ -886,3 +886,30 @@ pub fn is_page_hidden() -> bool {
         .map(|d| d.hidden())
         .unwrap_or(false)
 }
+
+/// Returns `(pressure_0_to_1, has_real_hardware_pressure)` from browser PointerEvents
+/// (Apple Pencil, S Pen, Wacom, Surface Pen).
+#[cfg(target_arch = "wasm32")]
+pub fn current_pointer_pressure() -> (f32, bool) {
+    let Some(win) = web_sys::window() else {
+        return (0.5, false);
+    };
+    let p = js_sys::Reflect::get(&win, &wasm_bindgen::JsValue::from_str("__bohatPointerPressure"))
+        .ok()
+        .and_then(|v| v.as_f64())
+        .map(|v| (v as f32).clamp(0.05, 1.0))
+        .unwrap_or(0.5);
+    let real = js_sys::Reflect::get(
+        &win,
+        &wasm_bindgen::JsValue::from_str("__bohatPointerHasRealPressure"),
+    )
+    .ok()
+    .and_then(|v| v.as_bool())
+    .unwrap_or(false);
+    (p, real)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn current_pointer_pressure() -> (f32, bool) {
+    (0.5, false)
+}

@@ -205,6 +205,23 @@
           e.returnValue = '';
         }
       });
+      window.__bohatPointerPressure = 0.5;
+      window.__bohatPointerHasRealPressure = false;
+      function recordPointerPressure(e) {
+        if (!e) return;
+        var p = typeof e.pressure === 'number' ? e.pressure : 0.5;
+        var isPen = e.pointerType === 'pen';
+        var hasReal = isPen || (p > 0.001 && Math.abs(p - 0.5) > 0.01 && p < 0.999);
+        if (isPen || hasReal) {
+          window.__bohatPointerHasRealPressure = true;
+          window.__bohatPointerPressure = Math.max(0.05, Math.min(1.0, p > 0 ? p : 0.5));
+        } else if (e.pointerType === 'mouse' || e.pointerType === 'touch') {
+          window.__bohatPointerHasRealPressure = false;
+          window.__bohatPointerPressure = 0.5;
+        }
+      }
+      window.addEventListener('pointerdown', recordPointerPressure, { passive: true, capture: true });
+      window.addEventListener('pointermove', recordPointerPressure, { passive: true, capture: true });
       window.__bohatHideSplash = function() {
         var el = document.getElementById('bohat_splash');
         if (el && !el.classList.contains('hidden')) {

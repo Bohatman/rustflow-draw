@@ -837,6 +837,9 @@ impl PenStyle {
 pub struct SketchStroke {
     /// Normalized coordinates `[0.0..1.0, 0.0..1.0]` inside the SketchPad's interior drawing area.
     pub points: Vec<[f32; 2]>,
+    /// Optional per-point pressure levels in `[0.05..=1.0]` (same length as `points`; empty = uniform).
+    #[serde(default)]
+    pub pressures: Vec<f32>,
     pub color: ColorRgba,
     pub width: f32,
     #[serde(default)]

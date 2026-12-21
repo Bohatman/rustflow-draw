@@ -594,6 +594,7 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         let mut pen_color = app.sketch_pen_color;
         let mut pen_width = app.sketch_pen_width;
         let mut eraser_mode = app.sketch_eraser_mode;
+        let mut pressure_enabled = app.sketch_pressure_enabled;
         if let Some(node) = app.bridge.scene.get_node_mut(nid) {
             if matches!(node.shape, ShapeKind::SketchPad) {
                 inspector_card(ui, "Sketch Pad", |ui| {
@@ -655,6 +656,10 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         ui.add_space(6.0);
                         ui.label("Size");
                         ui.add(egui::Slider::new(&mut pen_width, 1.0..=24.0).show_value(true));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut pressure_enabled, "Pressure sensitivity")
+                            .on_hover_text("Uses real stylus pressure (S Pen / Apple Pencil / Wacom) or speed-based pressure with mouse/touch");
                     });
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
@@ -853,6 +858,7 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         app.sketch_pen_color = pen_color;
         app.sketch_pen_width = pen_width;
         app.sketch_eraser_mode = eraser_mode;
+        app.sketch_pressure_enabled = pressure_enabled;
         if toggle_draw_pad {
             if app.drawing_pad_node == Some(nid) {
                 app.drawing_pad_node = None;

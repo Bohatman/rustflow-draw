@@ -51,8 +51,8 @@
   
   
 <script type="module">
-import init, * as bindings from '/bohat-draw-2af4b98f44fd36bc.js';
-const wasm = await init({ module_or_path: '/bohat-draw-2af4b98f44fd36bc_bg.wasm' });
+import init, * as bindings from '/bohat-draw-6e961048792312ec.js';
+const wasm = await init({ module_or_path: '/bohat-draw-6e961048792312ec_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -216,6 +216,23 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
           e.returnValue = '';
         }
       });
+      window.__bohatPointerPressure = 0.5;
+      window.__bohatPointerHasRealPressure = false;
+      function recordPointerPressure(e) {
+        if (!e) return;
+        var p = typeof e.pressure === 'number' ? e.pressure : 0.5;
+        var isPen = e.pointerType === 'pen';
+        var hasReal = isPen || (p > 0.001 && Math.abs(p - 0.5) > 0.01 && p < 0.999);
+        if (isPen || hasReal) {
+          window.__bohatPointerHasRealPressure = true;
+          window.__bohatPointerPressure = Math.max(0.05, Math.min(1.0, p > 0 ? p : 0.5));
+        } else if (e.pointerType === 'mouse' || e.pointerType === 'touch') {
+          window.__bohatPointerHasRealPressure = false;
+          window.__bohatPointerPressure = 0.5;
+        }
+      }
+      window.addEventListener('pointerdown', recordPointerPressure, { passive: true, capture: true });
+      window.addEventListener('pointermove', recordPointerPressure, { passive: true, capture: true });
       window.__bohatHideSplash = function() {
         var el = document.getElementById('bohat_splash');
         if (el && !el.classList.contains('hidden')) {
@@ -302,7 +319,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       syncViewport();
     })();
   </script>
-<link rel="modulepreload" href="/bohat-draw-2af4b98f44fd36bc.js" crossorigin="anonymous" integrity="sha384-jFZ2s2hdXlEjscRMyk2PA5dLeuA1p8jVfRr7pWnXOVBTw+Yfi1HXx8A4pz2Al8iq"><link rel="preload" href="/bohat-draw-2af4b98f44fd36bc_bg.wasm" crossorigin="anonymous" integrity="sha384-8cdGOyg/tLz+RLkR87LC81sGZWsltGkJXIodnN4Je9TPhZxEiZe6FK1ZRRSqPt9p" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="/bohat-draw-6e961048792312ec.js" crossorigin="anonymous" integrity="sha384-+B+YuI3oYJB8KX+X5gZyFYwTHUhT9V0/kd08qRDoVtaJRP/zQCp/nwFGG0ykAnAn"><link rel="preload" href="/bohat-draw-6e961048792312ec_bg.wasm" crossorigin="anonymous" integrity="sha384-11CBq4Onu/0GCGy0/ltYBxItWve9w9rAfJGrjM8fpzgAowgaCQIqBJZs0169yE87" as="fetch" type="application/wasm"></head>
 <body>
   <div id="bohat_splash">
     <div class="bohat-splash-logo">B</div>

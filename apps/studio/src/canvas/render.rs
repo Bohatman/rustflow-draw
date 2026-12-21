@@ -1318,15 +1318,26 @@ pub(super) fn draw_node(
 
             // Draw committed strokes
             for sk in &node.sketch_strokes {
-                draw_sketch_stroke_2d(&clipped, body_screen, &sk.points, sk.color, sk.width, sk.pen_style, zoom);
+                draw_sketch_stroke_2d(
+                    &clipped,
+                    body_screen,
+                    &sk.points,
+                    &sk.pressures,
+                    sk.color,
+                    sk.width,
+                    sk.pen_style,
+                    zoom,
+                );
             }
             // Draw in-progress stroke live
             if is_active_pad {
                 if let Some(active_pts) = &app.active_sketch_stroke {
+                    let active_p = app.active_sketch_pressures.as_deref().unwrap_or(&[]);
                     draw_sketch_stroke_2d(
                         &clipped,
                         body_screen,
                         active_pts,
+                        active_p,
                         app.sketch_pen_color,
                         app.sketch_pen_width,
                         app.sketch_pen_style,
@@ -2025,6 +2036,7 @@ fn draw_sketch_stroke_2d(
     painter: &egui::Painter,
     body_screen: EguiRect,
     norm_pts: &[[f32; 2]],
+    pressures: &[f32],
     color: rustflow_core::ColorRgba,
     width: f32,
     pen_style: rustflow_core::PenStyle,
@@ -2042,36 +2054,68 @@ fn draw_sketch_stroke_2d(
             )
         })
         .collect();
+    let has_pressure = pressures.len() == norm_pts.len();
+    let seg_p = |idx: usize| -> f32 {
+        if has_pressure {
+            ((pressures[idx] + pressures[idx + 1]) * 0.5).clamp(0.05, 1.0)
+        } else {
+            0.65
+        }
+    };
+    let p_mul = |p: f32| -> f32 { 0.25 + 1.15 * p };
     let base_c = to_color32(color);
     let w = (width * zoom).clamp(0.8, 64.0);
     if pts.len() == 1 {
+        let p0 = if has_pressure { pressures[0].clamp(0.05, 1.0) } else { 0.65 };
         let col = if matches!(pen_style, rustflow_core::PenStyle::Highlighter) {
             Color32::from_rgba_unmultiplied(base_c.r(), base_c.g(), base_c.b(), 86)
         } else {
             base_c
         };
-        painter.circle_filled(pts[0], (w * 0.5).max(1.0), col);
+        painter.circle_filled(pts[0], (w * 0.5 * p_mul(p0)).max(1.0), col);
         return;
     }
     match pen_style {
         rustflow_core::PenStyle::Ballpoint => {
-            painter.add(egui::Shape::line(pts, Stroke::new(w, base_c)));
+            if has_pressure {
+                for (i, seg) in pts.windows(2).enumerate() {
+                    let sw = (w * p_mul(seg_p(i))).clamp(0.6, 72.0);
+                    painter.line_segment([seg[0], seg[1]], Stroke::new(sw, base_c));
+                }
+            } else {
+                painter.add(egui::Shape::line(pts, Stroke::new(w, base_c)));
+            }
         }
         rustflow_core::PenStyle::Marker => {
             let col = Color32::from_rgba_unmultiplied(base_c.r(), base_c.g(), base_c.b(), 232);
-            painter.add(egui::Shape::line(pts, Stroke::new((w * 2.1).clamp(2.0, 72.0), col)));
+            if has_pressure {
+                for (i, seg) in pts.windows(2).enumerate() {
+                    let sw = (w * 2.1 * p_mul(seg_p(i))).clamp(1.5, 84.0);
+                    painter.line_segment([seg[0], seg[1]], Stroke::new(sw, col));
+                }
+            } else {
+                painter.add(egui::Shape::line(pts, Stroke::new((w * 2.1).clamp(2.0, 72.0), col)));
+            }
         }
         rustflow_core::PenStyle::Highlighter => {
             let col = Color32::from_rgba_unmultiplied(base_c.r(), base_c.g(), base_c.b(), 84);
-            painter.add(egui::Shape::line(pts, Stroke::new((w * 3.6).clamp(4.0, 96.0), col)));
+            if has_pressure {
+                for (i, seg) in pts.windows(2).enumerate() {
+                    let sw = (w * 3.6 * (0.65 + 0.55 * seg_p(i))).clamp(3.0, 108.0);
+                    painter.line_segment([seg[0], seg[1]], Stroke::new(sw, col));
+                }
+            } else {
+                painter.add(egui::Shape::line(pts, Stroke::new((w * 3.6).clamp(4.0, 96.0), col)));
+            }
         }
         rustflow_core::PenStyle::Calligraphy => {
-            for seg in pts.windows(2) {
+            for (i, seg) in pts.windows(2).enumerate() {
                 let dx = seg[1].x - seg[0].x;
                 let dy = seg[1].y - seg[0].y;
                 let angle = dy.atan2(dx);
                 let nib = (angle - std::f32::consts::FRAC_PI_4).sin().abs();
-                let seg_w = (w * (0.38 + 1.45 * nib)).clamp(0.8, 64.0);
+                let pm = if has_pressure { p_mul(seg_p(i)) } else { 1.0 };
+                let seg_w = (w * (0.38 + 1.45 * nib) * pm).clamp(0.7, 72.0);
                 painter.line_segment([seg[0], seg[1]], Stroke::new(seg_w, base_c));
             }
         }
@@ -2080,11 +2124,16 @@ fn draw_sketch_stroke_2d(
             let gap = (w * 1.8).max(4.5);
             let period = dash + gap;
             let mut acc = 0.0_f32;
-            for seg in pts.windows(2) {
+            for (i, seg) in pts.windows(2).enumerate() {
                 let d = seg[0].distance(seg[1]);
                 if d < 0.01 {
                     continue;
                 }
+                let sw = if has_pressure {
+                    (w * p_mul(seg_p(i))).clamp(0.6, 64.0)
+                } else {
+                    w
+                };
                 let dir = (seg[1] - seg[0]) / d;
                 let mut pos = 0.0_f32;
                 while pos < d {
@@ -2093,7 +2142,7 @@ fn draw_sketch_stroke_2d(
                         let step = (dash - phase).min(d - pos);
                         painter.line_segment(
                             [seg[0] + dir * pos, seg[0] + dir * (pos + step)],
-                            Stroke::new(w, base_c),
+                            Stroke::new(sw, base_c),
                         );
                         pos += step;
                         acc += step;
@@ -2107,14 +2156,23 @@ fn draw_sketch_stroke_2d(
         }
         rustflow_core::PenStyle::Dotted => {
             let step = (w * 2.1).max(4.5);
-            let r = (w * 0.55).max(1.1);
             let mut acc = 0.0_f32;
-            painter.circle_filled(pts[0], r, base_c);
-            for seg in pts.windows(2) {
+            let r0 = if has_pressure {
+                (w * 0.55 * p_mul(pressures[0].clamp(0.05, 1.0))).max(0.9)
+            } else {
+                (w * 0.55).max(1.1)
+            };
+            painter.circle_filled(pts[0], r0, base_c);
+            for (i, seg) in pts.windows(2).enumerate() {
                 let d = seg[0].distance(seg[1]);
                 if d < 0.01 {
                     continue;
                 }
+                let r = if has_pressure {
+                    (w * 0.55 * p_mul(seg_p(i))).max(0.9)
+                } else {
+                    (w * 0.55).max(1.1)
+                };
                 let dir = (seg[1] - seg[0]) / d;
                 let mut pos = step - acc;
                 while pos <= d {
@@ -2125,18 +2183,38 @@ fn draw_sketch_stroke_2d(
             }
         }
         rustflow_core::PenStyle::Pencil => {
-            let soft = Color32::from_rgba_unmultiplied(base_c.r(), base_c.g(), base_c.b(), 155);
-            let grain = Color32::from_rgba_unmultiplied(base_c.r(), base_c.g(), base_c.b(), 95);
-            painter.add(egui::Shape::line(pts.clone(), Stroke::new((w * 1.15).max(1.0), soft)));
-            let offset_pts: Vec<Pos2> = pts
-                .iter()
-                .enumerate()
-                .map(|(i, p)| {
-                    let jitter = if i % 2 == 0 { 0.45 } else { -0.45 } * (w * 0.35).clamp(0.4, 2.0);
-                    Pos2::new(p.x + jitter, p.y - jitter * 0.6)
-                })
-                .collect();
-            painter.add(egui::Shape::line(offset_pts, Stroke::new((w * 0.65).max(0.8), grain)));
+            if has_pressure {
+                for (i, seg) in pts.windows(2).enumerate() {
+                    let p = seg_p(i);
+                    let a_main = ((0.30 + 0.65 * p) * 210.0).clamp(38.0, 215.0) as u8;
+                    let a_grain = ((0.25 + 0.55 * p) * 140.0).clamp(24.0, 145.0) as u8;
+                    let soft = Color32::from_rgba_unmultiplied(base_c.r(), base_c.g(), base_c.b(), a_main);
+                    let grain = Color32::from_rgba_unmultiplied(base_c.r(), base_c.g(), base_c.b(), a_grain);
+                    let sw = (w * 1.15 * p_mul(p)).clamp(0.8, 64.0);
+                    painter.line_segment([seg[0], seg[1]], Stroke::new(sw, soft));
+                    let jitter = if i % 2 == 0 { 0.45 } else { -0.45 } * (sw * 0.32).clamp(0.4, 2.0);
+                    painter.line_segment(
+                        [
+                            Pos2::new(seg[0].x + jitter, seg[0].y - jitter * 0.6),
+                            Pos2::new(seg[1].x - jitter, seg[1].y + jitter * 0.6),
+                        ],
+                        Stroke::new((sw * 0.62).max(0.7), grain),
+                    );
+                }
+            } else {
+                let soft = Color32::from_rgba_unmultiplied(base_c.r(), base_c.g(), base_c.b(), 155);
+                let grain = Color32::from_rgba_unmultiplied(base_c.r(), base_c.g(), base_c.b(), 95);
+                painter.add(egui::Shape::line(pts.clone(), Stroke::new((w * 1.15).max(1.0), soft)));
+                let offset_pts: Vec<Pos2> = pts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        let jitter = if i % 2 == 0 { 0.45 } else { -0.45 } * (w * 0.35).clamp(0.4, 2.0);
+                        Pos2::new(p.x + jitter, p.y - jitter * 0.6)
+                    })
+                    .collect();
+                painter.add(egui::Shape::line(offset_pts, Stroke::new((w * 0.65).max(0.8), grain)));
+            }
         }
     }
 }

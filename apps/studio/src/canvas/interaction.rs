@@ -439,12 +439,24 @@ pub(super) fn handle_canvas_input(
                                     }
                                 }
                             } else {
+                                let now_sec = ui.input(|i| i.time);
+                                let (hw_p, is_hw) = crate::platform::current_pointer_pressure();
+                                let init_p = if !app.sketch_pressure_enabled {
+                                    0.65
+                                } else if is_hw {
+                                    hw_p.clamp(0.08, 1.0)
+                                } else {
+                                    0.62
+                                };
                                 app.active_sketch_stroke = Some(vec![norm_from_screen(pos)]);
+                                app.active_sketch_pressures = Some(vec![init_p]);
+                                app.active_sketch_last_pt_time = now_sec;
                             }
                             return;
                         } else if canvas_rect.contains(pos) && !pad_screen.contains(pos) {
                             app.drawing_pad_node = None;
                             app.active_sketch_stroke = None;
+                            app.active_sketch_pressures = None;
                             app.sketch_eraser_snapshot_pushed = false;
                         }
                     }
@@ -484,7 +496,7 @@ pub(super) fn handle_canvas_input(
                             return;
                         } else if let Some(pts) = &mut app.active_sketch_stroke {
                             let next = norm_from_screen(pos);
-                            let append = pts.last().map_or(true, |&[lx, ly]| {
+                            let dist_px = pts.last().map_or(99.0_f32, |&[lx, ly]| {
                                 let lp = Pos2::new(
                                     body_screen.min.x + lx * body_screen.width(),
                                     body_screen.min.y + ly * body_screen.height(),
@@ -493,25 +505,48 @@ pub(super) fn handle_canvas_input(
                                     body_screen.min.x + next[0] * body_screen.width(),
                                     body_screen.min.y + next[1] * body_screen.height(),
                                 );
-                                lp.distance(np) >= 1.8
+                                lp.distance(np)
                             });
-                            if append {
+                            if dist_px >= 1.8 {
                                 pts.push(next);
+                                let now_sec = ui.input(|i| i.time);
+                                let dt = (now_sec - app.active_sketch_last_pt_time).clamp(0.004, 0.25) as f32;
+                                app.active_sketch_last_pt_time = now_sec;
+                                let (hw_p, is_hw) = crate::platform::current_pointer_pressure();
+                                let p_vec = app.active_sketch_pressures.get_or_insert_with(Vec::new);
+                                let prev_p = p_vec.last().copied().unwrap_or(0.62);
+                                let next_p = if !app.sketch_pressure_enabled {
+                                    0.65
+                                } else if is_hw {
+                                    (prev_p * 0.28 + hw_p.clamp(0.08, 1.0) * 0.72).clamp(0.08, 1.0)
+                                } else {
+                                    let speed = dist_px / dt; // px/sec
+                                    let vel_p = (0.95 - (speed / 1200.0) * 0.67).clamp(0.24, 0.95);
+                                    (prev_p * 0.58 + vel_p * 0.42).clamp(0.24, 0.95)
+                                };
+                                p_vec.push(next_p);
                             }
                             return;
                         }
                     }
                 } else {
                     if let Some(mut pts) = app.active_sketch_stroke.take() {
+                        let mut pressures = app.active_sketch_pressures.take().unwrap_or_default();
                         if !pts.is_empty() {
                             if pts.len() == 1 {
                                 let p0 = pts[0];
                                 pts.push([(p0[0] + 0.003).min(0.996), (p0[1] + 0.003).min(0.996)]);
+                                let pr = pressures.first().copied().unwrap_or(0.65);
+                                pressures = vec![pr, pr];
+                            }
+                            if !app.sketch_pressure_enabled {
+                                pressures.clear();
                             }
                             app.push_undo();
                             if let Some(n) = app.bridge.scene.get_node_mut(pad_id) {
                                 n.sketch_strokes.push(rustflow_core::SketchStroke {
                                     points: pts,
+                                    pressures,
                                     color: app.sketch_pen_color,
                                     width: app.sketch_pen_width,
                                     pen_style: app.sketch_pen_style,
@@ -2573,6 +2608,13 @@ pub(super) fn render_selection_floating_bar(app: &mut BohatDrawApp, ui: &mut egu
                                     if ui.selectable_label(sel, lbl).clicked() {
                                         app.sketch_pen_width = sz;
                                     }
+                                }
+                                if ui
+                                    .selectable_label(app.sketch_pressure_enabled, "Press")
+                                    .on_hover_text("Toggle stylus/velocity pressure sensitivity")
+                                    .clicked()
+                                {
+                                    app.sketch_pressure_enabled = !app.sketch_pressure_enabled;
                                 }
                                 ui.separator();
                                 if stroke_count > 0 && ui.small_button("Undo").clicked() {

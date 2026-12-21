@@ -1348,14 +1348,43 @@ pub fn export_animated_svg_with_bg(
                     rustflow_core::PenStyle::Dotted => (sk.width, 1.0, " stroke-dasharray=\"1 6\""),
                     rustflow_core::PenStyle::Pencil => (sk.width * 1.15, 0.62, ""),
                 };
-                svg.push_str(&format!(
-                    "      <polyline points=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.2}\" stroke-opacity=\"{:.2}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{}/>\n",
-                    pts_attr,
-                    sk.color.to_css_hex(),
-                    sw,
-                    opacity,
-                    dash
-                ));
+                if sk.pressures.len() == sk.points.len() && dash.is_empty() {
+                    let hex = sk.color.to_css_hex();
+                    for i in 0..(sk.points.len() - 1) {
+                        let [x0, y0] = sk.points[i];
+                        let [x1, y1] = sk.points[i + 1];
+                        let p = ((sk.pressures[i] + sk.pressures[i + 1]) * 0.5).clamp(0.05, 1.0);
+                        let pm = if matches!(sk.pen_style, rustflow_core::PenStyle::Highlighter) {
+                            0.65 + 0.55 * p
+                        } else {
+                            0.25 + 1.15 * p
+                        };
+                        let seg_op = if matches!(sk.pen_style, rustflow_core::PenStyle::Pencil) {
+                            (0.30 + 0.65 * p).clamp(0.15, 0.85)
+                        } else {
+                            opacity
+                        };
+                        svg.push_str(&format!(
+                            "      <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"{}\" stroke-width=\"{:.2}\" stroke-opacity=\"{:.2}\" stroke-linecap=\"round\"/>\n",
+                            body.x + x0 * body.width,
+                            body.y + y0 * body.height,
+                            body.x + x1 * body.width,
+                            body.y + y1 * body.height,
+                            hex,
+                            (sw * pm).max(0.6),
+                            seg_op
+                        ));
+                    }
+                } else {
+                    svg.push_str(&format!(
+                        "      <polyline points=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.2}\" stroke-opacity=\"{:.2}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{}/>\n",
+                        pts_attr,
+                        sk.color.to_css_hex(),
+                        sw,
+                        opacity,
+                        dash
+                    ));
+                }
             }
         } else if node.is_section || matches!(node.shape, ShapeKind::Section) {
             svg.push_str(&format!(
