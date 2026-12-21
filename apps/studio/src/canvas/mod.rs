@@ -852,12 +852,13 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         }
     }
 
-    // Floating quick-action mini-toolbar above selection (never shown during active drag/edit)
-    if !app.is_interacting()
+    // Floating quick-action mini-toolbar above selection (or SketchPad pen toolbar in draw mode)
+    if (!app.is_interacting()
         && app.editing_node.is_none()
         && app.editing_edge.is_none()
         && (!app.bridge.selection.selected_nodes.is_empty()
-            || !app.bridge.selection.selected_edges.is_empty())
+            || !app.bridge.selection.selected_edges.is_empty()))
+        || app.drawing_pad_node.is_some()
     {
         render_selection_floating_bar(app, ui, canvas_rect);
     }

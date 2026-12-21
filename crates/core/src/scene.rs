@@ -532,6 +532,7 @@ pub enum ShapeKind {
     MobileScreen,
     Section,
     ImageNode,
+    SketchPad,
     FolderTree,
     Collapsible,
     Subprocess,
@@ -796,6 +797,52 @@ impl Default for NodeFlowRule {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum PenStyle {
+    #[default]
+    Ballpoint,
+    Marker,
+    Highlighter,
+    Calligraphy,
+    Dashed,
+    Dotted,
+    Pencil,
+}
+
+impl PenStyle {
+    pub const ALL: &'static [PenStyle] = &[
+        PenStyle::Ballpoint,
+        PenStyle::Marker,
+        PenStyle::Highlighter,
+        PenStyle::Calligraphy,
+        PenStyle::Dashed,
+        PenStyle::Dotted,
+        PenStyle::Pencil,
+    ];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            PenStyle::Ballpoint => "Pen",
+            PenStyle::Marker => "Marker",
+            PenStyle::Highlighter => "Highlight",
+            PenStyle::Calligraphy => "Callig",
+            PenStyle::Dashed => "Dashed",
+            PenStyle::Dotted => "Dotted",
+            PenStyle::Pencil => "Pencil",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SketchStroke {
+    /// Normalized coordinates `[0.0..1.0, 0.0..1.0]` inside the SketchPad's interior drawing area.
+    pub points: Vec<[f32; 2]>,
+    pub color: ColorRgba,
+    pub width: f32,
+    #[serde(default)]
+    pub pen_style: PenStyle,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Node {
     pub id: NodeId,
@@ -823,6 +870,8 @@ pub struct Node {
     pub tree_items: Vec<FolderTreeItem>,
     #[serde(default)]
     pub image_data: Option<Vec<u8>>,
+    #[serde(default)]
+    pub sketch_strokes: Vec<SketchStroke>,
     #[serde(default)]
     pub custom_layers: Vec<SymbolLayer>,
     #[serde(default)]
@@ -855,6 +904,7 @@ impl Node {
             collapsed: false,
             tree_items: Vec::new(),
             image_data: None,
+            sketch_strokes: Vec::new(),
             custom_layers: Vec::new(),
             icon: None,
             flow_rule: NodeFlowRule::default(),
@@ -897,6 +947,11 @@ impl Node {
             node.text_style.position = NodeTextPosition::Center;
         } else if matches!(shape, ShapeKind::Collapsible) {
             node.body = "Click header chevron to collapse or expand details.".into();
+        } else if matches!(shape, ShapeKind::SketchPad) {
+            node.style.fill = ColorRgba::new(1.0, 1.0, 1.0, 1.0);
+            node.style.stroke = ColorRgba::new(0.76, 0.81, 0.88, 1.0);
+            node.style.stroke_width = 1.5;
+            node.style.corner_radius = 10.0;
         }
         node.shape = shape;
         node.rebuild_ports();
@@ -957,6 +1012,18 @@ impl Node {
 
     pub fn port_side(&self, port_id: PortId) -> Option<PortSide> {
         self.ports.iter().find(|p| p.id == port_id).map(|p| p.side)
+    }
+
+    /// World-space interior drawing area for `ShapeKind::SketchPad`.
+    pub fn sketch_pad_body_rect(&self) -> Rect {
+        let header_h = (self.bounds.height * 0.14).clamp(22.0, 30.0);
+        let pad = 6.0_f32;
+        Rect::new(
+            self.bounds.x + pad,
+            self.bounds.y + header_h + 2.0,
+            (self.bounds.width - pad * 2.0).max(8.0),
+            (self.bounds.height - header_h - pad - 2.0).max(8.0),
+        )
     }
 }
 

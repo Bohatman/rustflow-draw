@@ -587,8 +587,97 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         let mut changed = false;
         let mut trigger_img_upload = false;
         let mut clear_img = false;
+        let mut toggle_draw_pad = false;
         let mut changed_3d: Option<(f32, f32)> = None;
+        let is_drawing_this_pad = app.drawing_pad_node == Some(nid);
+        let mut pen_style = app.sketch_pen_style;
+        let mut pen_color = app.sketch_pen_color;
+        let mut pen_width = app.sketch_pen_width;
+        let mut eraser_mode = app.sketch_eraser_mode;
         if let Some(node) = app.bridge.scene.get_node_mut(nid) {
+            if matches!(node.shape, ShapeKind::SketchPad) {
+                inspector_card(ui, "Sketch Pad", |ui| {
+                    ui.horizontal(|ui| {
+                        let btn_lbl = if is_drawing_this_pad {
+                            "Exit Draw Mode (Esc)"
+                        } else {
+                            "Draw Inside Pad"
+                        };
+                        let btn = egui::Button::new(
+                            egui::RichText::new(btn_lbl)
+                                .size(11.5)
+                                .strong()
+                                .color(if is_drawing_this_pad {
+                                    Color32::WHITE
+                                } else {
+                                    Color32::from_rgb(30, 64, 175)
+                                }),
+                        )
+                        .fill(if is_drawing_this_pad {
+                            Color32::from_rgb(37, 99, 235)
+                        } else {
+                            Color32::from_rgb(239, 246, 255)
+                        });
+                        if ui.add_sized([148.0, 26.0], btn).clicked() {
+                            toggle_draw_pad = true;
+                        }
+                        if ui
+                            .selectable_label(eraser_mode, "Eraser")
+                            .on_hover_text("Drag over strokes to erase")
+                            .clicked()
+                        {
+                            eraser_mode = !eraser_mode;
+                            if eraser_mode && !is_drawing_this_pad {
+                                toggle_draw_pad = true;
+                            }
+                        }
+                    });
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new("Pen Style").size(10.5).color(Color32::from_rgb(100, 116, 139)));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+                        for &style in rustflow_core::PenStyle::ALL {
+                            let active = !eraser_mode && pen_style == style;
+                            if ui.selectable_label(active, style.label()).clicked() {
+                                pen_style = style;
+                                eraser_mode = false;
+                            }
+                        }
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Ink");
+                        let mut c = to_color32(pen_color);
+                        if ui.color_edit_button_srgba(&mut c).changed() {
+                            pen_color = from_color32(c);
+                            eraser_mode = false;
+                        }
+                        ui.add_space(6.0);
+                        ui.label("Size");
+                        ui.add(egui::Slider::new(&mut pen_width, 1.0..=24.0).show_value(true));
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(format!("{} strokes", node.sketch_strokes.len()))
+                                .size(10.5)
+                                .color(Color32::from_rgb(100, 116, 139)),
+                        );
+                        if !node.sketch_strokes.is_empty()
+                            && ui.small_button("Undo Stroke").clicked()
+                        {
+                            node.sketch_strokes.pop();
+                            changed = true;
+                        }
+                        if !node.sketch_strokes.is_empty()
+                            && ui.small_button("Clear").clicked()
+                        {
+                            node.sketch_strokes.clear();
+                            changed = true;
+                        }
+                    });
+                });
+            }
             if matches!(node.shape, ShapeKind::ImageNode) {
                 inspector_card(ui, "Image", |ui| {
                     ui.horizontal(|ui| {
@@ -758,6 +847,22 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         n.style.height_3d = h3d;
                     }
                 }
+            }
+        }
+        app.sketch_pen_style = pen_style;
+        app.sketch_pen_color = pen_color;
+        app.sketch_pen_width = pen_width;
+        app.sketch_eraser_mode = eraser_mode;
+        if toggle_draw_pad {
+            if app.drawing_pad_node == Some(nid) {
+                app.drawing_pad_node = None;
+                app.active_sketch_stroke = None;
+                app.sketch_eraser_snapshot_pushed = false;
+            } else {
+                app.drawing_pad_node = Some(nid);
+                app.active_sketch_stroke = None;
+                app.sketch_eraser_snapshot_pushed = false;
+                app.editing_node = None;
             }
         }
         if clear_img {

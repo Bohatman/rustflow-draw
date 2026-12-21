@@ -944,6 +944,24 @@ pub fn draw_stencil_preview(painter: &Painter, rect: Rect, shape: &ShapeKind) {
             ];
             painter.add(egui::Shape::convex_polygon(mtn, Color32::from_rgb(100, 128, 178), Stroke::NONE));
         }
+        ShapeKind::SketchPad => {
+            painter.rect_filled(r, 3.0, Color32::WHITE);
+            painter.rect_stroke(r, 3.0, stroke, egui::StrokeKind::Inside);
+            let hdr_y = r.min.y + r.height() * 0.28;
+            painter.line_segment(
+                [Pos2::new(r.min.x + 1.0, hdr_y), Pos2::new(r.max.x - 1.0, hdr_y)],
+                Stroke::new(0.9_f32, Color32::from_rgb(203, 213, 225)),
+            );
+            // Mini freehand squiggle inside the pad
+            let body_h = r.max.y - hdr_y;
+            let pts = vec![
+                Pos2::new(r.min.x + r.width() * 0.16, hdr_y + body_h * 0.68),
+                Pos2::new(r.min.x + r.width() * 0.36, hdr_y + body_h * 0.28),
+                Pos2::new(r.min.x + r.width() * 0.56, hdr_y + body_h * 0.72),
+                Pos2::new(r.min.x + r.width() * 0.80, hdr_y + body_h * 0.34),
+            ];
+            painter.add(egui::Shape::line(pts, Stroke::new(1.5_f32, Color32::from_rgb(37, 99, 235))));
+        }
         _ => {
             let cr = if matches!(shape, ShapeKind::RoundedRect | ShapeKind::ReactFlowCard) { 4.0 } else { 1.0 };
             painter.rect_filled(r, cr, fill);

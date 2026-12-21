@@ -983,6 +983,7 @@ impl HeadlessFramebuffer {
                     | ShapeKind::FolderTree
                     | ShapeKind::Collapsible
                     | ShapeKind::ImageNode
+                    | ShapeKind::SketchPad
             );
             if is_box {
                 let shadow_poly = rounded_rect_polygon(tl.x + 3.0, tl.y + 4.0, w, h, corner_r);
@@ -1194,6 +1195,143 @@ impl HeadlessFramebuffer {
                     );
                     self.draw_text_aa(cx, cy, &label, fpx, [70, 82, 104, 255], true);
                 }
+                ShapeKind::SketchPad => {
+                    let body_w = node.sketch_pad_body_rect();
+                    let btl = vp.world_to_screen(Point::new(body_w.x, body_w.y));
+                    let bbr = vp.world_to_screen(Point::new(body_w.right(), body_w.bottom()));
+                    let bw = (bbr.x - btl.x).max(1.0);
+                    let bh = (bbr.y - btl.y).max(1.0);
+                    let hdr_bottom = (btl.y - (2.0 * vp.zoom).clamp(1.0, 6.0)).clamp(tl.y + 4.0, br.y);
+                    self.fill_rect_aa(
+                        tl.x.round() as i32 + 1,
+                        tl.y.round() as i32 + 1,
+                        br.x.round() as i32 - 1,
+                        hdr_bottom.round() as i32,
+                        [241, 245, 249, 230],
+                    );
+                    self.draw_thick_line_aa(
+                        Point::new(tl.x, hdr_bottom),
+                        Point::new(br.x, hdr_bottom),
+                        [203, 213, 225, 255],
+                        1,
+                    );
+                    let hdr_px = (11.5 * vp.zoom).clamp(9.0, 42.0);
+                    let hdr_label = self.truncate_text_to_width(
+                        &node.title,
+                        hdr_px,
+                        (w - 20.0).max(20.0),
+                    );
+                    self.draw_text_aa(
+                        tl.x + (10.0 * vp.zoom).clamp(4.0, 18.0),
+                        (tl.y + hdr_bottom) * 0.5,
+                        &hdr_label,
+                        hdr_px,
+                        text_col,
+                        false,
+                    );
+                    for sk in &node.sketch_strokes {
+                        if sk.points.len() < 2 {
+                            continue;
+                        }
+                        let base_col = rgba_u8(sk.color.r, sk.color.g, sk.color.b, sk.color.a);
+                        let sw = (sk.width * vp.zoom).clamp(1.0, 48.0);
+                        let pts: Vec<Point> = sk
+                            .points
+                            .iter()
+                            .map(|&[nx, ny]| Point::new(btl.x + nx * bw, btl.y + ny * bh))
+                            .collect();
+                        match sk.pen_style {
+                            rustflow_core::PenStyle::Ballpoint => {
+                                let t = sw.round().max(1.0) as i32;
+                                for seg in pts.windows(2) {
+                                    self.draw_thick_line_aa(seg[0], seg[1], base_col, t);
+                                }
+                            }
+                            rustflow_core::PenStyle::Marker => {
+                                let col = [base_col[0], base_col[1], base_col[2], 232];
+                                let t = (sw * 2.1).round().max(2.0) as i32;
+                                for seg in pts.windows(2) {
+                                    self.draw_thick_line_aa(seg[0], seg[1], col, t);
+                                }
+                            }
+                            rustflow_core::PenStyle::Highlighter => {
+                                let col = [base_col[0], base_col[1], base_col[2], 84];
+                                let t = (sw * 3.6).round().max(4.0) as i32;
+                                for seg in pts.windows(2) {
+                                    self.draw_thick_line_aa(seg[0], seg[1], col, t);
+                                }
+                            }
+                            rustflow_core::PenStyle::Calligraphy => {
+                                for seg in pts.windows(2) {
+                                    let angle = (seg[1].y - seg[0].y).atan2(seg[1].x - seg[0].x);
+                                    let nib = (angle - std::f32::consts::FRAC_PI_4).sin().abs();
+                                    let t = (sw * (0.38 + 1.45 * nib)).round().max(1.0) as i32;
+                                    self.draw_thick_line_aa(seg[0], seg[1], base_col, t);
+                                }
+                            }
+                            rustflow_core::PenStyle::Dashed => {
+                                let t = sw.round().max(1.0) as i32;
+                                let dash = (sw * 2.6).max(6.0);
+                                let gap = (sw * 1.8).max(4.5);
+                                let period = dash + gap;
+                                let mut acc = 0.0_f32;
+                                for seg in pts.windows(2) {
+                                    let dx = seg[1].x - seg[0].x;
+                                    let dy = seg[1].y - seg[0].y;
+                                    let d = dx.hypot(dy);
+                                    if d < 0.01 {
+                                        continue;
+                                    }
+                                    let mut pos = 0.0_f32;
+                                    while pos < d {
+                                        let phase = acc % period;
+                                        if phase < dash {
+                                            let step = (dash - phase).min(d - pos);
+                                            let p0 = Point::new(seg[0].x + dx * (pos / d), seg[0].y + dy * (pos / d));
+                                            let p1 = Point::new(seg[0].x + dx * ((pos + step) / d), seg[0].y + dy * ((pos + step) / d));
+                                            self.draw_thick_line_aa(p0, p1, base_col, t);
+                                            pos += step;
+                                            acc += step;
+                                        } else {
+                                            let step = (period - phase).min(d - pos);
+                                            pos += step;
+                                            acc += step;
+                                        }
+                                    }
+                                }
+                            }
+                            rustflow_core::PenStyle::Dotted => {
+                                let step = (sw * 2.1).max(4.5);
+                                let r = (sw * 0.55).round().max(1.0) as i32;
+                                let mut acc = 0.0_f32;
+                                self.fill_circle_aa(pts[0].x.round() as i32, pts[0].y.round() as i32, r, base_col);
+                                for seg in pts.windows(2) {
+                                    let dx = seg[1].x - seg[0].x;
+                                    let dy = seg[1].y - seg[0].y;
+                                    let d = dx.hypot(dy);
+                                    if d < 0.01 {
+                                        continue;
+                                    }
+                                    let mut pos = step - acc;
+                                    while pos <= d {
+                                        let px = (seg[0].x + dx * (pos / d)).round() as i32;
+                                        let py = (seg[0].y + dy * (pos / d)).round() as i32;
+                                        self.fill_circle_aa(px, py, r, base_col);
+                                        pos += step;
+                                    }
+                                    acc = d - (pos - step);
+                                }
+                            }
+                            rustflow_core::PenStyle::Pencil => {
+                                let soft = [base_col[0], base_col[1], base_col[2], 155];
+                                let t = (sw * 1.15).round().max(1.0) as i32;
+                                for seg in pts.windows(2) {
+                                    self.draw_thick_line_aa(seg[0], seg[1], soft, t);
+                                }
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -1204,6 +1342,7 @@ impl HeadlessFramebuffer {
                 | ShapeKind::FolderTree
                 | ShapeKind::Collapsible
                 | ShapeKind::ImageNode
+                | ShapeKind::SketchPad
         ) {
             let font_px = (node.text_style.font_size * vp.zoom).clamp(10.0, 96.0);
             let max_text_w = (w - (14.0 * vp.zoom).clamp(8.0, 28.0)).max(24.0);

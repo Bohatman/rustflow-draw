@@ -436,6 +436,7 @@ pub(super) fn draw_node(
                 | ShapeKind::FolderTree
                 | ShapeKind::Collapsible
                 | ShapeKind::ImageNode
+                | ShapeKind::SketchPad
         );
     if !skip_shadows && is_box_shadow_shape {
         let shadow_rect = srect.translate(Vec2::new(3.0, 4.0));
@@ -1218,6 +1219,122 @@ pub(super) fn draw_node(
                 );
             }
         }
+        ShapeKind::SketchPad => {
+            let zoom = app.bridge.viewport.zoom;
+            let is_active_pad = app.drawing_pad_node == Some(node.id);
+            painter.rect_filled(srect, CornerRadius::same(corner as u8), fill);
+            let pad_stroke = if is_active_pad {
+                Stroke::new((2.2 * zoom.sqrt()).clamp(1.6, 3.5), Color32::from_rgb(37, 99, 235))
+            } else {
+                stroke
+            };
+            draw_rect_border(painter, srect, corner, pad_stroke, node.style.border_style, dash_offset);
+
+            let body_world = node.sketch_pad_body_rect();
+            let body_screen = rect_to_screen(canvas_rect, app, body_world);
+            let hdr_y = body_screen.min.y - (2.0 * zoom).clamp(1.0, 6.0);
+
+            // Subtle header strip
+            let hdr_rect = EguiRect::from_min_max(
+                srect.min,
+                Pos2::new(srect.max.x, hdr_y.clamp(srect.min.y + 4.0, srect.max.y)),
+            );
+            painter.rect_filled(
+                hdr_rect,
+                CornerRadius {
+                    nw: corner as u8,
+                    ne: corner as u8,
+                    sw: 0,
+                    se: 0,
+                },
+                if is_active_pad {
+                    Color32::from_rgba_unmultiplied(219, 234, 254, 220)
+                } else {
+                    Color32::from_rgba_unmultiplied(241, 245, 249, 220)
+                },
+            );
+            painter.line_segment(
+                [Pos2::new(srect.min.x, hdr_rect.max.y), Pos2::new(srect.max.x, hdr_rect.max.y)],
+                Stroke::new((1.0 * zoom).clamp(0.5, 2.0), Color32::from_rgb(203, 213, 225)),
+            );
+
+            // Header title & active status badge
+            let hdr_font = (11.5 * zoom).clamp(3.0, 42.0);
+            if hdr_font >= 4.0 {
+                let editing_this = app.editing_node == Some(node.id) && !app.editing_focus_body;
+                if !editing_this {
+                    painter.text(
+                        Pos2::new(srect.min.x + (10.0 * zoom).clamp(3.0, 18.0), hdr_rect.center().y),
+                        Align2::LEFT_CENTER,
+                        &node.title,
+                        FontId::proportional(hdr_font),
+                        to_color32(node.text_style.color),
+                    );
+                }
+                let badge_txt = if is_active_pad {
+                    if app.sketch_eraser_mode {
+                        "ERASER"
+                    } else {
+                        app.sketch_pen_style.label()
+                    }
+                } else if node.sketch_strokes.is_empty() {
+                    "Double-click to draw"
+                } else {
+                    ""
+                };
+                if !badge_txt.is_empty() {
+                    let bfont = (9.5 * zoom).clamp(3.0, 28.0);
+                    if bfont >= 4.5 {
+                        painter.text(
+                            Pos2::new(srect.max.x - (10.0 * zoom).clamp(3.0, 18.0), hdr_rect.center().y),
+                            Align2::RIGHT_CENTER,
+                            badge_txt,
+                            FontId::proportional(bfont),
+                            if is_active_pad {
+                                Color32::from_rgb(29, 78, 216)
+                            } else {
+                                Color32::from_rgb(148, 163, 184)
+                            },
+                        );
+                    }
+                }
+            }
+
+            // Faint dot-paper grid inside the sketch body when zoomed reasonably
+            let clipped = painter.with_clip_rect(body_screen.intersect(canvas_rect));
+            let dot_step = 18.0 * zoom;
+            if dot_step >= 8.0 {
+                let dot_col = Color32::from_rgba_unmultiplied(148, 163, 184, 55);
+                let mut gy = body_screen.min.y + dot_step * 0.6;
+                while gy < body_screen.max.y - 2.0 {
+                    let mut gx = body_screen.min.x + dot_step * 0.6;
+                    while gx < body_screen.max.x - 2.0 {
+                        clipped.circle_filled(Pos2::new(gx, gy), (1.0 * zoom).clamp(0.6, 2.0), dot_col);
+                        gx += dot_step;
+                    }
+                    gy += dot_step;
+                }
+            }
+
+            // Draw committed strokes
+            for sk in &node.sketch_strokes {
+                draw_sketch_stroke_2d(&clipped, body_screen, &sk.points, sk.color, sk.width, sk.pen_style, zoom);
+            }
+            // Draw in-progress stroke live
+            if is_active_pad {
+                if let Some(active_pts) = &app.active_sketch_stroke {
+                    draw_sketch_stroke_2d(
+                        &clipped,
+                        body_screen,
+                        active_pts,
+                        app.sketch_pen_color,
+                        app.sketch_pen_width,
+                        app.sketch_pen_style,
+                        zoom,
+                    );
+                }
+            }
+        }
         _ => {
             if node.style.depth_25d > 0.5 {
                 let d = (node.style.depth_25d * app.bridge.viewport.zoom).clamp(2.0, 48.0);
@@ -1256,7 +1373,11 @@ pub(super) fn draw_node(
 
     if !matches!(
         node.shape,
-        ShapeKind::Section | ShapeKind::FolderTree | ShapeKind::Collapsible | ShapeKind::ImageNode
+        ShapeKind::Section
+            | ShapeKind::FolderTree
+            | ShapeKind::Collapsible
+            | ShapeKind::ImageNode
+            | ShapeKind::SketchPad
     ) {
         let zoom = app.bridge.viewport.zoom;
         let font_size = (node.text_style.font_size * zoom).clamp(2.5, 96.0);
@@ -1898,6 +2019,126 @@ fn compute_edge_geom_fingerprint(scene: &rustflow_core::SceneGraph, edge: &Edge)
         wp.y.to_bits().hash(&mut h);
     }
     h.finish()
+}
+
+fn draw_sketch_stroke_2d(
+    painter: &egui::Painter,
+    body_screen: EguiRect,
+    norm_pts: &[[f32; 2]],
+    color: rustflow_core::ColorRgba,
+    width: f32,
+    pen_style: rustflow_core::PenStyle,
+    zoom: f32,
+) {
+    if norm_pts.is_empty() {
+        return;
+    }
+    let pts: Vec<Pos2> = norm_pts
+        .iter()
+        .map(|&[nx, ny]| {
+            Pos2::new(
+                body_screen.min.x + nx * body_screen.width(),
+                body_screen.min.y + ny * body_screen.height(),
+            )
+        })
+        .collect();
+    let base_c = to_color32(color);
+    let w = (width * zoom).clamp(0.8, 64.0);
+    if pts.len() == 1 {
+        let col = if matches!(pen_style, rustflow_core::PenStyle::Highlighter) {
+            Color32::from_rgba_unmultiplied(base_c.r(), base_c.g(), base_c.b(), 86)
+        } else {
+            base_c
+        };
+        painter.circle_filled(pts[0], (w * 0.5).max(1.0), col);
+        return;
+    }
+    match pen_style {
+        rustflow_core::PenStyle::Ballpoint => {
+            painter.add(egui::Shape::line(pts, Stroke::new(w, base_c)));
+        }
+        rustflow_core::PenStyle::Marker => {
+            let col = Color32::from_rgba_unmultiplied(base_c.r(), base_c.g(), base_c.b(), 232);
+            painter.add(egui::Shape::line(pts, Stroke::new((w * 2.1).clamp(2.0, 72.0), col)));
+        }
+        rustflow_core::PenStyle::Highlighter => {
+            let col = Color32::from_rgba_unmultiplied(base_c.r(), base_c.g(), base_c.b(), 84);
+            painter.add(egui::Shape::line(pts, Stroke::new((w * 3.6).clamp(4.0, 96.0), col)));
+        }
+        rustflow_core::PenStyle::Calligraphy => {
+            for seg in pts.windows(2) {
+                let dx = seg[1].x - seg[0].x;
+                let dy = seg[1].y - seg[0].y;
+                let angle = dy.atan2(dx);
+                let nib = (angle - std::f32::consts::FRAC_PI_4).sin().abs();
+                let seg_w = (w * (0.38 + 1.45 * nib)).clamp(0.8, 64.0);
+                painter.line_segment([seg[0], seg[1]], Stroke::new(seg_w, base_c));
+            }
+        }
+        rustflow_core::PenStyle::Dashed => {
+            let dash = (w * 2.6).max(6.0);
+            let gap = (w * 1.8).max(4.5);
+            let period = dash + gap;
+            let mut acc = 0.0_f32;
+            for seg in pts.windows(2) {
+                let d = seg[0].distance(seg[1]);
+                if d < 0.01 {
+                    continue;
+                }
+                let dir = (seg[1] - seg[0]) / d;
+                let mut pos = 0.0_f32;
+                while pos < d {
+                    let phase = acc % period;
+                    if phase < dash {
+                        let step = (dash - phase).min(d - pos);
+                        painter.line_segment(
+                            [seg[0] + dir * pos, seg[0] + dir * (pos + step)],
+                            Stroke::new(w, base_c),
+                        );
+                        pos += step;
+                        acc += step;
+                    } else {
+                        let step = (period - phase).min(d - pos);
+                        pos += step;
+                        acc += step;
+                    }
+                }
+            }
+        }
+        rustflow_core::PenStyle::Dotted => {
+            let step = (w * 2.1).max(4.5);
+            let r = (w * 0.55).max(1.1);
+            let mut acc = 0.0_f32;
+            painter.circle_filled(pts[0], r, base_c);
+            for seg in pts.windows(2) {
+                let d = seg[0].distance(seg[1]);
+                if d < 0.01 {
+                    continue;
+                }
+                let dir = (seg[1] - seg[0]) / d;
+                let mut pos = step - acc;
+                while pos <= d {
+                    painter.circle_filled(seg[0] + dir * pos, r, base_c);
+                    pos += step;
+                }
+                acc = d - (pos - step);
+            }
+        }
+        rustflow_core::PenStyle::Pencil => {
+            let soft = Color32::from_rgba_unmultiplied(base_c.r(), base_c.g(), base_c.b(), 155);
+            let grain = Color32::from_rgba_unmultiplied(base_c.r(), base_c.g(), base_c.b(), 95);
+            painter.add(egui::Shape::line(pts.clone(), Stroke::new((w * 1.15).max(1.0), soft)));
+            let offset_pts: Vec<Pos2> = pts
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let jitter = if i % 2 == 0 { 0.45 } else { -0.45 } * (w * 0.35).clamp(0.4, 2.0);
+                    Pos2::new(p.x + jitter, p.y - jitter * 0.6)
+                })
+                .collect();
+            painter.add(egui::Shape::line(offset_pts, Stroke::new((w * 0.65).max(0.8), grain)));
+        }
+    }
 }
 
 fn polyline_world_bounds(pts: &[Point]) -> Rect {

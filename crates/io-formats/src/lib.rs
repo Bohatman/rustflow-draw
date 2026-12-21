@@ -1314,7 +1314,50 @@ pub fn export_animated_svg_with_bg(
         let font_size = node.text_style.font_size.clamp(9.0, 48.0);
         let center: Point = node.bounds.center();
         svg.push_str(&format!("    <g clip-path=\"url(#node-clip-{})\">\n", node.id));
-        if node.is_section || matches!(node.shape, ShapeKind::Section) {
+        if matches!(node.shape, ShapeKind::SketchPad) {
+            let body = node.sketch_pad_body_rect();
+            let hdr_y = body.y - 2.0;
+            svg.push_str(&format!(
+                "      <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#cbd5e1\" stroke-width=\"1\"/>\n",
+                node.bounds.x, hdr_y, node.bounds.right(), hdr_y
+            ));
+            svg.push_str(&format!(
+                "      <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"start\" dominant-baseline=\"middle\" class=\"rfd-node-title\" font-size=\"11.5\" fill=\"{}\">{}</text>\n",
+                node.bounds.x + 10.0,
+                (node.bounds.y + hdr_y) * 0.5,
+                text_fill,
+                escape_xml(&node.title)
+            ));
+            for sk in &node.sketch_strokes {
+                if sk.points.len() < 2 {
+                    continue;
+                }
+                let mut pts_attr = String::new();
+                for &[nx, ny] in &sk.points {
+                    if !pts_attr.is_empty() {
+                        pts_attr.push(' ');
+                    }
+                    pts_attr.push_str(&format!("{:.2},{:.2}", body.x + nx * body.width, body.y + ny * body.height));
+                }
+                let (sw, opacity, dash) = match sk.pen_style {
+                    rustflow_core::PenStyle::Ballpoint => (sk.width, 1.0_f32, ""),
+                    rustflow_core::PenStyle::Marker => (sk.width * 2.1, 0.91, ""),
+                    rustflow_core::PenStyle::Highlighter => (sk.width * 3.6, 0.33, ""),
+                    rustflow_core::PenStyle::Calligraphy => (sk.width * 1.25, 1.0, ""),
+                    rustflow_core::PenStyle::Dashed => (sk.width, 1.0, " stroke-dasharray=\"8 5\""),
+                    rustflow_core::PenStyle::Dotted => (sk.width, 1.0, " stroke-dasharray=\"1 6\""),
+                    rustflow_core::PenStyle::Pencil => (sk.width * 1.15, 0.62, ""),
+                };
+                svg.push_str(&format!(
+                    "      <polyline points=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.2}\" stroke-opacity=\"{:.2}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{}/>\n",
+                    pts_attr,
+                    sk.color.to_css_hex(),
+                    sw,
+                    opacity,
+                    dash
+                ));
+            }
+        } else if node.is_section || matches!(node.shape, ShapeKind::Section) {
             svg.push_str(&format!(
                 "      <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"start\" dominant-baseline=\"middle\" class=\"rfd-node-title\" font-size=\"{:.1}\" fill=\"{}\">{}</text>\n",
                 node.bounds.x + 10.0,

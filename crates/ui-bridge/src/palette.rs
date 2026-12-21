@@ -362,6 +362,7 @@ impl PaletteCatalog {
             shape_item("wireframe.mobile", "Mobile App", StencilCategory::Wireframes, ShapeKind::MobileScreen, 120.0, 190.0, &["wireframe", "mobile", "ios", "android"]),
             shape_item("wireframe.section", "Section", StencilCategory::Wireframes, ShapeKind::Section, 340.0, 220.0, &["section", "group", "frame", "container"]),
             shape_item("wireframe.image", "Image Node", StencilCategory::Wireframes, ShapeKind::ImageNode, 200.0, 140.0, &["image", "photo", "picture", "media"]),
+            shape_item("wireframe.sketch_pad", "Sketch Pad", StencilCategory::Wireframes, ShapeKind::SketchPad, 320.0, 220.0, &["sketch", "draw", "pen", "pad", "hand", "whiteboard", "freehand", "doodle", "ink", "marker", "pencil"]),
             shape_item("wireframe.folder_tree", "Folder Tree", StencilCategory::Wireframes, ShapeKind::FolderTree, 210.0, 160.0, &["folder", "tree", "files", "explorer"]),
             shape_item("wireframe.collapsible", "Collapsible", StencilCategory::Wireframes, ShapeKind::Collapsible, 220.0, 130.0, &["collapsible", "accordion", "drawer", "panel"]),
         ];
