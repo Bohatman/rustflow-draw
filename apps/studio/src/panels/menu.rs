@@ -1707,6 +1707,14 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                     }
                 });
 
+                // Keep Undo & Redo on the left next to Menu (clear of center front-camera cutout!)
+                if icon_button(ui, ToolIcon::Undo, None, "Undo", !app.undo_stack.is_empty(), false).clicked() {
+                    app.undo();
+                }
+                if icon_button(ui, ToolIcon::Redo, None, "Redo", !app.redo_stack.is_empty(), false).clicked() {
+                    app.redo();
+                }
+
                 // Right-aligned essential 1-tap controls
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -1856,14 +1864,6 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                     // Quick Fit View
                     if icon_button(ui, ToolIcon::FitView, None, "Fit View", true, false).clicked() {
                         app.fit_view();
-                    }
-
-                    // Redo & Undo
-                    if icon_button(ui, ToolIcon::Redo, None, "Redo", !app.redo_stack.is_empty(), false).clicked() {
-                        app.redo();
-                    }
-                    if icon_button(ui, ToolIcon::Undo, None, "Undo", !app.undo_stack.is_empty(), false).clicked() {
-                        app.undo();
                     }
                 });
             });
