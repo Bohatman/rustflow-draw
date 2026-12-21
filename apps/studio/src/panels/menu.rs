@@ -1208,272 +1208,486 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                     let menu_resp = ui.menu_button(
                         RichText::new("  Menu  ").strong().size(12.0).color(Color32::WHITE),
                         |ui| {
-                            *ui.visuals_mut() = ctx.style().visuals.clone();
+                            let is_dark = matches!(app.theme_mode, ThemeMode::Dark);
+                            // Suppress egui's default menu popup frame so only our crisp rounded card shows
+                            let v = ui.visuals_mut();
+                            v.window_fill = Color32::TRANSPARENT;
+                            v.window_stroke = Stroke::NONE;
+                            v.window_shadow = egui::epaint::Shadow::NONE;
+                            let card_bg = if is_dark {
+                                Color32::from_rgb(30, 34, 44)
+                            } else {
+                                Color32::WHITE
+                            };
+                            let card_border = if is_dark {
+                                Color32::from_rgb(56, 63, 80)
+                            } else {
+                                Color32::from_rgb(226, 232, 240)
+                            };
+                            let text_col = if is_dark {
+                                Color32::from_rgb(241, 245, 249)
+                            } else {
+                                Color32::from_rgb(15, 23, 42)
+                            };
+                            let icon_col = if is_dark {
+                                Color32::from_rgb(148, 163, 184)
+                            } else {
+                                Color32::from_rgb(100, 116, 139)
+                            };
+                            let hover_bg = if is_dark {
+                                Color32::from_rgb(44, 50, 64)
+                            } else {
+                                Color32::from_rgb(248, 250, 252)
+                            };
+                            let divider_col = if is_dark {
+                                Color32::from_rgb(48, 54, 68)
+                            } else {
+                                Color32::from_rgb(241, 245, 249)
+                            };
+
                             let screen = ctx.screen_rect();
-                            let menu_w = (screen.width() - 28.0).clamp(210.0, 272.0);
-                            let max_h = (screen.height() - 110.0).clamp(220.0, 480.0);
-                            ui.set_min_width(menu_w);
-                            ui.set_max_width(menu_w);
+                            let menu_w = (screen.width() - 28.0).clamp(240.0, 296.0);
+                            let max_h = (screen.height() - 120.0).clamp(240.0, 500.0);
                             let mut page = ui.data(|d| d.get_temp::<u8>(drill_id).unwrap_or(0));
                             let mut close_now = false;
 
-                            let nav_row = |ui: &mut egui::Ui, label: &str| -> bool {
-                                ui.add_sized(
-                                    [menu_w - 8.0, 30.0],
-                                    egui::Button::new(
-                                        RichText::new(format!("{label}  >")).size(12.5).strong(),
-                                    ),
-                                )
-                                .clicked()
-                            };
-                            let action_row = |ui: &mut egui::Ui, label: &str| -> bool {
-                                ui.add_sized(
-                                    [menu_w - 8.0, 28.0],
-                                    egui::Button::new(RichText::new(label).size(12.0)),
-                                )
-                                .clicked()
-                            };
-
-                            if page != 0 {
-                                let title = match page {
-                                    1 => "File",
-                                    2 => "Edit",
-                                    3 => "View & Grid",
-                                    4 => "Pages",
-                                    _ => "Menu",
-                                };
-                                ui.horizontal(|ui| {
-                                    if ui
-                                        .add_sized(
-                                            [72.0, 28.0],
-                                            egui::Button::new(
-                                                RichText::new("< Back")
-                                                    .size(11.5)
-                                                    .strong()
-                                                    .color(Color32::from_rgb(37, 99, 235)),
-                                            ),
-                                        )
-                                        .clicked()
-                                    {
-                                        page = 0;
-                                    }
-                                    ui.add_space(6.0);
-                                    ui.label(RichText::new(title).size(13.0).strong());
-                                });
-                                ui.separator();
-                            }
-
-                            egui::ScrollArea::vertical()
-                                .max_height(max_h)
-                                .auto_shrink([false, true])
+                            egui::Frame::new()
+                                .fill(card_bg)
+                                .stroke(Stroke::new(1.0_f32, card_border))
+                                .corner_radius(egui::CornerRadius::same(12))
+                                .shadow(egui::epaint::Shadow {
+                                    offset: [0, 6],
+                                    blur: 20,
+                                    spread: 0,
+                                    color: Color32::from_black_alpha(if is_dark { 90 } else { 28 }),
+                                })
+                                .inner_margin(Margin::symmetric(8, 8))
                                 .show(ui, |ui| {
-                                    ui.spacing_mut().item_spacing.y = 4.0;
-                                    match page {
-                                        0 => {
-                                            if nav_row(ui, "File") {
-                                                page = 1;
-                                            }
-                                            if nav_row(ui, "Edit") {
-                                                page = 2;
-                                            }
-                                            if nav_row(ui, "View & Grid") {
-                                                page = 3;
-                                            }
-                                            if nav_row(ui, "Pages") {
-                                                page = 4;
-                                            }
-                                            ui.separator();
-                                            if action_row(ui, "Add Image...") {
-                                                app.trigger_image_upload(None, ctx);
-                                                close_now = true;
-                                            }
-                                            if action_row(ui, "Symbol Studio...") {
-                                                app.show_symbol_studio = true;
-                                                close_now = true;
-                                            }
-                                            if action_row(ui, "Copy Share Link") {
-                                                let room = if app.collab.connected {
-                                                    app.collab.room_id.clone()
-                                                } else {
-                                                    let current = app.collab_room_input.trim().to_string();
-                                                    let unique = if current.is_empty() || current == "lobby" {
-                                                        crate::platform::generate_unique_room_id()
+                                    ui.set_min_width(menu_w);
+                                    ui.set_max_width(menu_w);
+
+                                    let draw_divider = |ui: &mut egui::Ui| {
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            egui::vec2(menu_w, 9.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        let y = rect.center().y;
+                                        ui.painter().line_segment(
+                                            [
+                                                egui::pos2(rect.min.x + 6.0, y),
+                                                egui::pos2(rect.max.x - 6.0, y),
+                                            ],
+                                            Stroke::new(1.0_f32, divider_col),
+                                        );
+                                    };
+
+                                    let flat_row = |ui: &mut egui::Ui,
+                                                    icon: MobileMenuIcon,
+                                                    label: &str,
+                                                    has_chevron: bool,
+                                                    active: bool,
+                                                    accent_text: Option<Color32>|
+                                     -> bool {
+                                        let (rect, resp) = ui.allocate_exact_size(
+                                            egui::vec2(menu_w, 34.0),
+                                            egui::Sense::click(),
+                                        );
+                                        if resp.hovered() || active {
+                                            ui.painter().rect_filled(
+                                                rect,
+                                                8.0,
+                                                if active {
+                                                    if is_dark {
+                                                        Color32::from_rgb(38, 52, 78)
                                                     } else {
-                                                        current
-                                                    };
-                                                    app.collab_room_input = unique.clone();
-                                                    app.collab_ws_url = crate::platform::default_ws_url(&unique);
-                                                    app.collab.connect(&app.collab_ws_url, &unique, ctx.clone());
-                                                    unique
-                                                };
-                                                let share_url = crate::platform::share_room_url(&room);
-                                                ctx.copy_text(share_url.clone());
-                                                app.set_status(format!("Copied link: {share_url}"));
-                                                close_now = true;
-                                            }
-                                            if action_row(ui, "Command Search...") {
-                                                app.show_cmd_palette = true;
-                                                close_now = true;
-                                            }
-                                            if action_row(ui, "Shortcuts & Help") {
-                                                app.show_shortcuts = true;
-                                                close_now = true;
-                                            }
-                                            if app.inventory.is_admin {
-                                                ui.separator();
-                                                if ui
-                                                    .add_sized(
-                                                        [menu_w - 8.0, 28.0],
-                                                        egui::Button::new(
-                                                            RichText::new("Admin Dashboard")
-                                                                .strong()
-                                                                .color(Color32::from_rgb(79, 70, 229)),
-                                                        ),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    app.inventory.open_admin_dashboard();
-                                                    close_now = true;
-                                                }
-                                            }
-                                        }
-                                        1 => {
-                                            if action_row(ui, "New Empty Space") {
-                                                app.new_blank_diagram();
-                                                close_now = true;
-                                            }
-                                            if action_row(ui, "Templates / Welcome...") {
-                                                app.show_welcome = true;
-                                                close_now = true;
-                                            }
-                                            if action_row(ui, "Open Local (.json / .drawio)...") {
-                                                app.open_file(ctx);
-                                                close_now = true;
-                                            }
-                                            if action_row(ui, "Import / Export Mermaid...") {
-                                                app.open_mermaid_modal();
-                                                close_now = true;
-                                            }
-                                            ui.separator();
-                                            if action_row(ui, "Save Local (.json)") {
-                                                app.export_json_file();
-                                                close_now = true;
-                                            }
-                                            ui.checkbox(&mut app.export_transparent, "Transparent Export BG");
-                                            if action_row(ui, "Export PNG") {
-                                                app.export_png_file();
-                                                close_now = true;
-                                            }
-                                            if action_row(ui, "Export Animated GIF") {
-                                                app.export_gif_file();
-                                                close_now = true;
-                                            }
-                                            if action_row(ui, "Export SVG") {
-                                                app.export_svg_file();
-                                                close_now = true;
-                                            }
-                                            ui.separator();
-                                            if action_row(ui, "Google Drive...") {
-                                                if app.inventory.user.is_some() {
-                                                    app.inventory.show_modal = true;
-                                                    let fid = app.inventory.current_folder_id();
-                                                    app.inventory.fetch_folder(fid, ctx.clone());
+                                                        Color32::from_rgb(239, 246, 255)
+                                                    }
                                                 } else {
-                                                    app.inventory.start_google_login(ctx.clone());
-                                                }
-                                                close_now = true;
-                                            }
+                                                    hover_bg
+                                                },
+                                            );
                                         }
-                                        2 => {
-                                            if action_row(ui, "Copy") {
-                                                app.copy_selection(ctx);
-                                                close_now = true;
-                                            }
-                                            if action_row(ui, "Paste") {
-                                                app.paste_clipboard();
-                                                close_now = true;
-                                            }
-                                            if action_row(ui, "Duplicate") {
-                                                app.duplicate_selection();
-                                                close_now = true;
-                                            }
-                                            if action_row(ui, "Select All") {
-                                                app.select_all();
-                                                close_now = true;
-                                            }
-                                            ui.separator();
-                                            if action_row(ui, "Delete Selected") {
-                                                app.delete_selection();
-                                                close_now = true;
-                                            }
+                                        let ic_rect = egui::Rect::from_center_size(
+                                            egui::pos2(rect.min.x + 20.0, rect.center().y),
+                                            egui::vec2(16.0, 16.0),
+                                        );
+                                        let tc = accent_text.unwrap_or(text_col);
+                                        let ic = accent_text.unwrap_or(icon_col);
+                                        draw_mobile_menu_icon(ui.painter(), ic_rect, icon, ic);
+                                        ui.painter().text(
+                                            egui::pos2(rect.min.x + 38.0, rect.center().y),
+                                            egui::Align2::LEFT_CENTER,
+                                            label,
+                                            egui::FontId::proportional(13.0),
+                                            tc,
+                                        );
+                                        if has_chevron {
+                                            let cx = rect.max.x - 14.0;
+                                            let cy = rect.center().y;
+                                            let s = Stroke::new(1.5_f32, icon_col);
+                                            ui.painter().line_segment(
+                                                [egui::pos2(cx - 3.0, cy - 4.0), egui::pos2(cx + 1.5, cy)],
+                                                s,
+                                            );
+                                            ui.painter().line_segment(
+                                                [egui::pos2(cx + 1.5, cy), egui::pos2(cx - 3.0, cy + 4.0)],
+                                                s,
+                                            );
                                         }
-                                        3 => {
-                                            if action_row(ui, "Fit View") {
-                                                app.fit_view();
-                                                close_now = true;
-                                            }
-                                            if action_row(ui, "Zoom In") {
-                                                app.zoom_step(1.2);
-                                                close_now = true;
-                                            }
-                                            if action_row(ui, "Zoom Out") {
-                                                app.zoom_step(0.82);
-                                                close_now = true;
-                                            }
-                                            ui.separator();
-                                            for (lbl, st) in [
-                                                ("Dot Grid", CanvasBgStyle::Dots),
-                                                ("Line Grid", CanvasBgStyle::Grid),
-                                                ("Isometric Grid", CanvasBgStyle::Isometric),
-                                                ("Solid Background", CanvasBgStyle::None),
-                                            ] {
-                                                if ui.selectable_value(&mut app.bg_style, st, lbl).changed() {
-                                                    app.show_grid = !matches!(st, CanvasBgStyle::None);
-                                                    close_now = true;
-                                                }
-                                            }
-                                            ui.separator();
-                                            if action_row(ui, "Auto-Layout (Hierarchical)") {
-                                                app.push_undo();
-                                                app.bridge.trigger_auto_layout(LayoutAlgorithm::Hierarchical, 0.35);
-                                                app.broadcast_scene_snapshot();
-                                                close_now = true;
-                                            }
-                                            if action_row(ui, if dark { "Light Theme" } else { "Dark Theme" }) {
-                                                app.theme_mode = if dark { ThemeMode::Light } else { ThemeMode::Dark };
-                                                close_now = true;
-                                            }
+                                        resp.clicked()
+                                    };
+
+                                    let toggle_row = |ui: &mut egui::Ui,
+                                                      icon: MobileMenuIcon,
+                                                      label: &str,
+                                                      checked: &mut bool|
+                                     -> bool {
+                                        let (rect, resp) = ui.allocate_exact_size(
+                                            egui::vec2(menu_w, 34.0),
+                                            egui::Sense::click(),
+                                        );
+                                        if resp.hovered() || *checked {
+                                            ui.painter().rect_filled(rect, 8.0, hover_bg);
                                         }
-                                        _ => {
-                                            let active_id = app.bridge.document.active_page_id();
-                                            let pages: Vec<(u64, String)> = app
-                                                .bridge
-                                                .document
-                                                .pages()
-                                                .iter()
-                                                .map(|p| (p.id, p.name.clone()))
-                                                .collect();
-                                            for (pid, pname) in pages {
-                                                if ui
-                                                    .add_sized(
-                                                        [menu_w - 8.0, 28.0],
-                                                        egui::Button::new(&pname).selected(pid == active_id),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    app.bridge.switch_page(pid);
-                                                    close_now = true;
-                                                }
-                                            }
-                                            ui.separator();
-                                            if action_row(ui, "+ Add Page") {
-                                                let idx = app.bridge.document.pages().len() + 1;
-                                                let new_id = app.bridge.add_page(format!("Page {idx}"));
-                                                app.bridge.switch_page(new_id);
-                                                close_now = true;
-                                            }
+                                        let ic_rect = egui::Rect::from_center_size(
+                                            egui::pos2(rect.min.x + 20.0, rect.center().y),
+                                            egui::vec2(16.0, 16.0),
+                                        );
+                                        draw_mobile_menu_icon(ui.painter(), ic_rect, icon, icon_col);
+                                        ui.painter().text(
+                                            egui::pos2(rect.min.x + 38.0, rect.center().y),
+                                            egui::Align2::LEFT_CENTER,
+                                            label,
+                                            egui::FontId::proportional(13.0),
+                                            text_col,
+                                        );
+                                        let cb_rect = egui::Rect::from_center_size(
+                                            egui::pos2(rect.max.x - 18.0, rect.center().y),
+                                            egui::vec2(18.0, 18.0),
+                                        );
+                                        if *checked {
+                                            ui.painter().rect_filled(
+                                                cb_rect,
+                                                4.5,
+                                                Color32::from_rgb(30, 41, 59),
+                                            );
+                                            let ws = Stroke::new(1.8_f32, Color32::WHITE);
+                                            ui.painter().line_segment(
+                                                [
+                                                    egui::pos2(cb_rect.min.x + 4.2, cb_rect.center().y + 0.5),
+                                                    egui::pos2(cb_rect.center().x - 1.0, cb_rect.max.y - 4.8),
+                                                ],
+                                                ws,
+                                            );
+                                            ui.painter().line_segment(
+                                                [
+                                                    egui::pos2(cb_rect.center().x - 1.0, cb_rect.max.y - 4.8),
+                                                    egui::pos2(cb_rect.max.x - 4.0, cb_rect.min.y + 4.8),
+                                                ],
+                                                ws,
+                                            );
+                                        } else {
+                                            ui.painter().rect_stroke(
+                                                cb_rect,
+                                                4.5,
+                                                Stroke::new(1.4_f32, icon_col),
+                                                egui::StrokeKind::Inside,
+                                            );
                                         }
+                                        if resp.clicked() {
+                                            *checked = !*checked;
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    };
+
+                                    // Drill-down header (< Back + centered bold title)
+                                    if page != 0 {
+                                        let title = match page {
+                                            1 => "File",
+                                            2 => "Edit",
+                                            3 => "View & Grid",
+                                            4 => "Pages",
+                                            _ => "Menu",
+                                        };
+                                        let (hdr_rect, _) = ui.allocate_exact_size(
+                                            egui::vec2(menu_w, 34.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        let back_rect = egui::Rect::from_min_max(
+                                            hdr_rect.min,
+                                            egui::pos2(hdr_rect.min.x + 74.0, hdr_rect.max.y),
+                                        );
+                                        let back_resp = ui.interact(
+                                            back_rect,
+                                            ui.id().with("mobile_menu_back"),
+                                            egui::Sense::click(),
+                                        );
+                                        if back_resp.hovered() {
+                                            ui.painter().rect_filled(back_rect, 6.0, hover_bg);
+                                        }
+                                        let bx = back_rect.min.x + 14.0;
+                                        let by = back_rect.center().y;
+                                        let bs = Stroke::new(1.5_f32, icon_col);
+                                        ui.painter().line_segment(
+                                            [egui::pos2(bx + 3.0, by - 4.5), egui::pos2(bx - 1.5, by)],
+                                            bs,
+                                        );
+                                        ui.painter().line_segment(
+                                            [egui::pos2(bx - 1.5, by), egui::pos2(bx + 3.0, by + 4.5)],
+                                            bs,
+                                        );
+                                        ui.painter().text(
+                                            egui::pos2(bx + 10.0, by),
+                                            egui::Align2::LEFT_CENTER,
+                                            "Back",
+                                            egui::FontId::proportional(13.0),
+                                            icon_col,
+                                        );
+                                        ui.painter().text(
+                                            hdr_rect.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            title,
+                                            egui::FontId::new(14.0, egui::FontFamily::Proportional),
+                                            text_col,
+                                        );
+                                        if back_resp.clicked() {
+                                            page = 0;
+                                        }
+                                        draw_divider(ui);
                                     }
+
+                                    egui::ScrollArea::vertical()
+                                        .max_height(max_h)
+                                        .auto_shrink([false, true])
+                                        .show(ui, |ui| {
+                                            ui.spacing_mut().item_spacing.y = 2.0;
+                                            match page {
+                                                0 => {
+                                                    if flat_row(ui, MobileMenuIcon::Folder, "File", true, false, None) {
+                                                        page = 1;
+                                                    }
+                                                    if flat_row(ui, MobileMenuIcon::Copy, "Edit", true, false, None) {
+                                                        page = 2;
+                                                    }
+                                                    if flat_row(ui, MobileMenuIcon::Grid, "View & Grid", true, false, None) {
+                                                        page = 3;
+                                                    }
+                                                    if flat_row(ui, MobileMenuIcon::Pages, "Pages", true, false, None) {
+                                                        page = 4;
+                                                    }
+                                                    draw_divider(ui);
+                                                    if flat_row(ui, MobileMenuIcon::Image, "Add Image...", false, false, None) {
+                                                        app.trigger_image_upload(None, ctx);
+                                                        close_now = true;
+                                                    }
+                                                    if flat_row(ui, MobileMenuIcon::Bezier, "Symbol Studio...", false, false, None) {
+                                                        app.show_symbol_studio = true;
+                                                        close_now = true;
+                                                    }
+                                                    if flat_row(ui, MobileMenuIcon::Link, "Copy Share Link", false, false, None) {
+                                                        let room = if app.collab.connected {
+                                                            app.collab.room_id.clone()
+                                                        } else {
+                                                            let current = app.collab_room_input.trim().to_string();
+                                                            let unique = if current.is_empty() || current == "lobby" {
+                                                                crate::platform::generate_unique_room_id()
+                                                            } else {
+                                                                current
+                                                            };
+                                                            app.collab_room_input = unique.clone();
+                                                            app.collab_ws_url = crate::platform::default_ws_url(&unique);
+                                                            app.collab.connect(&app.collab_ws_url, &unique, ctx.clone());
+                                                            unique
+                                                        };
+                                                        let share_url = crate::platform::share_room_url(&room);
+                                                        ctx.copy_text(share_url.clone());
+                                                        app.set_status(format!("Copied link: {share_url}"));
+                                                        close_now = true;
+                                                    }
+                                                    if flat_row(ui, MobileMenuIcon::Search, "Command Search...", false, false, None) {
+                                                        app.show_cmd_palette = true;
+                                                        close_now = true;
+                                                    }
+                                                    if flat_row(ui, MobileMenuIcon::Help, "Shortcuts & Help", false, false, None) {
+                                                        app.show_shortcuts = true;
+                                                        close_now = true;
+                                                    }
+                                                    if app.inventory.is_admin {
+                                                        draw_divider(ui);
+                                                        if flat_row(
+                                                            ui,
+                                                            MobileMenuIcon::Shield,
+                                                            "Admin Dashboard",
+                                                            false,
+                                                            false,
+                                                            Some(Color32::from_rgb(79, 70, 229)),
+                                                        ) {
+                                                            app.inventory.open_admin_dashboard();
+                                                            close_now = true;
+                                                        }
+                                                    }
+                                                }
+                                                1 => {
+                                                    if flat_row(ui, MobileMenuIcon::NewDoc, "New Empty Space", false, false, None) {
+                                                        app.new_blank_diagram();
+                                                        close_now = true;
+                                                    }
+                                                    if flat_row(ui, MobileMenuIcon::Layout, "Templates / Welcome...", false, false, None) {
+                                                        app.show_welcome = true;
+                                                        close_now = true;
+                                                    }
+                                                    if flat_row(ui, MobileMenuIcon::Folder, "Open Local (.json / .drawio)...", false, false, None) {
+                                                        app.open_file(ctx);
+                                                        close_now = true;
+                                                    }
+                                                    if flat_row(ui, MobileMenuIcon::Code, "Import / Export Mermaid...", false, false, None) {
+                                                        app.open_mermaid_modal();
+                                                        close_now = true;
+                                                    }
+                                                    draw_divider(ui);
+                                                    if flat_row(ui, MobileMenuIcon::Save, "Save Local (.json)", false, false, None) {
+                                                        app.export_json_file();
+                                                        close_now = true;
+                                                    }
+                                                    let _ = toggle_row(
+                                                        ui,
+                                                        MobileMenuIcon::Checker,
+                                                        "Transparent Export BG",
+                                                        &mut app.export_transparent,
+                                                    );
+                                                    if flat_row(ui, MobileMenuIcon::Image, "Export PNG", false, false, None) {
+                                                        app.export_png_file();
+                                                        close_now = true;
+                                                    }
+                                                    if flat_row(ui, MobileMenuIcon::GifDoc, "Export Animated GIF", false, false, None) {
+                                                        app.export_gif_file();
+                                                        close_now = true;
+                                                    }
+                                                    if flat_row(ui, MobileMenuIcon::Bezier, "Export SVG", false, false, None) {
+                                                        app.export_svg_file();
+                                                        close_now = true;
+                                                    }
+                                                    if flat_row(ui, MobileMenuIcon::Cloud, "Google Drive...", false, false, None) {
+                                                        if app.inventory.user.is_some() {
+                                                            app.inventory.show_modal = true;
+                                                            let fid = app.inventory.current_folder_id();
+                                                            app.inventory.fetch_folder(fid, ctx.clone());
+                                                        } else {
+                                                            app.inventory.start_google_login(ctx.clone());
+                                                        }
+                                                        close_now = true;
+                                                    }
+                                                }
+                                                2 => {
+                                                    if flat_row(ui, MobileMenuIcon::Copy, "Copy", false, false, None) {
+                                                        app.copy_selection(ctx);
+                                                        close_now = true;
+                                                    }
+                                                    if flat_row(ui, MobileMenuIcon::NewDoc, "Paste", false, false, None) {
+                                                        app.paste_clipboard();
+                                                        close_now = true;
+                                                    }
+                                                    if flat_row(ui, MobileMenuIcon::Pages, "Duplicate", false, false, None) {
+                                                        app.duplicate_selection();
+                                                        close_now = true;
+                                                    }
+                                                    if flat_row(ui, MobileMenuIcon::Layout, "Select All", false, false, None) {
+                                                        app.select_all();
+                                                        close_now = true;
+                                                    }
+                                                    draw_divider(ui);
+                                                    if flat_row(
+                                                        ui,
+                                                        MobileMenuIcon::Trash,
+                                                        "Delete Selected",
+                                                        false,
+                                                        false,
+                                                        Some(Color32::from_rgb(220, 38, 38)),
+                                                    ) {
+                                                        app.delete_selection();
+                                                        close_now = true;
+                                                    }
+                                                }
+                                                3 => {
+                                                    if flat_row(ui, MobileMenuIcon::Layout, "Fit View", false, false, None) {
+                                                        app.fit_view();
+                                                        close_now = true;
+                                                    }
+                                                    if flat_row(ui, MobileMenuIcon::Plus, "Zoom In", false, false, None) {
+                                                        app.zoom_step(1.2);
+                                                        close_now = true;
+                                                    }
+                                                    if flat_row(ui, MobileMenuIcon::Search, "Zoom Out", false, false, None) {
+                                                        app.zoom_step(0.82);
+                                                        close_now = true;
+                                                    }
+                                                    draw_divider(ui);
+                                                    for (lbl, st) in [
+                                                        ("Dot Grid", CanvasBgStyle::Dots),
+                                                        ("Line Grid", CanvasBgStyle::Grid),
+                                                        ("Isometric Grid", CanvasBgStyle::Isometric),
+                                                        ("Solid Background", CanvasBgStyle::None),
+                                                    ] {
+                                                        let active = app.bg_style == st;
+                                                        if flat_row(ui, MobileMenuIcon::Grid, lbl, false, active, None) {
+                                                            app.bg_style = st;
+                                                            app.show_grid = !matches!(st, CanvasBgStyle::None);
+                                                            close_now = true;
+                                                        }
+                                                    }
+                                                    draw_divider(ui);
+                                                    if flat_row(ui, MobileMenuIcon::Bezier, "Auto-Layout (Hierarchical)", false, false, None) {
+                                                        app.push_undo();
+                                                        app.bridge.trigger_auto_layout(LayoutAlgorithm::Hierarchical, 0.35);
+                                                        app.broadcast_scene_snapshot();
+                                                        close_now = true;
+                                                    }
+                                                    if flat_row(
+                                                        ui,
+                                                        MobileMenuIcon::Theme,
+                                                        if dark { "Light Theme" } else { "Dark Theme" },
+                                                        false,
+                                                        false,
+                                                        None,
+                                                    ) {
+                                                        app.theme_mode = if dark { ThemeMode::Light } else { ThemeMode::Dark };
+                                                        close_now = true;
+                                                    }
+                                                }
+                                                _ => {
+                                                    let active_id = app.bridge.document.active_page_id();
+                                                    let pages: Vec<(u64, String)> = app
+                                                        .bridge
+                                                        .document
+                                                        .pages()
+                                                        .iter()
+                                                        .map(|p| (p.id, p.name.clone()))
+                                                        .collect();
+                                                    for (pid, pname) in pages {
+                                                        if flat_row(ui, MobileMenuIcon::Pages, &pname, false, pid == active_id, None) {
+                                                            app.bridge.switch_page(pid);
+                                                            close_now = true;
+                                                        }
+                                                    }
+                                                    draw_divider(ui);
+                                                    if flat_row(
+                                                        ui,
+                                                        MobileMenuIcon::Plus,
+                                                        "Add Page",
+                                                        false,
+                                                        false,
+                                                        Some(Color32::from_rgb(37, 99, 235)),
+                                                    ) {
+                                                        let idx = app.bridge.document.pages().len() + 1;
+                                                        let new_id = app.bridge.add_page(format!("Page {idx}"));
+                                                        app.bridge.switch_page(new_id);
+                                                        close_now = true;
+                                                    }
+                                                }
+                                            }
+                                        });
                                 });
 
                             if close_now {
@@ -1940,5 +2154,198 @@ pub fn render_bottom_bar(app: &mut BohatDrawApp, ctx: &egui::Context) {
                 });
             });
         });
+}
+
+#[derive(Clone, Copy)]
+enum MobileMenuIcon {
+    NewDoc,
+    Layout,
+    Folder,
+    Code,
+    Save,
+    Checker,
+    Image,
+    GifDoc,
+    Bezier,
+    Cloud,
+    Copy,
+    Trash,
+    Grid,
+    Pages,
+    Plus,
+    Link,
+    Search,
+    Help,
+    Shield,
+    Theme,
+}
+
+fn draw_mobile_menu_icon(
+    painter: &egui::Painter,
+    r: egui::Rect,
+    kind: MobileMenuIcon,
+    color: Color32,
+) {
+    let s = Stroke::new(1.35_f32, color);
+    let c = r.center();
+    let w = r.width();
+    let h = r.height();
+    let p = |fx: f32, fy: f32| egui::pos2(r.min.x + w * fx, r.min.y + h * fy);
+    match kind {
+        MobileMenuIcon::NewDoc => {
+            let doc = egui::Rect::from_min_max(p(0.18, 0.10), p(0.76, 0.88));
+            painter.rect_stroke(doc, 2.0, s, egui::StrokeKind::Inside);
+            painter.line_segment([p(0.55, 0.10), p(0.76, 0.30)], s);
+            painter.line_segment([p(0.68, 0.68), p(0.92, 0.68)], s);
+            painter.line_segment([p(0.80, 0.56), p(0.80, 0.80)], s);
+        }
+        MobileMenuIcon::Layout => {
+            let box_r = egui::Rect::from_min_max(p(0.12, 0.14), p(0.88, 0.86));
+            painter.rect_stroke(box_r, 2.0, s, egui::StrokeKind::Inside);
+            painter.line_segment([p(0.12, 0.38), p(0.88, 0.38)], s);
+            painter.line_segment([p(0.42, 0.38), p(0.42, 0.86)], s);
+        }
+        MobileMenuIcon::Folder => {
+            let pts = vec![
+                p(0.12, 0.24),
+                p(0.42, 0.24),
+                p(0.52, 0.34),
+                p(0.88, 0.34),
+                p(0.88, 0.82),
+                p(0.12, 0.82),
+                p(0.12, 0.24),
+            ];
+            painter.add(egui::Shape::line(pts, s));
+        }
+        MobileMenuIcon::Code => {
+            painter.line_segment([p(0.38, 0.28), p(0.16, 0.50)], s);
+            painter.line_segment([p(0.16, 0.50), p(0.38, 0.72)], s);
+            painter.line_segment([p(0.62, 0.28), p(0.84, 0.50)], s);
+            painter.line_segment([p(0.84, 0.50), p(0.62, 0.72)], s);
+        }
+        MobileMenuIcon::Save => {
+            let outer = egui::Rect::from_min_max(p(0.14, 0.14), p(0.86, 0.86));
+            painter.rect_stroke(outer, 2.0, s, egui::StrokeKind::Inside);
+            let top = egui::Rect::from_min_max(p(0.30, 0.14), p(0.68, 0.42));
+            painter.rect_stroke(top, 1.0, s, egui::StrokeKind::Inside);
+            let bot = egui::Rect::from_min_max(p(0.28, 0.58), p(0.72, 0.86));
+            painter.rect_stroke(bot, 1.0, s, egui::StrokeKind::Inside);
+        }
+        MobileMenuIcon::Checker => {
+            let outer = egui::Rect::from_min_max(p(0.12, 0.12), p(0.88, 0.88));
+            painter.rect_stroke(outer, 2.0, Stroke::new(1.0_f32, color), egui::StrokeKind::Inside);
+            let cell = outer.width() / 3.0;
+            let light = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 95);
+            for row in 0..3 {
+                for col in 0..3 {
+                    if (row + col) % 2 == 0 {
+                        let cr = egui::Rect::from_min_size(
+                            egui::pos2(outer.min.x + col as f32 * cell, outer.min.y + row as f32 * cell),
+                            egui::vec2(cell, cell),
+                        );
+                        painter.rect_filled(cr, 0.0, light);
+                    }
+                }
+            }
+        }
+        MobileMenuIcon::Image => {
+            let outer = egui::Rect::from_min_max(p(0.12, 0.16), p(0.88, 0.84));
+            painter.rect_stroke(outer, 2.0, s, egui::StrokeKind::Inside);
+            painter.circle_filled(p(0.34, 0.36), 1.6, color);
+            let mtn = vec![p(0.18, 0.78), p(0.46, 0.50), p(0.64, 0.66), p(0.76, 0.54), p(0.84, 0.78)];
+            painter.add(egui::Shape::line(mtn, s));
+        }
+        MobileMenuIcon::GifDoc => {
+            let doc = egui::Rect::from_min_max(p(0.18, 0.10), p(0.82, 0.90));
+            painter.rect_stroke(doc, 2.0, s, egui::StrokeKind::Inside);
+            let tri = vec![p(0.42, 0.36), p(0.66, 0.52), p(0.42, 0.68), p(0.42, 0.36)];
+            painter.add(egui::Shape::line(tri, s));
+        }
+        MobileMenuIcon::Bezier => {
+            painter.line_segment([p(0.20, 0.24), p(0.80, 0.24)], s);
+            painter.circle_stroke(p(0.50, 0.24), 2.0, s);
+            let arc = vec![p(0.22, 0.76), p(0.28, 0.42), p(0.50, 0.28), p(0.72, 0.42), p(0.78, 0.76)];
+            painter.add(egui::Shape::line(arc, s));
+            painter.rect_stroke(egui::Rect::from_center_size(p(0.22, 0.78), egui::vec2(4.0, 4.0)), 0.5, s, egui::StrokeKind::Inside);
+            painter.rect_stroke(egui::Rect::from_center_size(p(0.78, 0.78), egui::vec2(4.0, 4.0)), 0.5, s, egui::StrokeKind::Inside);
+        }
+        MobileMenuIcon::Cloud => {
+            let pts = vec![
+                p(0.26, 0.76),
+                p(0.76, 0.76),
+                p(0.88, 0.68),
+                p(0.88, 0.54),
+                p(0.76, 0.44),
+                p(0.68, 0.44),
+                p(0.58, 0.26),
+                p(0.38, 0.26),
+                p(0.28, 0.44),
+                p(0.16, 0.50),
+                p(0.14, 0.66),
+                p(0.26, 0.76),
+            ];
+            painter.add(egui::Shape::line(pts, s));
+        }
+        MobileMenuIcon::Copy => {
+            let r1 = egui::Rect::from_min_max(p(0.14, 0.14), p(0.66, 0.68));
+            let r2 = egui::Rect::from_min_max(p(0.34, 0.32), p(0.86, 0.86));
+            painter.rect_stroke(r1, 2.0, s, egui::StrokeKind::Inside);
+            painter.rect_stroke(r2, 2.0, s, egui::StrokeKind::Inside);
+        }
+        MobileMenuIcon::Trash => {
+            painter.line_segment([p(0.16, 0.26), p(0.84, 0.26)], s);
+            painter.line_segment([p(0.38, 0.14), p(0.62, 0.14)], s);
+            let bin = egui::Rect::from_min_max(p(0.24, 0.26), p(0.76, 0.86));
+            painter.rect_stroke(bin, 1.5, s, egui::StrokeKind::Inside);
+            painter.line_segment([p(0.42, 0.40), p(0.42, 0.74)], s);
+            painter.line_segment([p(0.58, 0.40), p(0.58, 0.74)], s);
+        }
+        MobileMenuIcon::Grid => {
+            for t in [0.24, 0.50, 0.76] {
+                for u in [0.24, 0.50, 0.76] {
+                    painter.circle_filled(p(t, u), 1.3, color);
+                }
+            }
+        }
+        MobileMenuIcon::Pages => {
+            let r1 = egui::Rect::from_min_max(p(0.14, 0.22), p(0.72, 0.84));
+            painter.rect_stroke(r1, 2.0, s, egui::StrokeKind::Inside);
+            painter.line_segment([p(0.32, 0.14), p(0.84, 0.14)], s);
+            painter.line_segment([p(0.84, 0.14), p(0.84, 0.70)], s);
+        }
+        MobileMenuIcon::Plus => {
+            painter.line_segment([p(0.50, 0.18), p(0.50, 0.82)], s);
+            painter.line_segment([p(0.18, 0.50), p(0.82, 0.50)], s);
+        }
+        MobileMenuIcon::Link => {
+            painter.rect_stroke(egui::Rect::from_min_max(p(0.12, 0.34), p(0.54, 0.66)), 4.0, s, egui::StrokeKind::Inside);
+            painter.rect_stroke(egui::Rect::from_min_max(p(0.46, 0.34), p(0.88, 0.66)), 4.0, s, egui::StrokeKind::Inside);
+        }
+        MobileMenuIcon::Search => {
+            painter.circle_stroke(p(0.44, 0.44), w * 0.26, s);
+            painter.line_segment([p(0.64, 0.64), p(0.86, 0.86)], s);
+        }
+        MobileMenuIcon::Help => {
+            painter.circle_stroke(c, w * 0.38, s);
+            painter.text(c, egui::Align2::CENTER_CENTER, "?", egui::FontId::proportional(11.0), color);
+        }
+        MobileMenuIcon::Shield => {
+            let pts = vec![p(0.50, 0.12), p(0.84, 0.24), p(0.80, 0.62), p(0.50, 0.88), p(0.20, 0.62), p(0.16, 0.24), p(0.50, 0.12)];
+            painter.add(egui::Shape::line(pts, s));
+        }
+        MobileMenuIcon::Theme => {
+            painter.circle_stroke(c, w * 0.26, s);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                painter.line_segment(
+                    [
+                        egui::pos2(c.x + a.cos() * w * 0.34, c.y + a.sin() * w * 0.34),
+                        egui::pos2(c.x + a.cos() * w * 0.44, c.y + a.sin() * w * 0.44),
+                    ],
+                    s,
+                );
+            }
+        }
+    }
 }
 

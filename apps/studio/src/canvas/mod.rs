@@ -518,11 +518,32 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         }
     }
 
-    // Subtle, touch-appropriate floating Connection Mode pill with inline Cancel button
+    // Subtle frosted ice-blue floating Connection Mode pill with inline Cancel + X
     let show_connect_pill = app.tap_connecting && app.connecting_from.is_some();
     if show_connect_pill {
         let mut cancel_connect = false;
         let pill_y = canvas_rect.min.y + 10.0;
+        let is_dark = matches!(app.theme_mode, rustflow_core::ThemeMode::Dark);
+        let pill_bg = if is_dark {
+            Color32::from_rgba_unmultiplied(30, 41, 59, 235)
+        } else {
+            Color32::from_rgba_unmultiplied(239, 246, 255, 244)
+        };
+        let pill_border = if is_dark {
+            Color32::from_rgba_unmultiplied(96, 165, 250, 120)
+        } else {
+            Color32::from_rgb(191, 219, 254)
+        };
+        let pill_text = if is_dark {
+            Color32::from_rgb(226, 232, 240)
+        } else {
+            Color32::from_rgb(30, 58, 138)
+        };
+        let pill_action = if is_dark {
+            Color32::from_rgb(147, 197, 253)
+        } else {
+            Color32::from_rgb(29, 78, 216)
+        };
         egui::Area::new(egui::Id::new("tap_connect_floating_pill"))
             .order(egui::Order::Foreground)
             .anchor(
@@ -534,37 +555,51 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
             )
             .show(ui.ctx(), |ui| {
                 egui::Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(30, 41, 59, 206))
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(148, 163, 184, 95)))
-                    .corner_radius(egui::CornerRadius::same(16))
+                    .fill(pill_bg)
+                    .stroke(Stroke::new(1.0_f32, pill_border))
+                    .corner_radius(egui::CornerRadius::same(12))
                     .shadow(egui::epaint::Shadow {
                         offset: [0, 2],
-                        blur: 8,
+                        blur: 10,
                         spread: 0,
-                        color: Color32::from_black_alpha(38),
+                        color: Color32::from_black_alpha(24),
                     })
-                    .inner_margin(egui::Margin::symmetric(10, 4))
+                    .inner_margin(egui::Margin::symmetric(12, 6))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
+                            ui.spacing_mut().item_spacing.x = 6.0;
                             ui.label(
                                 egui::RichText::new("Tap target to connect")
-                                    .size(11.0)
-                                    .color(Color32::from_rgb(241, 245, 249)),
+                                    .size(11.5)
+                                    .color(pill_text),
                             );
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        egui::RichText::new("Cancel")
-                                            .size(10.5)
-                                            .strong()
-                                            .color(Color32::from_rgb(254, 226, 226)),
-                                    )
-                                    .fill(Color32::from_rgba_unmultiplied(239, 68, 68, 140))
-                                    .corner_radius(10.0),
+                            ui.label(
+                                egui::RichText::new("-")
+                                    .size(11.0)
+                                    .color(Color32::from_rgb(147, 197, 253)),
+                            );
+                            let cancel_resp = ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new("Cancel")
+                                        .size(11.5)
+                                        .strong()
+                                        .color(pill_action),
                                 )
-                                .clicked()
-                            {
+                                .sense(egui::Sense::click()),
+                            );
+                            let (xr, x_resp) =
+                                ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::click());
+                            let xs = Stroke::new(1.5_f32, pill_action);
+                            let xc = xr.center();
+                            ui.painter().line_segment(
+                                [Pos2::new(xc.x - 3.5, xc.y - 3.5), Pos2::new(xc.x + 3.5, xc.y + 3.5)],
+                                xs,
+                            );
+                            ui.painter().line_segment(
+                                [Pos2::new(xc.x + 3.5, xc.y - 3.5), Pos2::new(xc.x - 3.5, xc.y + 3.5)],
+                                xs,
+                            );
+                            if cancel_resp.clicked() || x_resp.clicked() {
                                 cancel_connect = true;
                             }
                         });
