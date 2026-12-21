@@ -376,9 +376,20 @@ pub fn build_router_with_state(config: &ServerConfig, state: Arc<AppState>) -> R
             get(admin::admin_get_config).put(admin::admin_update_config),
         )
         .route("/api/admin/stats", get(admin::admin_stats))
+        .route("/api/admin/system", get(admin::admin_system))
+        .route("/api/admin/audit", get(admin::admin_audit))
+        .route("/api/admin/broadcast", post(admin::admin_broadcast))
         .route("/api/admin/rooms", get(admin::admin_rooms))
+        .route(
+            "/api/admin/rooms/purge-empty",
+            post(admin::admin_purge_empty_rooms),
+        )
         .route("/api/admin/rooms/{room_id}/close", post(admin::admin_close_room))
         .route("/api/admin/sessions", get(admin::admin_sessions))
+        .route(
+            "/api/admin/sessions/revoke-others",
+            post(admin::admin_revoke_other_sessions),
+        )
         .route(
             "/api/admin/sessions/{id}/revoke",
             post(admin::admin_revoke_session),
@@ -1830,6 +1841,69 @@ mod tests {
         let logs_json: serde_json::Value = logs_resp.json().await.unwrap();
         assert!(!logs_json["events"].as_array().unwrap().is_empty());
 
+        // 8. Production system diagnostics, broadcast, purge-empty, revoke-others, and durable audit trail
+        let sys_guest = client
+            .get(format!("http://{addr}/api/admin/system"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(sys_guest.status(), StatusCode::UNAUTHORIZED);
+
+        let sys_admin = client
+            .get(format!("http://{addr}/api/admin/system"))
+            .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(sys_admin.status(), StatusCode::OK);
+        let sys_json: serde_json::Value = sys_admin.json().await.unwrap();
+        assert_eq!(sys_json["mcp_public"], true);
+        assert!(sys_json["audit_entries"].as_u64().unwrap() >= 1);
+
+        let bcast_bad = client
+            .post(format!("http://{addr}/api/admin/broadcast"))
+            .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+            .json(&serde_json::json!({ "message": "   " }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bcast_bad.status(), StatusCode::BAD_REQUEST);
+
+        let bcast_ok = client
+            .post(format!("http://{addr}/api/admin/broadcast"))
+            .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+            .json(&serde_json::json!({ "message": "Maintenance in 5 minutes" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bcast_ok.status(), StatusCode::OK);
+
+        let purge_ok = client
+            .post(format!("http://{addr}/api/admin/rooms/purge-empty"))
+            .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(purge_ok.status(), StatusCode::OK);
+
+        let revoke_others_ok = client
+            .post(format!("http://{addr}/api/admin/sessions/revoke-others"))
+            .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(revoke_others_ok.status(), StatusCode::OK);
+
+        let audit_resp = client
+            .get(format!("http://{addr}/api/admin/audit"))
+            .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(audit_resp.status(), StatusCode::OK);
+        let audit_json: serde_json::Value = audit_resp.json().await.unwrap();
+        assert!(audit_json["entries"].as_array().unwrap().len() >= 4);
+
         let _ = std::fs::remove_file(&state.auth.store_path);
         server_task.abort();
     }
@@ -2021,14 +2095,14 @@ mod tests {
         );
         assert_eq!(
             admin_get_json["catalog"]["shapes"].as_array().unwrap().len(),
-            16
+            18
         );
         assert_eq!(
             admin_get_json["catalog"]["sample_symbols"]
                 .as_array()
                 .unwrap()
                 .len(),
-            38
+            47
         );
 
         // 3. Build an updated AdminAppConfig

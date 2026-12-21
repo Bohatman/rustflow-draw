@@ -8,9 +8,10 @@ use axum::{
     response::{Html, IntoResponse, Response},
     Json,
 };
-use rustflow_collab_protocol::AdminAppConfig;
-use serde::Serialize;
+use rustflow_collab_protocol::{AdminAppConfig, ServerMsg};
+use serde::{Deserialize, Serialize};
 use std::{
+    collections::VecDeque,
     path::PathBuf,
     sync::{atomic::Ordering, Arc},
 };
@@ -20,10 +21,23 @@ const ADMIN_HTML: &str = include_str!("../assets/admin.html");
 const DEFAULT_ADMIN_EMAIL: &str = "work.puttipong@gmail.com";
 const MAX_ADMIN_CONFIG_BYTES: usize = 4 * 1024 * 1024;
 const DEFAULT_ADMIN_CONFIG_PATH: &str = "data/admin_config.json";
+const DEFAULT_ADMIN_AUDIT_PATH: &str = "data/admin_audit.jsonl";
+const MAX_AUDIT_ENTRIES: usize = 400;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdminAuditEntry {
+    pub ts: u64,
+    pub actor: String,
+    pub action: String,
+    pub target: String,
+    pub detail: String,
+}
 
 pub struct AdminConfigStore {
     config: RwLock<AdminAppConfig>,
     store_path: Option<PathBuf>,
+    audit_path: Option<PathBuf>,
+    audit_log: Mutex<VecDeque<AdminAuditEntry>>,
     persist_lock: Mutex<()>,
 }
 
@@ -40,17 +54,89 @@ impl AdminConfigStore {
         Self {
             config: RwLock::new(AdminAppConfig::default()),
             store_path: None,
+            audit_path: None,
+            audit_log: Mutex::new(VecDeque::with_capacity(64)),
             persist_lock: Mutex::new(()),
         }
     }
 
     pub fn with_path(store_path: PathBuf) -> Self {
         let loaded = load_config_from_disk(&store_path).unwrap_or_default();
+        let audit_path = store_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| p.join("admin_audit.jsonl"))
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_ADMIN_AUDIT_PATH));
+        let loaded_audit = load_audit_from_disk(&audit_path);
         Self {
             config: RwLock::new(loaded),
             store_path: Some(store_path),
+            audit_path: Some(audit_path),
+            audit_log: Mutex::new(loaded_audit),
             persist_lock: Mutex::new(()),
         }
+    }
+
+    pub fn is_persistent(&self) -> bool {
+        self.store_path.is_some()
+    }
+
+    pub fn store_path_display(&self) -> String {
+        self.store_path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "in-memory".to_string())
+    }
+
+    pub async fn record_audit(&self, actor: &str, action: &str, target: &str, detail: String) {
+        let entry = AdminAuditEntry {
+            ts: unix_now(),
+            actor: actor.to_string(),
+            action: action.to_string(),
+            target: target.to_string(),
+            detail,
+        };
+        {
+            let mut guard = self.audit_log.lock().await;
+            if guard.len() >= MAX_AUDIT_ENTRIES {
+                guard.pop_front();
+            }
+            guard.push_back(entry.clone());
+        }
+        let Some(audit_path) = self.audit_path.clone() else {
+            return;
+        };
+        let Ok(line) = serde_json::to_string(&entry) else {
+            return;
+        };
+        let _ = tokio::task::spawn_blocking(move || {
+            use std::io::Write;
+            if let Some(parent) = audit_path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+            }
+            let mut opts = std::fs::OpenOptions::new();
+            opts.create(true).append(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            if let Ok(mut f) = opts.open(&audit_path) {
+                let _ = writeln!(f, "{line}");
+            }
+        })
+        .await;
+    }
+
+    pub async fn recent_audit(&self, limit: usize) -> Vec<AdminAuditEntry> {
+        let guard = self.audit_log.lock().await;
+        guard.iter().rev().take(limit).cloned().collect()
+    }
+
+    pub async fn audit_count(&self) -> usize {
+        self.audit_log.lock().await.len()
     }
 
     pub async fn get(&self) -> AdminAppConfig {
@@ -130,6 +216,22 @@ fn load_config_from_disk(path: &std::path::Path) -> Option<AdminAppConfig> {
     let mut cfg = serde_json::from_str::<AdminAppConfig>(&raw).ok()?;
     cfg.sanitize();
     Some(cfg)
+}
+
+fn load_audit_from_disk(path: &std::path::Path) -> VecDeque<AdminAuditEntry> {
+    let mut out = VecDeque::with_capacity(64);
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return out;
+    };
+    for line in raw.lines() {
+        if let Ok(entry) = serde_json::from_str::<AdminAuditEntry>(line) {
+            if out.len() >= MAX_AUDIT_ENTRIES {
+                out.pop_front();
+            }
+            out.push_back(entry);
+        }
+    }
+    out
 }
 
 pub fn parse_admin_emails(raw: Option<&str>) -> Vec<String> {
@@ -443,6 +545,15 @@ pub async fn admin_close_room(
                 admin_sess.user.email, room_id
             ),
         );
+        state
+            .admin_config
+            .record_audit(
+                &admin_sess.user.email,
+                "close_room",
+                &room_id,
+                format!("Disconnected {dropped} client(s)"),
+            )
+            .await;
     } else {
         state.log_event(
             "info",
@@ -544,8 +655,244 @@ pub async fn admin_revoke_session(
             admin_sess.user.email, id
         ),
     );
+    state
+        .admin_config
+        .record_audit(
+            &admin_sess.user.email,
+            "revoke_session",
+            &id,
+            format!("Removed {removed_count} session(s)"),
+        )
+        .await;
 
     json_no_store(StatusCode::OK, serde_json::json!({ "ok": true }))
+}
+
+pub async fn admin_revoke_other_sessions(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
+    let (current_tok, admin_sess) = match require_admin(&state, &headers).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let keep_hash = session_id_hash(&current_tok);
+    let removed_count = {
+        let mut guard = state.auth.sessions.write().await;
+        let before = guard.len();
+        guard.retain(|tok, _| session_id_hash(tok) == keep_hash);
+        before.saturating_sub(guard.len())
+    };
+    if removed_count > 0 {
+        state.auth.persist().await;
+    }
+    state.log_event(
+        "warn",
+        format!(
+            "Admin {} revoked all other sessions ({removed_count} removed)",
+            admin_sess.user.email
+        ),
+    );
+    state
+        .admin_config
+        .record_audit(
+            &admin_sess.user.email,
+            "revoke_other_sessions",
+            "all_others",
+            format!("Revoked {removed_count} session(s)"),
+        )
+        .await;
+    json_no_store(
+        StatusCode::OK,
+        serde_json::json!({ "ok": true, "revoked": removed_count }),
+    )
+}
+
+pub async fn admin_purge_empty_rooms(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
+    let (_, admin_sess) = match require_admin(&state, &headers).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let candidates: Vec<(String, Arc<RwLock<crate::RoomState>>)> = {
+        let guard = state.rooms.read().await;
+        guard.iter().map(|(k, v)| (k.clone(), Arc::clone(v))).collect()
+    };
+    let mut empty_ids = Vec::new();
+    for (rid, room_arc) in candidates {
+        if room_arc.read().await.clients.is_empty() {
+            empty_ids.push(rid);
+        }
+    }
+    let mut removed = 0usize;
+    if !empty_ids.is_empty() {
+        let mut guard = state.rooms.write().await;
+        for rid in &empty_ids {
+            if let Some(arc) = guard.get(rid) {
+                if arc.read().await.clients.is_empty() {
+                    guard.remove(rid);
+                    removed += 1;
+                }
+            }
+        }
+    }
+    state.log_event(
+        "info",
+        format!(
+            "Admin {} purged {removed} empty room(s)",
+            admin_sess.user.email
+        ),
+    );
+    state
+        .admin_config
+        .record_audit(
+            &admin_sess.user.email,
+            "purge_empty_rooms",
+            "rooms",
+            format!("Purged {removed} idle room(s)"),
+        )
+        .await;
+    json_no_store(
+        StatusCode::OK,
+        serde_json::json!({ "ok": true, "purged": removed }),
+    )
+}
+
+#[derive(Deserialize)]
+pub struct BroadcastPayload {
+    message: String,
+}
+
+pub async fn admin_broadcast(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    payload: Result<Json<BroadcastPayload>, JsonRejection>,
+) -> Response {
+    let (_, admin_sess) = match require_admin(&state, &headers).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let Json(body) = match payload {
+        Ok(v) => v,
+        Err(_) => {
+            return json_no_store(
+                StatusCode::BAD_REQUEST,
+                serde_json::json!({ "error": "Invalid broadcast JSON" }),
+            );
+        }
+    };
+    let msg = body.message.trim();
+    if msg.is_empty() || msg.len() > 280 {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            serde_json::json!({ "error": "Message must be 1..=280 characters" }),
+        );
+    }
+    let room_arcs: Vec<Arc<RwLock<crate::RoomState>>> = {
+        let guard = state.rooms.read().await;
+        guard.values().cloned().collect()
+    };
+    let notice = ServerMsg::Notice {
+        message: format!("[Admin] {msg}"),
+    };
+    let mut recipients = 0usize;
+    let rooms_notified = room_arcs.len();
+    for room_arc in room_arcs {
+        let r = room_arc.read().await;
+        for cid in r.clients.keys() {
+            r.send_to(cid, &notice);
+            recipients += 1;
+        }
+    }
+    state.log_event(
+        "info",
+        format!(
+            "Admin {} broadcast to {recipients} peer(s) across {rooms_notified} room(s): {msg}",
+            admin_sess.user.email
+        ),
+    );
+    state
+        .admin_config
+        .record_audit(
+            &admin_sess.user.email,
+            "broadcast",
+            &format!("{rooms_notified} rooms"),
+            format!("{recipients} peer(s): {msg}"),
+        )
+        .await;
+    json_no_store(
+        StatusCode::OK,
+        serde_json::json!({
+            "ok": true,
+            "rooms_notified": rooms_notified,
+            "recipients": recipients
+        }),
+    )
+}
+
+#[derive(Serialize)]
+struct AdminSystemResponse {
+    oauth_configured: bool,
+    admin_emails_count: usize,
+    config_persistent: bool,
+    config_path: String,
+    audit_entries: usize,
+    mcp_public: bool,
+    error_rate_pct: f64,
+    room_utilization_pct: f64,
+    empty_rooms: usize,
+}
+
+pub async fn admin_system(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if let Err(resp) = require_admin(&state, &headers).await {
+        return resp;
+    }
+    let room_arcs: Vec<Arc<RwLock<crate::RoomState>>> = {
+        let guard = state.rooms.read().await;
+        guard.values().cloned().collect()
+    };
+    let rooms_total = room_arcs.len();
+    let mut empty_rooms = 0usize;
+    for arc in room_arcs {
+        if arc.read().await.clients.is_empty() {
+            empty_rooms += 1;
+        }
+    }
+    let http_total = state.http_requests_total.load(Ordering::Relaxed);
+    let http_5xx = state.http_errors_5xx.load(Ordering::Relaxed);
+    let error_rate_pct = if http_total > 0 {
+        (http_5xx as f64 / http_total as f64) * 100.0
+    } else {
+        0.0
+    };
+    let room_utilization_pct = (rooms_total as f64 / MAX_ROOMS.max(1) as f64) * 100.0;
+    let body = AdminSystemResponse {
+        oauth_configured: state.auth.oauth.is_some(),
+        admin_emails_count: state.admin_emails.len(),
+        config_persistent: state.admin_config.is_persistent(),
+        config_path: state.admin_config.store_path_display(),
+        audit_entries: state.admin_config.audit_count().await,
+        mcp_public: true,
+        error_rate_pct,
+        room_utilization_pct,
+        empty_rooms,
+    };
+    json_no_store(StatusCode::OK, body)
+}
+
+#[derive(Serialize)]
+struct AdminAuditResponse {
+    entries: Vec<AdminAuditEntry>,
+}
+
+pub async fn admin_audit(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if let Err(resp) = require_admin(&state, &headers).await {
+        return resp;
+    }
+    let entries = state.admin_config.recent_audit(120).await;
+    json_no_store(StatusCode::OK, AdminAuditResponse { entries })
 }
 
 #[derive(Serialize)]
@@ -619,6 +966,8 @@ const CATALOG_HIT_ANIMATIONS: &[CatalogItem] = &[
 const CATALOG_SHAPES: &[&str] = &[
     "RoundedRect",
     "Rectangle",
+    "ReactFlowCard",
+    "SketchPad",
     "Diamond",
     "Ellipse",
     "Cylinder",
@@ -665,6 +1014,15 @@ const CATALOG_SAMPLE_SYMBOLS: &[SampleSymbolItem] = &[
     SampleSymbolItem { id: "infra.postgres", label: "PostgreSQL", category: "InfraDevOps" },
     SampleSymbolItem { id: "infra.redis", label: "Redis Cache", category: "InfraDevOps" },
     SampleSymbolItem { id: "infra.kafka", label: "Apache Kafka", category: "InfraDevOps" },
+    SampleSymbolItem { id: "infra.zookeeper", label: "ZooKeeper", category: "InfraDevOps" },
+    SampleSymbolItem { id: "infra.confluent", label: "Confluent", category: "InfraDevOps" },
+    SampleSymbolItem { id: "infra.openshift", label: "OpenShift", category: "InfraDevOps" },
+    SampleSymbolItem { id: "infra.otel", label: "OpenTelemetry", category: "InfraDevOps" },
+    SampleSymbolItem { id: "infra.istio", label: "Istio Mesh", category: "InfraDevOps" },
+    SampleSymbolItem { id: "infra.keycloak", label: "Keycloak IdP", category: "InfraDevOps" },
+    SampleSymbolItem { id: "infra.spark", label: "Apache Spark", category: "InfraDevOps" },
+    SampleSymbolItem { id: "infra.snowflake", label: "Snowflake", category: "InfraDevOps" },
+    SampleSymbolItem { id: "wireframe.sketch_pad", label: "Sketch Pad", category: "Wireframes" },
     SampleSymbolItem { id: "tool.github", label: "GitHub", category: "InfraDevOps" },
     SampleSymbolItem { id: "tool.slack", label: "Slack", category: "Standard" },
     SampleSymbolItem { id: "tool.jira", label: "Jira", category: "Standard" },
@@ -732,6 +1090,21 @@ pub async fn admin_update_config(
         "info",
         format!("Admin {} updated app config", admin_sess.user.email),
     );
+    state
+        .admin_config
+        .record_audit(
+            &admin_sess.user.email,
+            "update_config",
+            "app_config",
+            format!(
+                "disabled_cats={}, disabled_syms={}, global_syms={}, groups={}",
+                cfg.disabled_categories.len(),
+                cfg.disabled_symbols.len(),
+                cfg.global_symbols.len(),
+                cfg.symbol_groups.len()
+            ),
+        )
+        .await;
     json_no_store(
         StatusCode::OK,
         serde_json::json!({ "ok": true, "config": cfg }),

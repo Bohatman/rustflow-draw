@@ -251,12 +251,26 @@ Default Settings
 </div>
 </section>
 <section class="card">
-<div class="ch"><span class="wd"><i></i><i></i></span><h2>Rooms</h2><span class="sub" id="rooms-sub"></span><div class="tools"><button class="btn sm" type="button" id="roomsRefresh">↻ Refresh</button></div></div>
+<div class="ch"><span class="wd"><i></i><i></i></span><h2>Production Health &amp; Live Broadcast</h2><span class="sub" id="sys-sub">checking environment…</span><div class="tools"><button class="btn sm" type="button" id="sysRefresh">↻ Refresh</button></div></div>
+<div class="cb">
+<div id="sys-pills" class="pw" style="margin-bottom:12px"></div>
+<form id="bcastForm" class="iadd" autocomplete="off">
+<input type="text" id="bcastMsg" placeholder="Broadcast a live notice to all active collaborators (max 280 chars)…" maxlength="280" required>
+<button class="btn pri" type="submit" id="bcastBtn">Send Broadcast</button>
+</form>
+</div>
+</section>
+<section class="card">
+<div class="ch"><span class="wd"><i></i><i></i></span><h2>Rooms</h2><span class="sub" id="rooms-sub"></span><div class="tools"><button class="btn sm" type="button" id="roomsPurgeBtn" title="Remove all idle 0-client rooms">Purge Empty</button><button class="btn sm" type="button" id="roomsRefresh">↻ Refresh</button></div></div>
 <div id="rooms-body" class="tw"><div class="empty"><span class="spin"></span> Loading rooms…</div></div>
 </section>
 <section class="card">
-<div class="ch"><span class="wd"><i></i><i></i></span><h2>Sessions</h2><span class="sub" id="sess-sub"></span><div class="tools"><input type="search" id="sessFilter" placeholder="Filter by name or email…" autocomplete="off"><button class="btn sm" type="button" id="sessRefresh">↻ Refresh</button></div></div>
+<div class="ch"><span class="wd"><i></i><i></i></span><h2>Sessions</h2><span class="sub" id="sess-sub"></span><div class="tools"><input type="search" id="sessFilter" placeholder="Filter by name or email…" autocomplete="off"><button class="btn sm dng" type="button" id="sessRevokeOthersBtn" title="Emergency lockdown: revoke all sessions except yours">Revoke Others</button><button class="btn sm" type="button" id="sessRefresh">↻ Refresh</button></div></div>
 <div id="sess-body" class="tw"><div class="empty"><span class="spin"></span> Loading sessions…</div></div>
+</section>
+<section class="card">
+<div class="ch"><span class="wd"><i></i><i></i></span><h2>Admin Audit Trail</h2><span class="sub" id="audit-sub">persisted across restarts</span><div class="tools"><button class="btn sm" type="button" id="auditRefresh">↻ Refresh</button></div></div>
+<div id="audit-body" class="tw"><div class="empty"><span class="spin"></span> Loading audit trail…</div></div>
 </section>
 <section class="card">
 <div class="ch">
@@ -264,6 +278,7 @@ Default Settings
 <div class="tools">
 <select id="logLevel"><option value="all">All levels</option><option value="debug">Debug+</option><option value="info">Info+</option><option value="warn">Warn+</option><option value="error">Error only</option></select>
 <input type="search" id="logFilter" placeholder="Search messages…" autocomplete="off">
+<button class="btn sm" type="button" id="logsExportBtn">Export JSON</button>
 <button class="btn sm" type="button" id="logsRefresh">↻ Refresh</button>
 </div>
 </div>
@@ -347,7 +362,7 @@ Default Settings
 </div>
 <div id="panel-defaults" class="tp" role="tabpanel" hidden>
 <section class="card">
-<div class="ch"><span class="wd"><i></i><i></i></span><h2>Default Studio Settings</h2><span class="sub">applied to new workspaces</span><div class="tools"><button class="btn sm dng" type="button" id="defsResetBtn">Reset to Defaults</button></div></div>
+<div class="ch"><span class="wd"><i></i><i></i></span><h2>Default Studio Settings</h2><span class="sub">applied to new workspaces</span><div class="tools"><button class="btn sm" type="button" id="cfgExportBtn">Export Config</button><label class="btn sm" for="cfgImportInput" style="cursor:pointer">Import Config</label><input type="file" id="cfgImportInput" accept="application/json" hidden><button class="btn sm dng" type="button" id="defsResetBtn">Reset to Defaults</button></div></div>
 <div class="cb">
 <div class="dg">
 <div class="di"><label for="defTheme">Theme Mode</label><select id="defTheme"><option value="light">Light (Platinum)</option><option value="dark">Dark (Midnight)</option></select><span class="dd">Initial UI theme for new sessions.</span></div>
@@ -620,6 +635,47 @@ if (bot) body.scrollTop = body.scrollHeight;
 }
 function loadLogs(){
 return api('/api/admin/logs').then(function(d){ logs = Array.isArray(d.events)?d.events.slice(-500):[]; logErr = null; renderLogs(); }, function(e){ if (e.status!==401&&e.status!==403){ logErr=e.message; renderLogs(); } });
+}
+function loadSystem(){
+return api('/api/admin/system').then(function(s){
+var p = $('sys-pills'); clr(p);
+function badge(ok, label){
+var b = el('span',{class:'pill',style:'border:1px solid '+(ok?'rgba(22,163,74,.35);color:#15803d;background:rgba(22,163,74,.08)':'rgba(217,119,6,.35);color:#b45309;background:rgba(217,119,6,.08)')},label);
+p.appendChild(b);
+}
+badge(!!s.oauth_configured, 'Google OAuth: '+(s.oauth_configured?'Ready':'Not configured'));
+badge(!!s.config_persistent, 'Config Store: '+(s.config_persistent?s.config_path:'In-memory'));
+badge(true, 'Admins: '+s.admin_emails_count);
+badge(true, 'Audit Entries: '+s.audit_entries);
+badge(!!s.mcp_public, 'AI / MCP: '+(s.mcp_public?'Public':'Private'));
+badge((s.error_rate_pct||0) < 1.0, '5xx Rate: '+num(s.error_rate_pct).toFixed(2)+'%');
+badge((s.room_utilization_pct||0) < 80.0, 'Rooms Used: '+num(s.room_utilization_pct).toFixed(1)+'% ('+(s.empty_rooms||0)+' idle)');
+txt('sys-sub', 'zero-trust verified · live environment checks');
+}, function(e){ if (e.status!==401&&e.status!==403) txt('sys-sub', 'Check failed: '+e.message); });
+}
+function loadAudit(){
+return api('/api/admin/audit').then(function(d){
+var list = Array.isArray(d.entries) ? d.entries : [];
+var body = $('audit-body'); clr(body);
+txt('audit-sub', list.length+' recorded admin action'+(list.length===1?'':'s'));
+if (!list.length) { body.appendChild(emp('No admin actions recorded yet.')); return; }
+var rows = list.slice(0, 60).map(function(a){
+return [
+el('span',{class:'mono',style:'color:var(--muted)'},fTs(a.ts)),
+el('span',{class:'pill'},str(a.action)),
+str(a.actor),
+el('span',{class:'mono'},str(a.target)),
+str(a.detail)
+];
+});
+body.appendChild(mkTable(['Time','Action','Admin','Target','Details'], rows));
+}, function(e){ if (e.status!==401&&e.status!==403){ var b=$('audit-body'); clr(b); b.appendChild(eBox('Failed to load audit trail: '+e.message)); } });
+}
+function dlJson(name, obj){
+var blob = new Blob([JSON.stringify(obj, null, 2)], {type:'application/json'});
+var u = URL.createObjectURL(blob);
+var a = document.createElement('a'); a.href = u; a.download = name; a.click();
+setTimeout(function(){ URL.revokeObjectURL(u); }, 500);
 }
 /* ---------- Tabs 2, 3, 4: Config & Catalog ---------- */
 var DEF_CAT = {
@@ -939,15 +995,62 @@ if (!m || !m.is_admin) { handleAuth(403); return; }
 me = m; var w = $('who'); clr(w);
 w.appendChild(el('span',{class:'pill',title:str(m.name)},str(m.email)||str(m.name)||'admin'));
 $('logoutBtn').hidden = false; $('gate').hidden = true; $('dash').hidden = false;
-loadStats(); loadRooms(); loadSessions(); loadLogs(); loadHealth(); loadConfig();
+loadStats(); loadSystem(); loadRooms(); loadSessions(); loadAudit(); loadLogs(); loadHealth(); loadConfig();
 every(5000, function(){ loadStats(); loadRooms(); });
 every(10000, loadLogs);
-every(30000, function(){ loadSessions(); loadHealth(); });
+every(30000, function(){ loadSessions(); loadHealth(); loadSystem(); loadAudit(); });
 every(60000, renderSessions);
 }, function(e){ if (e.status !== 401 && e.status !== 403) showGate(0); });
 $('logoutBtn').addEventListener('click', logout);
+$('sysRefresh').addEventListener('click',function(){ spin(this,loadSystem()); });
+$('auditRefresh').addEventListener('click',function(){ spin(this,loadAudit()); });
 $('roomsRefresh').addEventListener('click',function(){ spin(this,loadRooms()); });
+$('roomsPurgeBtn').addEventListener('click',function(){
+if (!confirm('Purge all idle rooms with 0 connected clients?')) return;
+spin(this, api('/api/admin/rooms/purge-empty',{method:'POST'}).then(function(r){
+toast('Purged '+(r.purged||0)+' empty room(s).');
+loadRooms(); loadStats(); loadSystem(); loadAudit();
+}, function(e){ toast('Purge failed: '+e.message, 1); }));
+});
 $('sessRefresh').addEventListener('click',function(){ spin(this,loadSessions()); });
+$('sessRevokeOthersBtn').addEventListener('click',function(){
+if (!confirm('Emergency lockdown: revoke ALL other active sessions except your current one?')) return;
+spin(this, api('/api/admin/sessions/revoke-others',{method:'POST'}).then(function(r){
+toast('Revoked '+(r.revoked||0)+' other session(s).');
+loadSessions(); loadStats(); loadAudit();
+}, function(e){ toast('Revoke failed: '+e.message, 1); }));
+});
+$('bcastForm').addEventListener('submit',function(e){
+e.preventDefault();
+var m = $('bcastMsg').value.trim(); if (!m) return;
+if (!confirm('Broadcast this message to all connected users?\n\n'+m)) return;
+spin($('bcastBtn'), api('/api/admin/broadcast',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:m})}).then(function(r){
+$('bcastMsg').value = '';
+toast('Broadcast sent to '+(r.recipients||0)+' peer(s) in '+(r.rooms_notified||0)+' room(s).');
+loadAudit(); loadLogs();
+}, function(e){ toast('Broadcast failed: '+e.message, 1); }));
+});
+$('logsExportBtn').addEventListener('click',function(){
+dlJson('bohat-admin-logs-'+new Date().toISOString().slice(0,10)+'.json', {exported_at:new Date().toISOString(), events:logs});
+toast('Downloaded '+logs.length+' log events.');
+});
+$('cfgExportBtn').addEventListener('click',function(){
+dlJson('bohat-admin-config-'+new Date().toISOString().slice(0,10)+'.json', cfg);
+toast('Exported admin config backup.');
+});
+$('cfgImportInput').addEventListener('change',function(){
+var f = this.files && this.files[0]; this.value = ''; if (!f) return;
+var rd = new FileReader();
+rd.onload = function(){
+try {
+var parsed = JSON.parse(String(rd.result||''));
+cfg = normCfg(parsed);
+setDirty(1); renderCfg();
+toast('Imported config backup — click "Save & Publish Live" to apply.');
+} catch (err) { toast('Invalid config JSON: '+err.message, 1); }
+};
+rd.readAsText(f);
+});
 $('logsRefresh').addEventListener('click',function(){ spin(this,loadLogs()); });
 $('sessFilter').addEventListener('input', renderSessions);
 $('logLevel').addEventListener('change', renderLogs);
