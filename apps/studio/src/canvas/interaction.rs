@@ -2014,7 +2014,7 @@ pub(super) fn handle_canvas_input(
             } else if let Some((nid, pid)) = hit_test_port(app, canvas_rect, pos) {
                 app.connecting_from = Some((nid, pid));
                 app.tap_connecting = true;
-                app.set_status("Tap a target symbol or port to connect (Esc to cancel)");
+                app.toast = None;
                 return;
             }
 

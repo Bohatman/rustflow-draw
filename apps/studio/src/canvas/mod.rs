@@ -518,20 +518,82 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         }
     }
 
-    if let Some((msg, until)) = app.toast.clone() {
+    // Subtle, touch-appropriate floating Connection Mode pill with inline Cancel button
+    let show_connect_pill = app.tap_connecting && app.connecting_from.is_some();
+    if show_connect_pill {
+        let mut cancel_connect = false;
+        let pill_y = canvas_rect.min.y + 10.0;
+        egui::Area::new(egui::Id::new("tap_connect_floating_pill"))
+            .order(egui::Order::Foreground)
+            .anchor(
+                egui::Align2::CENTER_TOP,
+                Vec2::new(
+                    canvas_rect.center().x - ui.ctx().screen_rect().center().x,
+                    pill_y - ui.ctx().screen_rect().min.y,
+                ),
+            )
+            .show(ui.ctx(), |ui| {
+                egui::Frame::new()
+                    .fill(Color32::from_rgba_unmultiplied(30, 41, 59, 206))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(148, 163, 184, 95)))
+                    .corner_radius(egui::CornerRadius::same(16))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 2],
+                        blur: 8,
+                        spread: 0,
+                        color: Color32::from_black_alpha(38),
+                    })
+                    .inner_margin(egui::Margin::symmetric(10, 4))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            ui.label(
+                                egui::RichText::new("Tap target to connect")
+                                    .size(11.0)
+                                    .color(Color32::from_rgb(241, 245, 249)),
+                            );
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        egui::RichText::new("Cancel")
+                                            .size(10.5)
+                                            .strong()
+                                            .color(Color32::from_rgb(254, 226, 226)),
+                                    )
+                                    .fill(Color32::from_rgba_unmultiplied(239, 68, 68, 140))
+                                    .corner_radius(10.0),
+                                )
+                                .clicked()
+                            {
+                                cancel_connect = true;
+                            }
+                        });
+                    });
+            });
+        if cancel_connect {
+            app.connecting_from = None;
+            app.tap_connecting = false;
+        }
+    } else if let Some((msg, until)) = app.toast.clone() {
         if now_sec <= until {
-            let w = (msg.len() as f32 * 6.8 + 24.0).min(canvas_rect.width() - 32.0);
+            let w = (msg.len() as f32 * 6.2 + 24.0).min(canvas_rect.width() - 32.0);
             let trect = EguiRect::from_center_size(
-                Pos2::new(canvas_rect.center().x, canvas_rect.min.y + 22.0),
+                Pos2::new(canvas_rect.center().x, canvas_rect.min.y + 20.0),
                 Vec2::new(w, 24.0),
             );
-            painter.rect_filled(trect, 3.0, Color32::from_rgb(0, 0, 128));
+            painter.rect_filled(trect, 12.0, Color32::from_rgba_unmultiplied(30, 41, 59, 206));
+            painter.rect_stroke(
+                trect,
+                12.0,
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(148, 163, 184, 85)),
+                egui::StrokeKind::Inside,
+            );
             painter.text(
                 trect.center(),
                 Align2::CENTER_CENTER,
                 msg,
-                FontId::proportional(11.5),
-                Color32::WHITE,
+                FontId::proportional(11.0),
+                Color32::from_rgb(241, 245, 249),
             );
             ui.ctx().request_repaint();
         } else {

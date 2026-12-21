@@ -3560,20 +3560,16 @@ impl eframe::App for BohatDrawApp {
             .frame(
                 egui::Frame::new()
                     .fill(desktop_bg_color(self.theme_mode))
-                    .inner_margin(Margin::same(if is_phone { 2 } else { 4 })),
+                    .inner_margin(Margin::same(if is_phone { 0 } else { 4 })),
             )
             .show(ctx, |ui| {
                 platinum_window_frame(self.theme_mode).show(ui, |ui| {
                     ui.vertical(|ui| {
-                        if !self.presenting {
-                            let canvas_title = if is_phone {
-                                "Bohat Draw"
-                            } else {
-                                match self.theme_mode {
-                                    ThemeMode::Light => "Bohat Draw Canvas — Platinum 90s",
-                                    ThemeMode::Dark => "Bohat Draw Canvas — Classic Dark",
-                                    ThemeMode::HighContrast => "Bohat Draw Canvas — High Contrast",
-                                }
+                        if !self.presenting && !is_phone {
+                            let canvas_title = match self.theme_mode {
+                                ThemeMode::Light => "Bohat Draw Canvas — Platinum 90s",
+                                ThemeMode::Dark => "Bohat Draw Canvas — Classic Dark",
+                                ThemeMode::HighContrast => "Bohat Draw Canvas — High Contrast",
                             };
                             let _ = draw_platinum_titlebar(ui, self.theme_mode, canvas_title, None);
                         }

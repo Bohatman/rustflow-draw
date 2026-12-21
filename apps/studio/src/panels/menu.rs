@@ -1109,25 +1109,43 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
 }
 
 fn render_draft_recovery_banner(app: &mut BohatDrawApp, ctx: &egui::Context) {
+    let is_phone = ctx.screen_rect().width() <= 640.0;
     egui::TopBottomPanel::top("draft_recovery_banner")
-            .frame(
-                Frame::new()
-                    .fill(Color32::from_rgb(254, 249, 195))
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(234, 179, 8)))
-                    .inner_margin(Margin::symmetric(12, 5)),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Recovered an unsaved local draft from your last session.")
-                            .size(11.5)
-                            .strong()
-                            .color(Color32::from_rgb(113, 63, 18)),
-                    );
+        .frame(
+            Frame::new()
+                .fill(Color32::from_rgb(254, 249, 195))
+                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(234, 179, 8)))
+                .inner_margin(Margin::symmetric(if is_phone { 6 } else { 12 }, if is_phone { 2 } else { 4 })),
+        )
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let msg = if is_phone {
+                    "Unsaved draft found"
+                } else {
+                    "Recovered an unsaved local draft from your last session."
+                };
+                ui.label(
+                    RichText::new(msg)
+                        .size(if is_phone { 11.0 } else { 11.5 })
+                        .strong()
+                        .color(Color32::from_rgb(113, 63, 18)),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    if ui
+                        .small_button(if is_phone { "X" } else { "Dismiss" })
+                        .on_hover_text("Dismiss recovered draft")
+                        .clicked()
+                    {
+                        app.dismiss_recovered_draft();
+                    }
                     if ui
                         .add(
                             egui::Button::new(
-                                RichText::new("Restore Draft").size(11.0).color(Color32::WHITE),
+                                RichText::new(if is_phone { "Restore" } else { "Restore Draft" })
+                                    .size(10.5)
+                                    .color(Color32::WHITE),
                             )
                             .fill(Color32::from_rgb(37, 99, 235)),
                         )
@@ -1135,11 +1153,9 @@ fn render_draft_recovery_banner(app: &mut BohatDrawApp, ctx: &egui::Context) {
                     {
                         app.restore_recovered_draft();
                     }
-                    if ui.small_button("Dismiss").clicked() {
-                        app.dismiss_recovered_draft();
-                    }
                 });
             });
+        });
 }
 
 /// Compact, zero-horizontal-scroll smartphone top bar + thumb-friendly bottom dock.
@@ -1162,7 +1178,7 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
             Frame::new()
                 .fill(bar_bg)
                 .stroke(Stroke::new(1.0_f32, bar_border))
-                .inner_margin(Margin::symmetric(6, 4)),
+                .inner_margin(Margin::symmetric(5, 2)),
         )
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
