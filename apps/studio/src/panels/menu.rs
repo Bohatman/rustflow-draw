@@ -1188,193 +1188,289 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                     v.widgets.open.weak_bg_fill = menu_hover;
                     v.widgets.open.bg_stroke = menu_border;
                     v.widgets.open.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE);
-                    ui.menu_button(
+                    let drill_id = egui::Id::new("mobile_menu_drill_page");
+                    let menu_resp = ui.menu_button(
                         RichText::new("  Menu  ").strong().size(12.0).color(Color32::WHITE),
                         |ui| {
                             *ui.visuals_mut() = ctx.style().visuals.clone();
-                            ui.set_min_width(185.0);
-                    ui.menu_button("File", |ui| {
-                        if ui.button("New Empty Space").clicked() {
-                            app.new_blank_diagram();
-                            ui.close_menu();
-                        }
-                        if ui.button("Templates / Welcome...").clicked() {
-                            app.show_welcome = true;
-                            ui.close_menu();
-                        }
-                        if ui.button("Open Local (.json / .drawio)...").clicked() {
-                            app.open_file(ctx);
-                            ui.close_menu();
-                        }
-                        if ui.button("Import / Export Mermaid...").clicked() {
-                            app.open_mermaid_modal();
-                            ui.close_menu();
-                        }
-                        ui.separator();
-                        if ui.button("Save Local (.json)").clicked() {
-                            app.export_json_file();
-                            ui.close_menu();
-                        }
-                        ui.checkbox(&mut app.export_transparent, "Transparent Export BG");
-                        if ui.button("Export PNG").clicked() {
-                            app.export_png_file();
-                            ui.close_menu();
-                        }
-                        if ui.button("Export Animated GIF").clicked() {
-                            app.export_gif_file();
-                            ui.close_menu();
-                        }
-                        if ui.button("Export SVG").clicked() {
-                            app.export_svg_file();
-                            ui.close_menu();
-                        }
-                        ui.separator();
-                        if ui.button("Google Drive...").clicked() {
-                            if app.inventory.user.is_some() {
-                                app.inventory.show_modal = true;
-                                let fid = app.inventory.current_folder_id();
-                                app.inventory.fetch_folder(fid, ctx.clone());
-                            } else {
-                                app.inventory.start_google_login(ctx.clone());
-                            }
-                            ui.close_menu();
-                        }
-                    });
-                    ui.menu_button("Edit", |ui| {
-                        if ui.button("Copy").clicked() {
-                            app.copy_selection(ctx);
-                            ui.close_menu();
-                        }
-                        if ui.button("Paste").clicked() {
-                            app.paste_clipboard();
-                            ui.close_menu();
-                        }
-                        if ui.button("Duplicate").clicked() {
-                            app.duplicate_selection();
-                            ui.close_menu();
-                        }
-                        if ui.button("Select All").clicked() {
-                            app.select_all();
-                            ui.close_menu();
-                        }
-                        ui.separator();
-                        if ui.button("Delete Selected").clicked() {
-                            app.delete_selection();
-                            ui.close_menu();
-                        }
-                    });
-                    ui.menu_button("View & Grid", |ui| {
-                        if ui.button("Fit View").clicked() {
-                            app.fit_view();
-                            ui.close_menu();
-                        }
-                        if ui.button("Zoom In").clicked() {
-                            app.zoom_step(1.2);
-                            ui.close_menu();
-                        }
-                        if ui.button("Zoom Out").clicked() {
-                            app.zoom_step(0.82);
-                            ui.close_menu();
-                        }
-                        ui.separator();
-                        for (lbl, st) in [
-                            ("Dot Grid", CanvasBgStyle::Dots),
-                            ("Line Grid", CanvasBgStyle::Grid),
-                            ("Isometric Grid", CanvasBgStyle::Isometric),
-                            ("Solid Background", CanvasBgStyle::None),
-                        ] {
-                            if ui.selectable_value(&mut app.bg_style, st, lbl).changed() {
-                                app.show_grid = !matches!(st, CanvasBgStyle::None);
-                                ui.close_menu();
-                            }
-                        }
-                        ui.separator();
-                        if ui.button("Auto-Layout (Hierarchical)").clicked() {
-                            app.push_undo();
-                            app.bridge.trigger_auto_layout(LayoutAlgorithm::Hierarchical, 0.35);
-                            app.broadcast_scene_snapshot();
-                            ui.close_menu();
-                        }
-                        if ui.button(if dark { "Light Theme" } else { "Dark Theme" }).clicked() {
-                            app.theme_mode = if dark { ThemeMode::Light } else { ThemeMode::Dark };
-                            ui.close_menu();
-                        }
-                    });
-                    ui.menu_button("Pages", |ui| {
-                        let active_id = app.bridge.document.active_page_id();
-                        let pages: Vec<(u64, String)> = app
-                            .bridge
-                            .document
-                            .pages()
-                            .iter()
-                            .map(|p| (p.id, p.name.clone()))
-                            .collect();
-                        for (pid, pname) in pages {
-                            if ui.selectable_label(pid == active_id, &pname).clicked() {
-                                app.bridge.switch_page(pid);
-                                ui.close_menu();
-                            }
-                        }
-                        ui.separator();
-                        if ui.button("+ Add Page").clicked() {
-                            let idx = app.bridge.document.pages().len() + 1;
-                            let new_id = app.bridge.add_page(format!("Page {idx}"));
-                            app.bridge.switch_page(new_id);
-                            ui.close_menu();
-                        }
-                    });
-                    ui.separator();
-                    if ui.button("Add Image...").clicked() {
-                        app.trigger_image_upload(None, ctx);
-                        ui.close_menu();
-                    }
-                    if ui.button("Symbol Studio...").clicked() {
-                        app.show_symbol_studio = true;
-                        ui.close_menu();
-                    }
-                    if ui.button("Copy Share Link").clicked() {
-                        let room = if app.collab.connected {
-                            app.collab.room_id.clone()
-                        } else {
-                            let current = app.collab_room_input.trim().to_string();
-                            let unique = if current.is_empty() || current == "lobby" {
-                                crate::platform::generate_unique_room_id()
-                            } else {
-                                current
+                            let screen = ctx.screen_rect();
+                            let menu_w = (screen.width() - 28.0).clamp(210.0, 272.0);
+                            let max_h = (screen.height() - 110.0).clamp(220.0, 480.0);
+                            ui.set_min_width(menu_w);
+                            ui.set_max_width(menu_w);
+                            let mut page = ui.data(|d| d.get_temp::<u8>(drill_id).unwrap_or(0));
+                            let mut close_now = false;
+
+                            let nav_row = |ui: &mut egui::Ui, label: &str| -> bool {
+                                ui.add_sized(
+                                    [menu_w - 8.0, 30.0],
+                                    egui::Button::new(
+                                        RichText::new(format!("{label}  >")).size(12.5).strong(),
+                                    ),
+                                )
+                                .clicked()
                             };
-                            app.collab_room_input = unique.clone();
-                            app.collab_ws_url = crate::platform::default_ws_url(&unique);
-                            app.collab.connect(&app.collab_ws_url, &unique, ctx.clone());
-                            unique
-                        };
-                        let share_url = crate::platform::share_room_url(&room);
-                        ctx.copy_text(share_url.clone());
-                        app.set_status(format!("Copied link: {share_url}"));
-                        ui.close_menu();
+                            let action_row = |ui: &mut egui::Ui, label: &str| -> bool {
+                                ui.add_sized(
+                                    [menu_w - 8.0, 28.0],
+                                    egui::Button::new(RichText::new(label).size(12.0)),
+                                )
+                                .clicked()
+                            };
+
+                            if page != 0 {
+                                let title = match page {
+                                    1 => "File",
+                                    2 => "Edit",
+                                    3 => "View & Grid",
+                                    4 => "Pages",
+                                    _ => "Menu",
+                                };
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .add_sized(
+                                            [72.0, 28.0],
+                                            egui::Button::new(
+                                                RichText::new("< Back")
+                                                    .size(11.5)
+                                                    .strong()
+                                                    .color(Color32::from_rgb(37, 99, 235)),
+                                            ),
+                                        )
+                                        .clicked()
+                                    {
+                                        page = 0;
+                                    }
+                                    ui.add_space(6.0);
+                                    ui.label(RichText::new(title).size(13.0).strong());
+                                });
+                                ui.separator();
+                            }
+
+                            egui::ScrollArea::vertical()
+                                .max_height(max_h)
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| {
+                                    ui.spacing_mut().item_spacing.y = 4.0;
+                                    match page {
+                                        0 => {
+                                            if nav_row(ui, "File") {
+                                                page = 1;
+                                            }
+                                            if nav_row(ui, "Edit") {
+                                                page = 2;
+                                            }
+                                            if nav_row(ui, "View & Grid") {
+                                                page = 3;
+                                            }
+                                            if nav_row(ui, "Pages") {
+                                                page = 4;
+                                            }
+                                            ui.separator();
+                                            if action_row(ui, "Add Image...") {
+                                                app.trigger_image_upload(None, ctx);
+                                                close_now = true;
+                                            }
+                                            if action_row(ui, "Symbol Studio...") {
+                                                app.show_symbol_studio = true;
+                                                close_now = true;
+                                            }
+                                            if action_row(ui, "Copy Share Link") {
+                                                let room = if app.collab.connected {
+                                                    app.collab.room_id.clone()
+                                                } else {
+                                                    let current = app.collab_room_input.trim().to_string();
+                                                    let unique = if current.is_empty() || current == "lobby" {
+                                                        crate::platform::generate_unique_room_id()
+                                                    } else {
+                                                        current
+                                                    };
+                                                    app.collab_room_input = unique.clone();
+                                                    app.collab_ws_url = crate::platform::default_ws_url(&unique);
+                                                    app.collab.connect(&app.collab_ws_url, &unique, ctx.clone());
+                                                    unique
+                                                };
+                                                let share_url = crate::platform::share_room_url(&room);
+                                                ctx.copy_text(share_url.clone());
+                                                app.set_status(format!("Copied link: {share_url}"));
+                                                close_now = true;
+                                            }
+                                            if action_row(ui, "Command Search...") {
+                                                app.show_cmd_palette = true;
+                                                close_now = true;
+                                            }
+                                            if action_row(ui, "Shortcuts & Help") {
+                                                app.show_shortcuts = true;
+                                                close_now = true;
+                                            }
+                                            if app.inventory.is_admin {
+                                                ui.separator();
+                                                if ui
+                                                    .add_sized(
+                                                        [menu_w - 8.0, 28.0],
+                                                        egui::Button::new(
+                                                            RichText::new("Admin Dashboard")
+                                                                .strong()
+                                                                .color(Color32::from_rgb(79, 70, 229)),
+                                                        ),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    app.inventory.open_admin_dashboard();
+                                                    close_now = true;
+                                                }
+                                            }
+                                        }
+                                        1 => {
+                                            if action_row(ui, "New Empty Space") {
+                                                app.new_blank_diagram();
+                                                close_now = true;
+                                            }
+                                            if action_row(ui, "Templates / Welcome...") {
+                                                app.show_welcome = true;
+                                                close_now = true;
+                                            }
+                                            if action_row(ui, "Open Local (.json / .drawio)...") {
+                                                app.open_file(ctx);
+                                                close_now = true;
+                                            }
+                                            if action_row(ui, "Import / Export Mermaid...") {
+                                                app.open_mermaid_modal();
+                                                close_now = true;
+                                            }
+                                            ui.separator();
+                                            if action_row(ui, "Save Local (.json)") {
+                                                app.export_json_file();
+                                                close_now = true;
+                                            }
+                                            ui.checkbox(&mut app.export_transparent, "Transparent Export BG");
+                                            if action_row(ui, "Export PNG") {
+                                                app.export_png_file();
+                                                close_now = true;
+                                            }
+                                            if action_row(ui, "Export Animated GIF") {
+                                                app.export_gif_file();
+                                                close_now = true;
+                                            }
+                                            if action_row(ui, "Export SVG") {
+                                                app.export_svg_file();
+                                                close_now = true;
+                                            }
+                                            ui.separator();
+                                            if action_row(ui, "Google Drive...") {
+                                                if app.inventory.user.is_some() {
+                                                    app.inventory.show_modal = true;
+                                                    let fid = app.inventory.current_folder_id();
+                                                    app.inventory.fetch_folder(fid, ctx.clone());
+                                                } else {
+                                                    app.inventory.start_google_login(ctx.clone());
+                                                }
+                                                close_now = true;
+                                            }
+                                        }
+                                        2 => {
+                                            if action_row(ui, "Copy") {
+                                                app.copy_selection(ctx);
+                                                close_now = true;
+                                            }
+                                            if action_row(ui, "Paste") {
+                                                app.paste_clipboard();
+                                                close_now = true;
+                                            }
+                                            if action_row(ui, "Duplicate") {
+                                                app.duplicate_selection();
+                                                close_now = true;
+                                            }
+                                            if action_row(ui, "Select All") {
+                                                app.select_all();
+                                                close_now = true;
+                                            }
+                                            ui.separator();
+                                            if action_row(ui, "Delete Selected") {
+                                                app.delete_selection();
+                                                close_now = true;
+                                            }
+                                        }
+                                        3 => {
+                                            if action_row(ui, "Fit View") {
+                                                app.fit_view();
+                                                close_now = true;
+                                            }
+                                            if action_row(ui, "Zoom In") {
+                                                app.zoom_step(1.2);
+                                                close_now = true;
+                                            }
+                                            if action_row(ui, "Zoom Out") {
+                                                app.zoom_step(0.82);
+                                                close_now = true;
+                                            }
+                                            ui.separator();
+                                            for (lbl, st) in [
+                                                ("Dot Grid", CanvasBgStyle::Dots),
+                                                ("Line Grid", CanvasBgStyle::Grid),
+                                                ("Isometric Grid", CanvasBgStyle::Isometric),
+                                                ("Solid Background", CanvasBgStyle::None),
+                                            ] {
+                                                if ui.selectable_value(&mut app.bg_style, st, lbl).changed() {
+                                                    app.show_grid = !matches!(st, CanvasBgStyle::None);
+                                                    close_now = true;
+                                                }
+                                            }
+                                            ui.separator();
+                                            if action_row(ui, "Auto-Layout (Hierarchical)") {
+                                                app.push_undo();
+                                                app.bridge.trigger_auto_layout(LayoutAlgorithm::Hierarchical, 0.35);
+                                                app.broadcast_scene_snapshot();
+                                                close_now = true;
+                                            }
+                                            if action_row(ui, if dark { "Light Theme" } else { "Dark Theme" }) {
+                                                app.theme_mode = if dark { ThemeMode::Light } else { ThemeMode::Dark };
+                                                close_now = true;
+                                            }
+                                        }
+                                        _ => {
+                                            let active_id = app.bridge.document.active_page_id();
+                                            let pages: Vec<(u64, String)> = app
+                                                .bridge
+                                                .document
+                                                .pages()
+                                                .iter()
+                                                .map(|p| (p.id, p.name.clone()))
+                                                .collect();
+                                            for (pid, pname) in pages {
+                                                if ui
+                                                    .add_sized(
+                                                        [menu_w - 8.0, 28.0],
+                                                        egui::Button::new(&pname).selected(pid == active_id),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    app.bridge.switch_page(pid);
+                                                    close_now = true;
+                                                }
+                                            }
+                                            ui.separator();
+                                            if action_row(ui, "+ Add Page") {
+                                                let idx = app.bridge.document.pages().len() + 1;
+                                                let new_id = app.bridge.add_page(format!("Page {idx}"));
+                                                app.bridge.switch_page(new_id);
+                                                close_now = true;
+                                            }
+                                        }
+                                    }
+                                });
+
+                            if close_now {
+                                ui.data_mut(|d| d.insert_temp::<u8>(drill_id, 0));
+                                ui.close_menu();
+                            } else {
+                                ui.data_mut(|d| d.insert_temp::<u8>(drill_id, page));
+                            }
+                        },
+                    );
+                    if menu_resp.response.clicked() {
+                        ui.data_mut(|d| d.insert_temp::<u8>(drill_id, 0));
                     }
-                    if ui.button("Command Search...").clicked() {
-                        app.show_cmd_palette = true;
-                        ui.close_menu();
-                    }
-                    if ui.button("Shortcuts & Help").clicked() {
-                        app.show_shortcuts = true;
-                        ui.close_menu();
-                    }
-                    if app.inventory.is_admin {
-                        ui.separator();
-                        if ui
-                            .button(
-                                RichText::new("Admin Dashboard")
-                                    .strong()
-                                    .color(Color32::from_rgb(79, 70, 229)),
-                            )
-                            .clicked()
-                        {
-                            app.inventory.open_admin_dashboard();
-                            ui.close_menu();
-                        }
-                    }
-                    });
                 });
 
                 // Right-aligned essential 1-tap controls
