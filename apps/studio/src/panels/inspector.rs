@@ -588,6 +588,7 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         let mut trigger_img_upload = false;
         let mut clear_img = false;
         let mut toggle_draw_pad = false;
+        let mut toggle_pad_fullscreen = false;
         let mut changed_3d: Option<(f32, f32)> = None;
         let is_drawing_this_pad = app.drawing_pad_node == Some(nid);
         let mut pen_style = app.sketch_pen_style;
@@ -619,8 +620,15 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         } else {
                             Color32::from_rgb(239, 246, 255)
                         });
-                        if ui.add_sized([148.0, 26.0], btn).clicked() {
+                        if ui.add_sized([116.0, 26.0], btn).clicked() {
                             toggle_draw_pad = true;
+                        }
+                        if ui
+                            .add_sized([54.0, 26.0], egui::Button::new("Full"))
+                            .on_hover_text("Open Sketch Pad in Fullscreen")
+                            .clicked()
+                        {
+                            toggle_pad_fullscreen = true;
                         }
                         if ui
                             .selectable_label(eraser_mode, "Eraser")
@@ -859,14 +867,25 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         app.sketch_pen_width = pen_width;
         app.sketch_eraser_mode = eraser_mode;
         app.sketch_pressure_enabled = pressure_enabled;
+        if toggle_pad_fullscreen {
+            app.drawing_pad_node = Some(nid);
+            app.sketch_pad_fullscreen = !app.sketch_pad_fullscreen;
+            app.active_sketch_stroke = None;
+            app.active_sketch_pressures = None;
+            app.sketch_eraser_snapshot_pushed = false;
+            app.editing_node = None;
+        }
         if toggle_draw_pad {
             if app.drawing_pad_node == Some(nid) {
+                app.sketch_pad_fullscreen = false;
                 app.drawing_pad_node = None;
                 app.active_sketch_stroke = None;
+                app.active_sketch_pressures = None;
                 app.sketch_eraser_snapshot_pushed = false;
             } else {
                 app.drawing_pad_node = Some(nid);
                 app.active_sketch_stroke = None;
+                app.active_sketch_pressures = None;
                 app.sketch_eraser_snapshot_pushed = false;
                 app.editing_node = None;
             }

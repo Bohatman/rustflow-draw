@@ -852,6 +852,11 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         }
     }
 
+    // Fullscreen SketchPad overlay (renders over the canvas before the in-pad pen toolbar)
+    if app.sketch_pad_fullscreen && app.drawing_pad_node.is_some() {
+        render::render_sketch_pad_fullscreen_overlay(app, &painter, canvas_rect);
+    }
+
     // Floating quick-action mini-toolbar above selection (or SketchPad pen toolbar in draw mode)
     if (!app.is_interacting()
         && app.editing_node.is_none()

@@ -2032,7 +2032,111 @@ fn compute_edge_geom_fingerprint(scene: &rustflow_core::SceneGraph, edge: &Edge)
     h.finish()
 }
 
-fn draw_sketch_stroke_2d(
+pub(super) fn render_sketch_pad_fullscreen_overlay(
+    app: &BohatDrawApp,
+    painter: &egui::Painter,
+    canvas_rect: EguiRect,
+) {
+    let Some(pad_id) = app.drawing_pad_node else {
+        return;
+    };
+    if !app.sketch_pad_fullscreen {
+        return;
+    }
+    let Some(node) = app.bridge.scene.get_node(pad_id) else {
+        return;
+    };
+    // Dim backdrop
+    painter.rect_filled(canvas_rect, 0.0, Color32::from_rgba_unmultiplied(15, 23, 42, 110));
+    let ps = canvas_rect.shrink(6.0);
+    let fill = to_color32(node.style.fill);
+    painter.rect_filled(ps, CornerRadius::same(10), fill);
+    painter.rect_stroke(
+        ps,
+        CornerRadius::same(10),
+        Stroke::new(2.0_f32, Color32::from_rgb(37, 99, 235)),
+        egui::StrokeKind::Inside,
+    );
+    // Header bar
+    let hdr_h = 30.0_f32;
+    let hdr_rect = EguiRect::from_min_max(ps.min, Pos2::new(ps.max.x, ps.min.y + hdr_h));
+    painter.rect_filled(
+        hdr_rect,
+        CornerRadius { nw: 10, ne: 10, sw: 0, se: 0 },
+        Color32::from_rgba_unmultiplied(219, 234, 254, 235),
+    );
+    painter.line_segment(
+        [Pos2::new(ps.min.x, hdr_rect.max.y), Pos2::new(ps.max.x, hdr_rect.max.y)],
+        Stroke::new(1.0_f32, Color32::from_rgb(147, 197, 253)),
+    );
+    painter.text(
+        Pos2::new(ps.min.x + 12.0, hdr_rect.center().y),
+        Align2::LEFT_CENTER,
+        format!("{}  (Fullscreen Sketch)", node.title),
+        FontId::proportional(12.5),
+        Color32::from_rgb(15, 23, 42),
+    );
+    let badge = if app.sketch_eraser_mode {
+        "ERASER"
+    } else {
+        app.sketch_pen_style.label()
+    };
+    painter.text(
+        Pos2::new(ps.max.x - 12.0, hdr_rect.center().y),
+        Align2::RIGHT_CENTER,
+        format!("{badge}  |  Esc to exit"),
+        FontId::proportional(10.5),
+        Color32::from_rgb(29, 78, 216),
+    );
+
+    // Drawing body below header + embedded pen toolbar
+    let tb_h = 36.0_f32;
+    let body_screen = EguiRect::from_min_max(
+        Pos2::new(ps.min.x + 8.0, (ps.min.y + hdr_h + tb_h + 6.0).min(ps.max.y - 16.0)),
+        Pos2::new(ps.max.x - 8.0, ps.max.y - 8.0),
+    );
+    let clipped = painter.with_clip_rect(body_screen.intersect(canvas_rect));
+    let dot_step = 20.0_f32;
+    let dot_col = Color32::from_rgba_unmultiplied(148, 163, 184, 65);
+    let mut gy = body_screen.min.y + dot_step * 0.6;
+    while gy < body_screen.max.y - 2.0 {
+        let mut gx = body_screen.min.x + dot_step * 0.6;
+        while gx < body_screen.max.x - 2.0 {
+            clipped.circle_filled(Pos2::new(gx, gy), 1.1, dot_col);
+            gx += dot_step;
+        }
+        gy += dot_step;
+    }
+    let body_w_world = node.sketch_pad_body_rect().width.max(1.0);
+    let fs_zoom = (body_screen.width() / body_w_world).clamp(0.4, 4.0);
+    for sk in &node.sketch_strokes {
+        draw_sketch_stroke_2d(
+            &clipped,
+            body_screen,
+            &sk.points,
+            &sk.pressures,
+            sk.color,
+            sk.width,
+            sk.pen_style,
+            fs_zoom,
+        );
+    }
+    if let Some(active_pts) = &app.active_sketch_stroke {
+        let active_p = app.active_sketch_pressures.as_deref().unwrap_or(&[]);
+        draw_sketch_stroke_2d(
+            &clipped,
+            body_screen,
+            active_pts,
+            active_p,
+            app.sketch_pen_color,
+            app.sketch_pen_width,
+            app.sketch_pen_style,
+            fs_zoom,
+        );
+    }
+}
+
+pub(super) fn draw_sketch_stroke_2d(
     painter: &egui::Painter,
     body_screen: EguiRect,
     norm_pts: &[[f32; 2]],

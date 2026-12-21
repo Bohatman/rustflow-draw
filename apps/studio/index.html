@@ -222,6 +222,21 @@
       }
       window.addEventListener('pointerdown', recordPointerPressure, { passive: true, capture: true });
       window.addEventListener('pointermove', recordPointerPressure, { passive: true, capture: true });
+      window.__bohatIsFullscreen = function() {
+        return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      };
+      window.__bohatToggleFullscreen = function() {
+        try {
+          if (document.fullscreenElement || document.webkitFullscreenElement) {
+            if (document.exitFullscreen) document.exitFullscreen().catch(function() {});
+            else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+          } else {
+            var el = document.documentElement;
+            if (el.requestFullscreen) el.requestFullscreen().catch(function() {});
+            else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+          }
+        } catch (_) {}
+      };
       window.__bohatHideSplash = function() {
         var el = document.getElementById('bohat_splash');
         if (el && !el.classList.contains('hidden')) {

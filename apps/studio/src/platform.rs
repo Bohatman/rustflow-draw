@@ -913,3 +913,37 @@ pub fn current_pointer_pressure() -> (f32, bool) {
 pub fn current_pointer_pressure() -> (f32, bool) {
     (0.5, false)
 }
+
+#[cfg(target_arch = "wasm32")]
+pub fn is_browser_fullscreen() -> bool {
+    use wasm_bindgen::JsCast;
+    let Some(win) = web_sys::window() else {
+        return false;
+    };
+    js_sys::Reflect::get(&win, &wasm_bindgen::JsValue::from_str("__bohatIsFullscreen"))
+        .ok()
+        .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
+        .and_then(|f| f.call0(&win).ok())
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn toggle_browser_fullscreen() {
+    use wasm_bindgen::JsCast;
+    if let Some(win) = web_sys::window() {
+        if let Ok(f) = js_sys::Reflect::get(&win, &wasm_bindgen::JsValue::from_str("__bohatToggleFullscreen")) {
+            if let Ok(func) = f.dyn_into::<js_sys::Function>() {
+                let _ = func.call0(&win);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn is_browser_fullscreen() -> bool {
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn toggle_browser_fullscreen() {}

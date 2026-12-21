@@ -349,9 +349,13 @@ pub(super) fn handle_canvas_input(
     });
 
     if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-        if app.drawing_pad_node.is_some() {
+        if app.sketch_pad_fullscreen {
+            app.sketch_pad_fullscreen = false;
+            app.set_status("Exited Sketch Pad fullscreen");
+        } else if app.drawing_pad_node.is_some() {
             app.drawing_pad_node = None;
             app.active_sketch_stroke = None;
+            app.active_sketch_pressures = None;
             app.sketch_eraser_snapshot_pushed = false;
             app.set_status("Exited Sketch Pad draw mode");
         } else if app.connecting_from.is_some() {
@@ -387,8 +391,21 @@ pub(super) fn handle_canvas_input(
         });
         if let Some((pad_bounds, body_world)) = pad_info {
             if !is_3d && !space_down && !middle_down && !secondary_down && !app.rmb_panning {
-                let pad_screen = rect_to_screen(canvas_rect, app, pad_bounds);
-                let body_screen = rect_to_screen(canvas_rect, app, body_world);
+                let (pad_screen, body_screen) = if app.sketch_pad_fullscreen {
+                    let ps = canvas_rect.shrink(6.0);
+                    let hdr_h = 30.0_f32;
+                    let tb_h = 36.0_f32;
+                    let bs = EguiRect::from_min_max(
+                        Pos2::new(ps.min.x + 8.0, (ps.min.y + hdr_h + tb_h + 6.0).min(ps.max.y - 16.0)),
+                        Pos2::new(ps.max.x - 8.0, ps.max.y - 8.0),
+                    );
+                    (ps, bs)
+                } else {
+                    (
+                        rect_to_screen(canvas_rect, app, pad_bounds),
+                        rect_to_screen(canvas_rect, app, body_world),
+                    )
+                };
                 let cur_pos = ui.input(|i| i.pointer.latest_pos().or(i.pointer.hover_pos()));
                 let primary_down = ui.input(|i| i.pointer.primary_down());
 
@@ -457,7 +474,7 @@ pub(super) fn handle_canvas_input(
                                 app.active_sketch_last_pt_time = now_sec;
                             }
                             return;
-                        } else if canvas_rect.contains(pos) && !pad_screen.contains(pos) {
+                        } else if !app.sketch_pad_fullscreen && canvas_rect.contains(pos) && !pad_screen.contains(pos) {
                             app.drawing_pad_node = None;
                             app.active_sketch_stroke = None;
                             app.active_sketch_pressures = None;
@@ -2522,123 +2539,148 @@ fn hit_test_resize_handle(
 }
 
 pub(super) fn render_selection_floating_bar(app: &mut BohatDrawApp, ui: &mut egui::Ui, canvas_rect: EguiRect) {
-    // Dedicated floating Pen Toolbar when actively drawing inside a SketchPad node
+    // Dedicated in-pad horizontal Pen Toolbar when actively drawing inside a SketchPad node
     if let Some(pad_id) = app.drawing_pad_node {
         if let Some(pad) = app.bridge.scene.get_node(pad_id) {
-            let sr = rect_to_screen(canvas_rect, app, pad.bounds);
-            let bar_w = 520.0_f32.min((canvas_rect.width() - 16.0).max(260.0));
-            let bar_h = 34.0;
-            let px = (sr.center().x - bar_w * 0.5)
-                .clamp(canvas_rect.min.x + 8.0, (canvas_rect.max.x - bar_w - 8.0).max(canvas_rect.min.x + 8.0));
-            let above_y = sr.min.y - bar_h - 10.0;
-            let py = if above_y >= canvas_rect.min.y + 8.0 {
-                above_y
+            let (pad_screen, tb_pos, tb_width) = if app.sketch_pad_fullscreen {
+                let ps = canvas_rect.shrink(6.0);
+                (
+                    ps,
+                    Pos2::new(ps.min.x + 4.0, ps.min.y + 32.0),
+                    (ps.width() - 8.0).max(200.0),
+                )
             } else {
-                (sr.max.y + 10.0).min((canvas_rect.max.y - bar_h - 8.0).max(canvas_rect.min.y + 8.0))
+                let ps = rect_to_screen(canvas_rect, app, pad.bounds);
+                let bs = rect_to_screen(canvas_rect, app, pad.sketch_pad_body_rect());
+                let w = (ps.width() - 8.0)
+                    .max(220.0)
+                    .min((canvas_rect.width() - 16.0).max(220.0));
+                let x = (ps.min.x + 4.0)
+                    .clamp(canvas_rect.min.x + 6.0, (canvas_rect.max.x - w - 6.0).max(canvas_rect.min.x + 6.0));
+                let y = (bs.min.y + 2.0)
+                    .clamp(canvas_rect.min.y + 6.0, (canvas_rect.max.y - 38.0).max(canvas_rect.min.y + 6.0));
+                (ps, Pos2::new(x, y), w)
             };
+            let _ = pad_screen;
             let is_dark = matches!(app.theme_mode, rustflow_core::ThemeMode::Dark);
             let bg = if is_dark {
                 Color32::from_rgba_unmultiplied(30, 34, 46, 248)
             } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 248)
+                Color32::from_rgba_unmultiplied(248, 250, 252, 248)
             };
-            let border = Color32::from_rgb(59, 130, 246);
+            let border = Color32::from_rgb(147, 197, 253);
             let mut undo_stroke = false;
             let mut clear_pad = false;
             let mut exit_draw = false;
+            let mut toggle_pad_fs = false;
             let stroke_count = pad.sketch_strokes.len();
             egui::Area::new(egui::Id::new("sketch_pad_pen_toolbar"))
                 .order(egui::Order::Foreground)
-                .fixed_pos(Pos2::new(px, py))
+                .fixed_pos(tb_pos)
+                .constrain_to(canvas_rect)
                 .show(ui.ctx(), |ui| {
                     egui::Frame::new()
                         .fill(bg)
-                        .stroke(Stroke::new(1.2_f32, border))
-                        .corner_radius(egui::CornerRadius::same(9))
+                        .stroke(Stroke::new(1.0_f32, border))
+                        .corner_radius(egui::CornerRadius::same(7))
                         .shadow(egui::epaint::Shadow {
-                            offset: [0, 3],
-                            blur: 12,
+                            offset: [0, 2],
+                            blur: 6,
                             spread: 0,
-                            color: Color32::from_black_alpha(40),
+                            color: Color32::from_black_alpha(24),
                         })
-                        .inner_margin(egui::Margin::symmetric(8, 4))
+                        .inner_margin(egui::Margin::symmetric(6, 3))
                         .show(ui, |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-                                for &style in rustflow_core::PenStyle::ALL {
-                                    let active = !app.sketch_eraser_mode && app.sketch_pen_style == style;
-                                    if ui.selectable_label(active, style.label()).clicked() {
-                                        app.sketch_pen_style = style;
-                                        app.sketch_eraser_mode = false;
-                                    }
-                                }
-                                if ui.selectable_label(app.sketch_eraser_mode, "Eraser").clicked() {
-                                    app.sketch_eraser_mode = !app.sketch_eraser_mode;
-                                }
-                                ui.separator();
-                                let inks = [
-                                    ("Ink", Color32::from_rgb(15, 23, 42)),
-                                    ("Blue", Color32::from_rgb(37, 99, 235)),
-                                    ("Red", Color32::from_rgb(220, 38, 38)),
-                                    ("Green", Color32::from_rgb(5, 150, 105)),
-                                    ("Amber", Color32::from_rgb(217, 119, 6)),
-                                    ("Purple", Color32::from_rgb(124, 58, 237)),
-                                ];
-                                for (name, c32) in inks {
-                                    let (r, resp) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
-                                    let is_cur = !app.sketch_eraser_mode
-                                        && crate::theme::to_color32(app.sketch_pen_color) == c32;
-                                    ui.painter().circle_filled(r.center(), 6.0, c32);
-                                    ui.painter().circle_stroke(
-                                        r.center(),
-                                        if is_cur { 7.5 } else { 6.0 },
-                                        Stroke::new(
-                                            if is_cur { 1.8_f32 } else { 0.9_f32 },
-                                            if is_cur {
-                                                Color32::from_rgb(37, 99, 235)
-                                            } else {
-                                                Color32::from_rgb(148, 163, 184)
-                                            },
-                                        ),
-                                    );
-                                    if resp.on_hover_text(name).clicked() {
-                                        app.sketch_pen_color = crate::theme::from_color32(c32);
-                                        app.sketch_eraser_mode = false;
-                                    }
-                                }
-                                ui.separator();
-                                for (lbl, sz) in [("S", 2.0_f32), ("M", 4.0), ("L", 7.5), ("XL", 13.0)] {
-                                    let sel = (app.sketch_pen_width - sz).abs() < 1.2;
-                                    if ui.selectable_label(sel, lbl).clicked() {
-                                        app.sketch_pen_width = sz;
-                                    }
-                                }
-                                if ui
-                                    .selectable_label(app.sketch_pressure_enabled, "Press")
-                                    .on_hover_text("Toggle stylus/velocity pressure sensitivity")
-                                    .clicked()
-                                {
-                                    app.sketch_pressure_enabled = !app.sketch_pressure_enabled;
-                                }
-                                ui.separator();
-                                if stroke_count > 0 && ui.small_button("Undo").clicked() {
-                                    undo_stroke = true;
-                                }
-                                if stroke_count > 0 && ui.small_button("Clear").clicked() {
-                                    clear_pad = true;
-                                }
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            egui::RichText::new("Done").size(11.0).strong().color(Color32::WHITE),
-                                        )
-                                        .fill(Color32::from_rgb(37, 99, 235)),
-                                    )
-                                    .clicked()
-                                {
-                                    exit_draw = true;
-                                }
-                            });
+                            ui.set_width((tb_width - 14.0).max(160.0));
+                            egui::ScrollArea::horizontal()
+                                .id_salt("sketch_pad_pen_bar_scroll")
+                                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        for &style in rustflow_core::PenStyle::ALL {
+                                            let active = !app.sketch_eraser_mode && app.sketch_pen_style == style;
+                                            if ui.selectable_label(active, style.label()).clicked() {
+                                                app.sketch_pen_style = style;
+                                                app.sketch_eraser_mode = false;
+                                            }
+                                        }
+                                        if ui.selectable_label(app.sketch_eraser_mode, "Eraser").clicked() {
+                                            app.sketch_eraser_mode = !app.sketch_eraser_mode;
+                                        }
+                                        ui.separator();
+                                        let inks = [
+                                            ("Ink", Color32::from_rgb(15, 23, 42)),
+                                            ("Blue", Color32::from_rgb(37, 99, 235)),
+                                            ("Red", Color32::from_rgb(220, 38, 38)),
+                                            ("Green", Color32::from_rgb(5, 150, 105)),
+                                            ("Amber", Color32::from_rgb(217, 119, 6)),
+                                            ("Purple", Color32::from_rgb(124, 58, 237)),
+                                        ];
+                                        for (name, c32) in inks {
+                                            let (r, resp) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
+                                            let is_cur = !app.sketch_eraser_mode
+                                                && crate::theme::to_color32(app.sketch_pen_color) == c32;
+                                            ui.painter().circle_filled(r.center(), 6.0, c32);
+                                            ui.painter().circle_stroke(
+                                                r.center(),
+                                                if is_cur { 7.5 } else { 6.0 },
+                                                Stroke::new(
+                                                    if is_cur { 1.8_f32 } else { 0.9_f32 },
+                                                    if is_cur {
+                                                        Color32::from_rgb(37, 99, 235)
+                                                    } else {
+                                                        Color32::from_rgb(148, 163, 184)
+                                                    },
+                                                ),
+                                            );
+                                            if resp.on_hover_text(name).clicked() {
+                                                app.sketch_pen_color = crate::theme::from_color32(c32);
+                                                app.sketch_eraser_mode = false;
+                                            }
+                                        }
+                                        ui.separator();
+                                        for (lbl, sz) in [("S", 2.0_f32), ("M", 4.0), ("L", 7.5), ("XL", 13.0)] {
+                                            let sel = (app.sketch_pen_width - sz).abs() < 0.8;
+                                            if ui.selectable_label(sel, lbl).clicked() {
+                                                app.sketch_pen_width = sz;
+                                            }
+                                        }
+                                        if ui
+                                            .selectable_label(app.sketch_pressure_enabled, "Press")
+                                            .on_hover_text("Toggle stylus/velocity pressure sensitivity")
+                                            .clicked()
+                                        {
+                                            app.sketch_pressure_enabled = !app.sketch_pressure_enabled;
+                                        }
+                                        ui.separator();
+                                        if stroke_count > 0 && ui.small_button("Undo").clicked() {
+                                            undo_stroke = true;
+                                        }
+                                        if stroke_count > 0 && ui.small_button("Clear").clicked() {
+                                            clear_pad = true;
+                                        }
+                                        let fs_lbl = if app.sketch_pad_fullscreen { "Exit Full" } else { "Full" };
+                                        if ui
+                                            .selectable_label(app.sketch_pad_fullscreen, fs_lbl)
+                                            .on_hover_text("Expand Sketch Pad to fill the canvas")
+                                            .clicked()
+                                        {
+                                            toggle_pad_fs = true;
+                                        }
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    egui::RichText::new("Done").size(11.0).strong().color(Color32::WHITE),
+                                                )
+                                                .fill(Color32::from_rgb(37, 99, 235)),
+                                            )
+                                            .clicked()
+                                        {
+                                            exit_draw = true;
+                                        }
+                                    });
+                                });
                         });
                 });
             if undo_stroke {
@@ -2655,9 +2697,14 @@ pub(super) fn render_selection_floating_bar(app: &mut BohatDrawApp, ui: &mut egu
                 }
                 app.broadcast_scene_snapshot();
             }
+            if toggle_pad_fs {
+                app.sketch_pad_fullscreen = !app.sketch_pad_fullscreen;
+            }
             if exit_draw {
+                app.sketch_pad_fullscreen = false;
                 app.drawing_pad_node = None;
                 app.active_sketch_stroke = None;
+                app.active_sketch_pressures = None;
                 app.sketch_eraser_snapshot_pushed = false;
             }
             return;

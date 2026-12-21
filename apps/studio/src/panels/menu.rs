@@ -1381,6 +1381,61 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
 
+                    // Whole Studio Fullscreen toggle
+                    let is_fs = if cfg!(target_arch = "wasm32") {
+                        crate::platform::is_browser_fullscreen()
+                    } else {
+                        app.studio_fullscreen
+                    };
+                    let btn_fs = egui::Button::new(
+                        RichText::new(if is_fs { "Exit" } else { "Full" })
+                            .size(11.0)
+                            .strong()
+                            .color(if is_fs {
+                                Color32::WHITE
+                            } else if dark {
+                                Color32::from_rgb(241, 245, 249)
+                            } else {
+                                Color32::from_rgb(15, 23, 42)
+                            }),
+                    )
+                    .fill(if is_fs {
+                        Color32::from_rgb(37, 99, 235)
+                    } else if dark {
+                        Color32::from_rgb(51, 58, 74)
+                    } else {
+                        Color32::WHITE
+                    })
+                    .stroke(Stroke::new(
+                        1.2_f32,
+                        if is_fs {
+                            Color32::from_rgb(29, 78, 216)
+                        } else if dark {
+                            Color32::from_rgb(100, 116, 139)
+                        } else {
+                            Color32::from_rgb(148, 163, 184)
+                        },
+                    ))
+                    .corner_radius(5.0);
+                    if ui
+                        .add_sized([40.0, 26.0], btn_fs)
+                        .on_hover_text(if is_fs {
+                            "Exit Fullscreen"
+                        } else {
+                            "Enter Studio Fullscreen"
+                        })
+                        .clicked()
+                    {
+                        if cfg!(target_arch = "wasm32") {
+                            crate::platform::toggle_browser_fullscreen();
+                        } else {
+                            app.studio_fullscreen = !app.studio_fullscreen;
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(
+                                app.studio_fullscreen,
+                            ));
+                        }
+                    }
+
                     // Quick 3D toggle pill (crisp high-contrast border & fill)
                     let is_3d_on = app.camera_3d.enabled;
                     let btn_3d = egui::Button::new(
