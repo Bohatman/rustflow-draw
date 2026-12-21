@@ -1949,6 +1949,8 @@ struct SerdeScenePayload {
     version: String,
     nodes: Vec<Node>,
     edges: Vec<Edge>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    story_steps: Vec<rustflow_core::StoryStep>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1956,6 +1958,8 @@ struct SerdePagePayload {
     name: String,
     nodes: Vec<Node>,
     edges: Vec<Edge>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    story_steps: Vec<rustflow_core::StoryStep>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1977,7 +1981,11 @@ enum SerdeImportPayload {
     Scene(SerdeScenePayload),
 }
 
-fn build_sanitized_scene(nodes: Vec<Node>, edges: Vec<Edge>) -> Result<SceneGraph, FormatError> {
+fn build_sanitized_scene(
+    nodes: Vec<Node>,
+    edges: Vec<Edge>,
+    story_steps: Vec<rustflow_core::StoryStep>,
+) -> Result<SceneGraph, FormatError> {
     if nodes.len() > MAX_NODES_PER_SCENE {
         return Err(FormatError::InvalidJson(format!(
             "node count {} exceeds limit ({MAX_NODES_PER_SCENE})",
@@ -2001,6 +2009,7 @@ fn build_sanitized_scene(nodes: Vec<Node>, edges: Vec<Edge>) -> Result<SceneGrap
         sanitize_imported_edge(&mut edge);
         scene.insert_edge(edge);
     }
+    scene.story_steps = story_steps.into_iter().take(64).collect();
     scene.normalize_layer_order();
     Ok(scene)
 }
@@ -2010,6 +2019,7 @@ pub fn export_scene_serde_json(scene: &SceneGraph) -> Result<String, FormatError
         version: NATIVE_FORMAT_VERSION.to_string(),
         nodes: scene.nodes().to_vec(),
         edges: scene.edges().to_vec(),
+        story_steps: scene.story_steps.clone(),
     };
     serde_json::to_string_pretty(&payload)
         .map_err(|e| FormatError::EncodeError(format!("JSON serialize error: {e}")))
@@ -2036,9 +2046,11 @@ pub fn import_scene_serde_json(json: &str) -> Result<SceneGraph, FormatError> {
                 .active_page_index
                 .min(doc_payload.pages.len() - 1);
             let page = doc_payload.pages.swap_remove(idx);
-            build_sanitized_scene(page.nodes, page.edges)
+            build_sanitized_scene(page.nodes, page.edges, page.story_steps)
         }
-        SerdeImportPayload::Scene(payload) => build_sanitized_scene(payload.nodes, payload.edges),
+        SerdeImportPayload::Scene(payload) => {
+            build_sanitized_scene(payload.nodes, payload.edges, payload.story_steps)
+        }
     }
 }
 
@@ -2056,6 +2068,7 @@ pub fn export_document_serde_json(doc: &Document) -> Result<String, FormatError>
             name: p.name.clone(),
             nodes: p.scene.nodes().to_vec(),
             edges: p.scene.edges().to_vec(),
+            story_steps: p.scene.story_steps.clone(),
         })
         .collect();
     let payload = SerdeDocumentPayload {
@@ -2104,7 +2117,7 @@ pub fn import_document_serde_json(
             doc.canvas_bg = doc_payload.canvas_bg;
             let mut page_ids = Vec::with_capacity(doc_payload.pages.len());
             for (idx, p) in doc_payload.pages.into_iter().enumerate() {
-                let scene = build_sanitized_scene(p.nodes, p.edges)?;
+                let scene = build_sanitized_scene(p.nodes, p.edges, p.story_steps)?;
                 let pid = if idx == 0 {
                     let id = doc.active_page_id();
                     doc.rename_page(id, p.name);
@@ -2125,7 +2138,7 @@ pub fn import_document_serde_json(
             Ok(doc)
         }
         SerdeImportPayload::Scene(payload) => {
-            let scene = build_sanitized_scene(payload.nodes, payload.edges)?;
+            let scene = build_sanitized_scene(payload.nodes, payload.edges, payload.story_steps)?;
             let mut doc = Document::new(default_title, safe_w, safe_h);
             doc.active_page_mut().scene = scene;
             Ok(doc)

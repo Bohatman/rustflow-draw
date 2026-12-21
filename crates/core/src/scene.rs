@@ -1270,11 +1270,39 @@ pub enum QuickConnectDirection {
     Left,
 }
 
+/// Interactive presentation / story slide step for click-through architecture walkthroughs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StoryStep {
+    pub id: u64,
+    pub title: String,
+    #[serde(default)]
+    pub notes: String,
+    /// Highlighted nodes in this step (empty = overview of all nodes).
+    #[serde(default)]
+    pub focus_nodes: Vec<NodeId>,
+    /// Explicitly highlighted edges in this step (if empty and `focus_nodes` is non-empty, edges touching focused nodes are highlighted).
+    #[serde(default)]
+    pub focus_edges: Vec<EdgeId>,
+    /// Dim non-focused nodes and edges so the audience focuses on the active flow.
+    #[serde(default = "default_true")]
+    pub dim_others: bool,
+    /// Optional saved camera pan; if `None`, auto-frames `focus_nodes`.
+    #[serde(default)]
+    pub camera_pan: Option<Point>,
+    /// Optional saved camera zoom; if `None`, auto-frames `focus_nodes`.
+    #[serde(default)]
+    pub camera_zoom: Option<f32>,
+    /// Optional 3D view override for this step.
+    #[serde(default)]
+    pub camera_3d: Option<bool>,
+}
+
 /// Scene graph storing nodes, edges, and R-Tree spatial indices.
 #[derive(Debug, Clone, Default)]
 pub struct SceneGraph {
     nodes: Vec<Node>,
     edges: Vec<Edge>,
+    pub story_steps: Vec<StoryStep>,
     node_index: std::collections::HashMap<NodeId, usize>,
     edge_index: std::collections::HashMap<EdgeId, usize>,
     node_edges: std::collections::HashMap<NodeId, Vec<EdgeId>>,
@@ -1288,6 +1316,7 @@ impl SceneGraph {
         Self {
             nodes: Vec::new(),
             edges: Vec::new(),
+            story_steps: Vec::new(),
             node_index: std::collections::HashMap::new(),
             edge_index: std::collections::HashMap::new(),
             node_edges: std::collections::HashMap::new(),

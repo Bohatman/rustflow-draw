@@ -24,7 +24,7 @@ pub use scene::{
     NodeFlowRule, NodeHitEffect,
     NodeId, NodeStatusEffect, NodeStyle, NodeTextPosition, PageId, PenStyle, Port, PortDensity,
     PortDirection, PortId, PortSide, QuickConnectDirection, SceneGraph, ShapeKind, SketchStroke,
-    SymbolIcon, SymbolLayer, SymbolShape, TextAlign, TextStyle, ThemeMode,
+    StoryStep, SymbolIcon, SymbolLayer, SymbolShape, TextAlign, TextStyle, ThemeMode,
 };
 pub use selection::{
     compute_smart_guides, AlignmentGuide, GuideOrientation, SelectionState, SmartSnapResult,

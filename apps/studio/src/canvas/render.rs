@@ -407,7 +407,15 @@ pub(super) fn draw_node(
         return;
     }
 
-    let opacity = node.style.opacity.clamp(0.08, 1.0);
+    let spotlight = crate::panels::story::active_spotlight_filter(app);
+    let is_spotlight_dimmed = spotlight
+        .as_ref()
+        .is_some_and(|(fnodes, _)| !fnodes.is_empty() && !fnodes.contains(&node.id));
+    let is_spotlight_focused = spotlight
+        .as_ref()
+        .is_some_and(|(fnodes, _)| fnodes.contains(&node.id) && !node.is_section && !matches!(node.shape, ShapeKind::Section));
+
+    let opacity = node.style.opacity.clamp(0.08, 1.0) * if is_spotlight_dimmed { 0.22 } else { 1.0 };
     let mut fill = to_color32(node.style.fill);
     fill = Color32::from_rgba_unmultiplied(
         fill.r(),
@@ -415,10 +423,30 @@ pub(super) fn draw_node(
         fill.b(),
         (fill.a() as f32 * opacity).round() as u8,
     );
-    let stroke_col = to_color32(node.style.stroke);
+    let raw_stroke_col = to_color32(node.style.stroke);
+    let stroke_col = if is_spotlight_dimmed {
+        Color32::from_rgba_unmultiplied(
+            raw_stroke_col.r(),
+            raw_stroke_col.g(),
+            raw_stroke_col.b(),
+            (raw_stroke_col.a() as f32 * 0.24).round() as u8,
+        )
+    } else {
+        raw_stroke_col
+    };
     let stroke = Stroke::new((node.style.stroke_width * app.bridge.viewport.zoom).max(1.0), stroke_col);
     let dash_offset = if node.style.border_anim { -now_sec * 36.0 } else { 0.0 };
     let corner = (node.style.corner_radius * app.bridge.viewport.zoom).clamp(0.0, 24.0);
+
+    if is_spotlight_focused {
+        let halo_r = srect.expand(4.0);
+        painter.rect_stroke(
+            halo_r,
+            CornerRadius::same((corner + 4.0).min(28.0) as u8),
+            Stroke::new(2.4_f32, Color32::from_rgba_unmultiplied(59, 130, 246, 175)),
+            egui::StrokeKind::Outside,
+        );
+    }
 
     let is_icon_only = node.icon.is_some() && node.custom_layers.is_empty();
     let shadow_col = Color32::from_rgba_unmultiplied(15, 23, 42, (28.0 * opacity) as u8);
@@ -2673,10 +2701,17 @@ pub(super) fn draw_edge(
     let edge = &app.bridge.scene.edges()[edge_idx];
     let is_animated = !matches!(edge.animation, EdgeAnimation::None);
     let is_selected = app.bridge.selection.selected_edges.contains(&edge.id);
-    let color = if is_selected {
+    let edge_spotlight_dimmed = crate::panels::story::active_spotlight_filter(app)
+        .is_some_and(|(_, fedges)| !fedges.contains(&edge.id));
+    let raw_color = if is_selected {
         Color32::from_rgb(0, 0, 180)
     } else {
         to_color32(edge.stroke)
+    };
+    let color = if edge_spotlight_dimmed {
+        Color32::from_rgba_unmultiplied(raw_color.r(), raw_color.g(), raw_color.b(), 38)
+    } else {
+        raw_color
     };
     let width = ((edge.stroke_width + if is_selected { 1.2 } else { 0.0 }) * app.bridge.viewport.zoom)
         .clamp(1.2, 8.0);

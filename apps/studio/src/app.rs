@@ -4,6 +4,7 @@ use crate::inventory::{InventoryEvent, InventoryState};
 use crate::panels::{
     render_bottom_bar, render_collab_and_duel_modals, render_extra_modals, render_inspector_panel,
     render_inventory_modals, render_menu_and_toolbar, render_palette_panel,
+    render_presentation_hud, render_story_panel,
 };
 use crate::platform;
 use crate::theme::{apply_theme, canvas_clear_rgba, desktop_bg_color, draw_platinum_titlebar, platinum_window_frame};
@@ -215,6 +216,12 @@ pub struct BohatDrawApp {
     pub drawing_pad_node: Option<NodeId>,
     pub sketch_pad_fullscreen: bool,
     pub studio_fullscreen: bool,
+    pub story_panel_open: bool,
+    pub presenting: bool,
+    pub active_story_step: usize,
+    pub story_cam_target: Option<(Point, f32)>,
+    pub story_autoplay: bool,
+    pub story_autoplay_elapsed: f64,
     pub sketch_pen_style: rustflow_core::PenStyle,
     pub sketch_pen_color: ColorRgba,
     pub sketch_pen_width: f32,
@@ -596,6 +603,7 @@ impl BohatDrawApp {
 
         let initial_room = platform::initial_room_from_url();
         let embed_mode = platform::url_query_param("embed").as_deref() == Some("1");
+        let start_present = platform::url_query_param("present").as_deref() == Some("1");
         let initial_template = platform::url_query_param("template");
         let initial_variant = platform::url_query_param("variant");
         let room_str = initial_room
@@ -655,6 +663,12 @@ impl BohatDrawApp {
             drawing_pad_node: None,
             sketch_pad_fullscreen: false,
             studio_fullscreen: false,
+            story_panel_open: false,
+            presenting: start_present,
+            active_story_step: 0,
+            story_cam_target: None,
+            story_autoplay: false,
+            story_autoplay_elapsed: 0.0,
             sketch_pen_style: rustflow_core::PenStyle::Ballpoint,
             sketch_pen_color: ColorRgba::new(0.06, 0.09, 0.16, 1.0),
             sketch_pen_width: 4.0,
@@ -3478,12 +3492,45 @@ impl eframe::App for BohatDrawApp {
             self.show_inspector = false;
         }
 
-        if !self.embed_mode {
+        // Smooth Keynote-style camera glide for Story / Presentation steps
+        if let Some((target_pan, target_zoom)) = self.story_cam_target {
+            let dt = ctx.input(|i| i.stable_dt.clamp(0.001, 0.05));
+            let alpha = 1.0 - (-8.5 * dt).exp();
+            self.bridge.viewport.pan.x += (target_pan.x - self.bridge.viewport.pan.x) * alpha;
+            self.bridge.viewport.pan.y += (target_pan.y - self.bridge.viewport.pan.y) * alpha;
+            self.bridge.viewport.zoom += (target_zoom - self.bridge.viewport.zoom) * alpha;
+            let done = (target_pan.x - self.bridge.viewport.pan.x).abs() < 0.6
+                && (target_pan.y - self.bridge.viewport.pan.y).abs() < 0.6
+                && (target_zoom - self.bridge.viewport.zoom).abs() < 0.002;
+            if done {
+                self.bridge.viewport.pan = target_pan;
+                self.bridge.viewport.zoom = target_zoom;
+                self.story_cam_target = None;
+            } else {
+                ctx.request_repaint();
+            }
+        }
+
+        // Auto-generate steps on the fly if ?present=1 opened a diagram without explicit steps
+        if self.presenting && self.bridge.scene.story_steps.is_empty() && !self.bridge.scene.nodes().is_empty() {
+            crate::panels::story::auto_generate_story_steps(&mut self.bridge.scene);
+            let sz = egui::Vec2::new(
+                self.bridge.viewport.screen_width.max(400.0),
+                self.bridge.viewport.screen_height.max(300.0),
+            );
+            crate::panels::story::apply_story_step(self, 0, sz);
+        }
+
+        if !self.embed_mode && !self.presenting {
             render_menu_and_toolbar(self, ctx, narrow);
             render_bottom_bar(self, ctx);
             render_palette_panel(self, ctx);
-            render_inspector_panel(self, ctx);
-        } else {
+            if self.story_panel_open {
+                render_story_panel(self, ctx);
+            } else {
+                render_inspector_panel(self, ctx);
+            }
+        } else if self.embed_mode {
             // Subtle PLG attribution pill on embedded diagrams
             egui::Area::new(egui::Id::new("embed_attribution_pill"))
                 .anchor(egui::Align2::RIGHT_BOTTOM, egui::Vec2::new(-10.0, -10.0))
@@ -3518,20 +3565,26 @@ impl eframe::App for BohatDrawApp {
             .show(ctx, |ui| {
                 platinum_window_frame(self.theme_mode).show(ui, |ui| {
                     ui.vertical(|ui| {
-                        let canvas_title = if is_phone {
-                            "Bohat Draw"
-                        } else {
-                            match self.theme_mode {
-                                ThemeMode::Light => "Bohat Draw Canvas — Platinum 90s",
-                                ThemeMode::Dark => "Bohat Draw Canvas — Classic Dark",
-                                ThemeMode::HighContrast => "Bohat Draw Canvas — High Contrast",
-                            }
-                        };
-                        let _ = draw_platinum_titlebar(ui, self.theme_mode, canvas_title, None);
+                        if !self.presenting {
+                            let canvas_title = if is_phone {
+                                "Bohat Draw"
+                            } else {
+                                match self.theme_mode {
+                                    ThemeMode::Light => "Bohat Draw Canvas — Platinum 90s",
+                                    ThemeMode::Dark => "Bohat Draw Canvas — Classic Dark",
+                                    ThemeMode::HighContrast => "Bohat Draw Canvas — High Contrast",
+                                }
+                            };
+                            let _ = draw_platinum_titlebar(ui, self.theme_mode, canvas_title, None);
+                        }
                         render_canvas(self, ui);
                     });
                 });
             });
+
+        if self.presenting {
+            render_presentation_hud(self, ctx);
+        }
 
         render_collab_and_duel_modals(self, ctx);
         render_extra_modals(self, ctx);

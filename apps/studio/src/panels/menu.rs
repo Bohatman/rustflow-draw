@@ -1381,6 +1381,52 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
 
+                    // Story / Interactive Presentation Mode toggle
+                    let story_on = app.story_panel_open || app.presenting;
+                    let step_n = app.bridge.scene.story_steps.len();
+                    let story_lbl = if step_n > 0 {
+                        format!("Story ({step_n})")
+                    } else {
+                        "Story".to_string()
+                    };
+                    let btn_story = egui::Button::new(
+                        RichText::new(story_lbl)
+                            .size(11.0)
+                            .strong()
+                            .color(if story_on {
+                                Color32::WHITE
+                            } else if dark {
+                                Color32::from_rgb(241, 245, 249)
+                            } else {
+                                Color32::from_rgb(15, 23, 42)
+                            }),
+                    )
+                    .fill(if story_on {
+                        Color32::from_rgb(15, 118, 110)
+                    } else if dark {
+                        Color32::from_rgb(51, 58, 74)
+                    } else {
+                        Color32::WHITE
+                    })
+                    .stroke(Stroke::new(
+                        1.2_f32,
+                        if story_on {
+                            Color32::from_rgb(13, 148, 136)
+                        } else if dark {
+                            Color32::from_rgb(100, 116, 139)
+                        } else {
+                            Color32::from_rgb(148, 163, 184)
+                        },
+                    ))
+                    .corner_radius(5.0);
+                    if ui
+                        .add(btn_story)
+                        .on_hover_text("Interactive Step-by-Step Story & Presentation Mode")
+                        .clicked()
+                    {
+                        app.story_panel_open = !app.story_panel_open;
+                    }
+
                     // Whole Studio Fullscreen toggle
                     let is_fs = if cfg!(target_arch = "wasm32") {
                         crate::platform::is_browser_fullscreen()
