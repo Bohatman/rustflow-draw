@@ -301,10 +301,18 @@ pub fn render_story_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
         app.bridge.viewport.screen_height.max(300.0),
     );
 
+    let screen_w = ctx.screen_rect().width();
+    let is_phone = screen_w <= 640.0;
+    let panel_w = if is_phone {
+        (screen_w * 0.84).clamp(220.0, 320.0)
+    } else {
+        276.0
+    };
+
     egui::SidePanel::right("story_slides_panel")
-        .resizable(true)
-        .default_width(276.0)
-        .min_width(230.0)
+        .resizable(!is_phone)
+        .default_width(panel_w)
+        .min_width(210.0)
         .max_width(380.0)
         .frame(
             egui::Frame::new()
@@ -727,23 +735,26 @@ pub fn render_presentation_hud(app: &mut BohatDrawApp, ctx: &egui::Context) {
     }
 
     let cur_step = app.bridge.scene.story_steps[app.active_story_step].clone();
+    let screen_w = ctx.screen_rect().width();
+    let is_phone = screen_w <= 640.0;
 
     // Floating Speaker Notes card above the bottom bar
     if !cur_step.notes.trim().is_empty() {
+        let notes_y = if is_phone { -92.0 } else { -68.0 };
         egui::Area::new(egui::Id::new("presentation_notes_card"))
-            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -68.0))
+            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, notes_y))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 egui::Frame::new()
                     .fill(Color32::from_rgba_unmultiplied(15, 23, 42, 224))
                     .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(148, 163, 184, 90)))
                     .corner_radius(10.0)
-                    .inner_margin(Margin::symmetric(14, 8))
+                    .inner_margin(Margin::symmetric(12, 7))
                     .show(ui, |ui| {
-                        ui.set_max_width(540.0);
+                        ui.set_max_width((screen_w - 28.0).clamp(220.0, 540.0));
                         ui.label(
                             RichText::new(cur_step.notes.trim())
-                                .size(12.5)
+                                .size(if is_phone { 11.5 } else { 12.5 })
                                 .color(Color32::from_rgb(241, 245, 249)),
                         );
                     });
@@ -755,7 +766,7 @@ pub fn render_presentation_hud(app: &mut BohatDrawApp, ctx: &egui::Context) {
     let mut exit_now = false;
 
     egui::Area::new(egui::Id::new("presentation_hud_bar"))
-        .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -14.0))
+        .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -10.0))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             egui::Frame::new()
@@ -768,8 +779,73 @@ pub fn render_presentation_hud(app: &mut BohatDrawApp, ctx: &egui::Context) {
                     spread: 0,
                     color: Color32::from_black_alpha(90),
                 })
-                .inner_margin(Margin::symmetric(12, 7))
+                .inner_margin(Margin::symmetric(if is_phone { 8 } else { 12 }, 6))
                 .show(ui, |ui| {
+                    ui.set_max_width((screen_w - 16.0).max(240.0));
+                    if is_phone {
+                        ui.vertical_centered(|ui| {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}/{}  {}",
+                                    app.active_story_step + 1,
+                                    step_count,
+                                    cur_step.title
+                                ))
+                                .size(11.5)
+                                .strong()
+                                .color(Color32::WHITE),
+                            );
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                if ui
+                                    .add(
+                                        egui::Button::new(RichText::new("< Prev").size(11.0).strong().color(Color32::WHITE))
+                                            .fill(Color32::from_rgb(30, 41, 59)),
+                                    )
+                                    .clicked()
+                                {
+                                    jump_to = Some(if app.active_story_step == 0 {
+                                        step_count - 1
+                                    } else {
+                                        app.active_story_step - 1
+                                    });
+                                }
+                                if ui
+                                    .add(
+                                        egui::Button::new(RichText::new("Next >").size(11.0).strong().color(Color32::WHITE))
+                                            .fill(Color32::from_rgb(37, 99, 235)),
+                                    )
+                                    .clicked()
+                                {
+                                    jump_to = Some((app.active_story_step + 1) % step_count);
+                                }
+                                let auto_lbl = if app.story_autoplay { "Pause" } else { "Auto" };
+                                if ui
+                                    .selectable_label(
+                                        app.story_autoplay,
+                                        RichText::new(auto_lbl).size(10.5).color(Color32::WHITE),
+                                    )
+                                    .clicked()
+                                {
+                                    app.story_autoplay = !app.story_autoplay;
+                                    app.story_autoplay_elapsed = 0.0;
+                                }
+                                if ui
+                                    .small_button(RichText::new("Full").size(10.5).color(Color32::from_rgb(203, 213, 225)))
+                                    .clicked()
+                                {
+                                    crate::platform::toggle_browser_fullscreen();
+                                }
+                                if ui
+                                    .small_button(RichText::new("Exit").size(10.5).color(Color32::from_rgb(248, 113, 113)))
+                                    .clicked()
+                                {
+                                    exit_now = true;
+                                }
+                            });
+                        });
+                    } else {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
 
@@ -870,6 +946,7 @@ pub fn render_presentation_hud(app: &mut BohatDrawApp, ctx: &egui::Context) {
                             exit_now = true;
                         }
                     });
+                    }
                 });
         });
 

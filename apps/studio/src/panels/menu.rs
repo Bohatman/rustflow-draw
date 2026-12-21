@@ -1425,6 +1425,10 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                         .clicked()
                     {
                         app.story_panel_open = !app.story_panel_open;
+                        if app.story_panel_open {
+                            app.show_palette = false;
+                            app.show_inspector = false;
+                        }
                     }
 
                     // Whole Studio Fullscreen toggle
