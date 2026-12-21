@@ -1316,17 +1316,26 @@ pub(super) fn draw_node(
                 }
             }
 
+            let fit_world = node.sketch_fit_rect(body_world);
+            let fit_screen = rect_to_screen(canvas_rect, app, fit_world);
+            let ref_w = if node.sketch_ref_size[0] > 1.0 {
+                node.sketch_ref_size[0]
+            } else {
+                body_world.width.max(1.0)
+            };
+            let stroke_zoom = (fit_screen.width() / ref_w).clamp(0.1, 10.0);
+
             // Draw committed strokes
             for sk in &node.sketch_strokes {
                 draw_sketch_stroke_2d(
                     &clipped,
-                    body_screen,
+                    fit_screen,
                     &sk.points,
                     &sk.pressures,
                     sk.color,
                     sk.width,
                     sk.pen_style,
-                    zoom,
+                    stroke_zoom,
                 );
             }
             // Draw in-progress stroke live
@@ -1335,13 +1344,13 @@ pub(super) fn draw_node(
                     let active_p = app.active_sketch_pressures.as_deref().unwrap_or(&[]);
                     draw_sketch_stroke_2d(
                         &clipped,
-                        body_screen,
+                        fit_screen,
                         active_pts,
                         active_p,
                         app.sketch_pen_color,
                         app.sketch_pen_width,
                         app.sketch_pen_style,
-                        zoom,
+                        stroke_zoom,
                     );
                 }
             }
@@ -2107,12 +2116,27 @@ pub(super) fn render_sketch_pad_fullscreen_overlay(
         }
         gy += dot_step;
     }
-    let body_w_world = node.sketch_pad_body_rect().width.max(1.0);
-    let fs_zoom = (body_screen.width() / body_w_world).clamp(0.4, 4.0);
+    let body_w_world = node.sketch_pad_body_rect();
+    let ref_w = if node.sketch_ref_size[0] > 1.0 {
+        node.sketch_ref_size[0]
+    } else {
+        body_w_world.width.max(1.0)
+    };
+    let ref_h = if node.sketch_ref_size[1] > 1.0 {
+        node.sketch_ref_size[1]
+    } else {
+        body_w_world.height.max(1.0)
+    };
+    let fit_scale = (body_screen.width() / ref_w).min(body_screen.height() / ref_h);
+    let fit_screen = EguiRect::from_center_size(
+        body_screen.center(),
+        Vec2::new((ref_w * fit_scale).max(1.0), (ref_h * fit_scale).max(1.0)),
+    );
+    let fs_zoom = fit_scale.clamp(0.4, 4.0);
     for sk in &node.sketch_strokes {
         draw_sketch_stroke_2d(
             &clipped,
-            body_screen,
+            fit_screen,
             &sk.points,
             &sk.pressures,
             sk.color,
@@ -2125,7 +2149,7 @@ pub(super) fn render_sketch_pad_fullscreen_overlay(
         let active_p = app.active_sketch_pressures.as_deref().unwrap_or(&[]);
         draw_sketch_stroke_2d(
             &clipped,
-            body_screen,
+            fit_screen,
             active_pts,
             active_p,
             app.sketch_pen_color,

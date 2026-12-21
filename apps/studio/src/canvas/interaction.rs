@@ -384,12 +384,18 @@ pub(super) fn handle_canvas_input(
     if let Some(pad_id) = app.drawing_pad_node {
         let pad_info = app.bridge.scene.get_node(pad_id).and_then(|n| {
             if matches!(n.shape, ShapeKind::SketchPad) && !n.locked {
-                Some((n.bounds, n.sketch_pad_body_rect()))
+                let body = n.sketch_pad_body_rect();
+                let ref_sz = if n.sketch_ref_size[0] > 1.0 && n.sketch_ref_size[1] > 1.0 {
+                    n.sketch_ref_size
+                } else {
+                    [body.width.max(1.0), body.height.max(1.0)]
+                };
+                Some((n.bounds, body, ref_sz))
             } else {
                 None
             }
         });
-        if let Some((pad_bounds, body_world)) = pad_info {
+        if let Some((pad_bounds, body_world, ref_sz)) = pad_info {
             if !is_3d && !space_down && !middle_down && !secondary_down && !app.rmb_panning {
                 let (pad_screen, body_screen) = if app.sketch_pad_fullscreen {
                     let ps = canvas_rect.shrink(6.0);
@@ -406,6 +412,12 @@ pub(super) fn handle_canvas_input(
                         rect_to_screen(canvas_rect, app, body_world),
                     )
                 };
+                // Aspect-preserving fit rect inside body_screen so strokes never stretch on resize/fullscreen
+                let fit_scale = (body_screen.width() / ref_sz[0]).min(body_screen.height() / ref_sz[1]);
+                let fit_w = (ref_sz[0] * fit_scale).max(1.0);
+                let fit_h = (ref_sz[1] * fit_scale).max(1.0);
+                let fit_screen = EguiRect::from_center_size(body_screen.center(), Vec2::new(fit_w, fit_h));
+
                 let cur_pos = ui.input(|i| i.pointer.latest_pos().or(i.pointer.hover_pos()));
                 let primary_down = ui.input(|i| i.pointer.primary_down());
 
@@ -420,8 +432,8 @@ pub(super) fn handle_canvas_input(
                 }
 
                 let norm_from_screen = |pos: Pos2| -> [f32; 2] {
-                    let nx = ((pos.x - body_screen.min.x) / body_screen.width().max(1.0)).clamp(0.004, 0.996);
-                    let ny = ((pos.y - body_screen.min.y) / body_screen.height().max(1.0)).clamp(0.004, 0.996);
+                    let nx = (pos.x - fit_screen.min.x) / fit_screen.width().max(1.0);
+                    let ny = (pos.y - fit_screen.min.y) / fit_screen.height().max(1.0);
                     [nx, ny]
                 };
 
@@ -435,8 +447,8 @@ pub(super) fn handle_canvas_input(
                                     removed = n.sketch_strokes.iter().any(|s| {
                                         s.points.iter().any(|&[nx, ny]| {
                                             let sp = Pos2::new(
-                                                body_screen.min.x + nx * body_screen.width(),
-                                                body_screen.min.y + ny * body_screen.height(),
+                                                fit_screen.min.x + nx * fit_screen.width(),
+                                                fit_screen.min.y + ny * fit_screen.height(),
                                             );
                                             sp.distance(pos) <= erase_r
                                         })
@@ -451,8 +463,8 @@ pub(super) fn handle_canvas_input(
                                         n.sketch_strokes.retain(|s| {
                                             !s.points.iter().any(|&[nx, ny]| {
                                                 let sp = Pos2::new(
-                                                    body_screen.min.x + nx * body_screen.width(),
-                                                    body_screen.min.y + ny * body_screen.height(),
+                                                    fit_screen.min.x + nx * fit_screen.width(),
+                                                    fit_screen.min.y + ny * fit_screen.height(),
                                                 );
                                                 sp.distance(pos) <= erase_r
                                             })
@@ -490,8 +502,8 @@ pub(super) fn handle_canvas_input(
                                 removed = n.sketch_strokes.iter().any(|s| {
                                     s.points.iter().any(|&[nx, ny]| {
                                         let sp = Pos2::new(
-                                            body_screen.min.x + nx * body_screen.width(),
-                                            body_screen.min.y + ny * body_screen.height(),
+                                            fit_screen.min.x + nx * fit_screen.width(),
+                                            fit_screen.min.y + ny * fit_screen.height(),
                                         );
                                         sp.distance(pos) <= erase_r
                                     })
@@ -506,8 +518,8 @@ pub(super) fn handle_canvas_input(
                                     n.sketch_strokes.retain(|s| {
                                         !s.points.iter().any(|&[nx, ny]| {
                                             let sp = Pos2::new(
-                                                body_screen.min.x + nx * body_screen.width(),
-                                                body_screen.min.y + ny * body_screen.height(),
+                                                fit_screen.min.x + nx * fit_screen.width(),
+                                                fit_screen.min.y + ny * fit_screen.height(),
                                             );
                                             sp.distance(pos) <= erase_r
                                         })
@@ -519,12 +531,12 @@ pub(super) fn handle_canvas_input(
                             let next = norm_from_screen(pos);
                             let dist_px = pts.last().map_or(99.0_f32, |&[lx, ly]| {
                                 let lp = Pos2::new(
-                                    body_screen.min.x + lx * body_screen.width(),
-                                    body_screen.min.y + ly * body_screen.height(),
+                                    fit_screen.min.x + lx * fit_screen.width(),
+                                    fit_screen.min.y + ly * fit_screen.height(),
                                 );
                                 let np = Pos2::new(
-                                    body_screen.min.x + next[0] * body_screen.width(),
-                                    body_screen.min.y + next[1] * body_screen.height(),
+                                    fit_screen.min.x + next[0] * fit_screen.width(),
+                                    fit_screen.min.y + next[1] * fit_screen.height(),
                                 );
                                 lp.distance(np)
                             });
@@ -565,6 +577,9 @@ pub(super) fn handle_canvas_input(
                             }
                             app.push_undo();
                             if let Some(n) = app.bridge.scene.get_node_mut(pad_id) {
+                                if n.sketch_ref_size[0] <= 1.0 || n.sketch_ref_size[1] <= 1.0 {
+                                    n.sketch_ref_size = ref_sz;
+                                }
                                 n.sketch_strokes.push(rustflow_core::SketchStroke {
                                     points: pts,
                                     pressures,

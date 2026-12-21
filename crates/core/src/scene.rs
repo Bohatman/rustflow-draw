@@ -875,6 +875,9 @@ pub struct Node {
     pub image_data: Option<Vec<u8>>,
     #[serde(default)]
     pub sketch_strokes: Vec<SketchStroke>,
+    /// Reference body `[width, height]` captured when drawing starts so strokes preserve 1:1 aspect ratio on resize/fullscreen.
+    #[serde(default)]
+    pub sketch_ref_size: [f32; 2],
     #[serde(default)]
     pub custom_layers: Vec<SymbolLayer>,
     #[serde(default)]
@@ -908,6 +911,7 @@ impl Node {
             tree_items: Vec::new(),
             image_data: None,
             sketch_strokes: Vec::new(),
+            sketch_ref_size: [0.0, 0.0],
             custom_layers: Vec::new(),
             icon: None,
             flow_rule: NodeFlowRule::default(),
@@ -1026,6 +1030,31 @@ impl Node {
             self.bounds.y + header_h + 2.0,
             (self.bounds.width - pad * 2.0).max(8.0),
             (self.bounds.height - header_h - pad - 2.0).max(8.0),
+        )
+    }
+
+    /// Aspect-preserving centered coordinate frame inside `target` so sketch strokes
+    /// never stretch or distort when the SketchPad is resized or opened in fullscreen.
+    pub fn sketch_fit_rect(&self, target: Rect) -> Rect {
+        let body = self.sketch_pad_body_rect();
+        let ref_w = if self.sketch_ref_size[0] > 1.0 {
+            self.sketch_ref_size[0]
+        } else {
+            body.width.max(1.0)
+        };
+        let ref_h = if self.sketch_ref_size[1] > 1.0 {
+            self.sketch_ref_size[1]
+        } else {
+            body.height.max(1.0)
+        };
+        let scale = (target.width / ref_w).min(target.height / ref_h);
+        let dw = (ref_w * scale).max(1.0);
+        let dh = (ref_h * scale).max(1.0);
+        Rect::new(
+            target.x + (target.width - dw) * 0.5,
+            target.y + (target.height - dh) * 0.5,
+            dw,
+            dh,
         )
     }
 }

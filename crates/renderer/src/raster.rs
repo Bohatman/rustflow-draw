@@ -1197,10 +1197,12 @@ impl HeadlessFramebuffer {
                 }
                 ShapeKind::SketchPad => {
                     let body_w = node.sketch_pad_body_rect();
+                    let fit_w = node.sketch_fit_rect(body_w);
                     let btl = vp.world_to_screen(Point::new(body_w.x, body_w.y));
-                    let bbr = vp.world_to_screen(Point::new(body_w.right(), body_w.bottom()));
-                    let bw = (bbr.x - btl.x).max(1.0);
-                    let bh = (bbr.y - btl.y).max(1.0);
+                    let ftl = vp.world_to_screen(Point::new(fit_w.x, fit_w.y));
+                    let fbr = vp.world_to_screen(Point::new(fit_w.right(), fit_w.bottom()));
+                    let fw = (fbr.x - ftl.x).max(1.0);
+                    let fh = (fbr.y - ftl.y).max(1.0);
                     let hdr_bottom = (btl.y - (2.0 * vp.zoom).clamp(1.0, 6.0)).clamp(tl.y + 4.0, br.y);
                     self.fill_rect_aa(
                         tl.x.round() as i32 + 1,
@@ -1247,7 +1249,7 @@ impl HeadlessFramebuffer {
                         let pts: Vec<Point> = sk
                             .points
                             .iter()
-                            .map(|&[nx, ny]| Point::new(btl.x + nx * bw, btl.y + ny * bh))
+                            .map(|&[nx, ny]| Point::new(ftl.x + nx * fw, ftl.y + ny * fh))
                             .collect();
                         match sk.pen_style {
                             rustflow_core::PenStyle::Ballpoint => {

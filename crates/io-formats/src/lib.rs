@@ -1315,8 +1315,9 @@ pub fn export_animated_svg_with_bg(
         let center: Point = node.bounds.center();
         svg.push_str(&format!("    <g clip-path=\"url(#node-clip-{})\">\n", node.id));
         if matches!(node.shape, ShapeKind::SketchPad) {
-            let body = node.sketch_pad_body_rect();
-            let hdr_y = body.y - 2.0;
+            let body_raw = node.sketch_pad_body_rect();
+            let body = node.sketch_fit_rect(body_raw);
+            let hdr_y = body_raw.y - 2.0;
             svg.push_str(&format!(
                 "      <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#cbd5e1\" stroke-width=\"1\"/>\n",
                 node.bounds.x, hdr_y, node.bounds.right(), hdr_y
