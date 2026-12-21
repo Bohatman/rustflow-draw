@@ -1187,11 +1187,15 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
 
                 // High-contrast Menu button (File / Edit / View / Pages / Help)
                 ui.scope(|ui| {
+                    ui.spacing_mut().button_padding = egui::vec2(8.0, 5.0);
                     let v = ui.visuals_mut();
                     v.button_frame = true;
                     let menu_fill = Color32::from_rgb(30, 64, 175);
                     let menu_hover = Color32::from_rgb(37, 99, 235);
                     let menu_border = Stroke::new(1.2_f32, Color32::from_rgb(23, 37, 84));
+                    v.widgets.inactive.corner_radius = egui::CornerRadius::same(5);
+                    v.widgets.hovered.corner_radius = egui::CornerRadius::same(5);
+                    v.widgets.open.corner_radius = egui::CornerRadius::same(5);
                     v.widgets.inactive.bg_fill = menu_fill;
                     v.widgets.inactive.weak_bg_fill = menu_fill;
                     v.widgets.inactive.bg_stroke = menu_border;
@@ -1206,7 +1210,7 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                     v.widgets.open.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE);
                     let drill_id = egui::Id::new("mobile_menu_drill_page");
                     let menu_resp = ui.menu_button(
-                        RichText::new("  Menu  ").strong().size(12.0).color(Color32::WHITE),
+                        RichText::new("Menu").strong().size(11.0).color(Color32::WHITE),
                         |ui| {
                             let is_dark = matches!(app.theme_mode, ThemeMode::Dark);
                             // Suppress egui's default menu popup frame so only our crisp rounded card shows
@@ -1745,8 +1749,9 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                         },
                     ))
                     .corner_radius(5.0);
+                    let story_w = if step_n > 0 { 60.0 } else { 44.0 };
                     if ui
-                        .add(btn_story)
+                        .add_sized([story_w, 26.0], btn_story)
                         .on_hover_text("Interactive Step-by-Step Story & Presentation Mode")
                         .clicked()
                     {
