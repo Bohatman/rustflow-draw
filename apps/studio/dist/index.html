@@ -73,7 +73,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       height: 100%;
       overflow: hidden;
       overscroll-behavior: none;
-      background: #c8c8cc;
+      background: #eaecf2;
       touch-action: none;
       -webkit-user-select: none;
       user-select: none;
@@ -92,7 +92,14 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       padding-bottom: env(safe-area-inset-bottom, 0px);
       padding-left: env(safe-area-inset-left, 0px);
       overflow: hidden;
-      background: #c8c8cc;
+      background: #eaecf2;
+    }
+    :fullscreen #app_shell,
+    :-webkit-full-screen #app_shell {
+      top: 0 !important;
+      height: 100vh !important;
+      height: 100dvh !important;
+      padding: 0 !important;
     }
     canvas#bohat_canvas {
       display: block;
@@ -199,6 +206,12 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         setTimeout(function() { applyViewportNow(true); }, 120);
         setTimeout(function() { applyViewportNow(true); }, 320);
       }, { passive: true });
+      function onFullscreenChange() {
+        applyViewportNow(true);
+        setTimeout(function() { applyViewportNow(true); }, 120);
+      }
+      document.addEventListener('fullscreenchange', onFullscreenChange, { passive: true });
+      document.addEventListener('webkitfullscreenchange', onFullscreenChange, { passive: true });
       window.addEventListener('focusout', function() {
         setTimeout(function() { applyViewportNow(false); }, 180);
       }, { passive: true });
