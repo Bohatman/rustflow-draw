@@ -392,9 +392,13 @@ pub(super) fn handle_canvas_input(
                 let cur_pos = ui.input(|i| i.pointer.latest_pos().or(i.pointer.hover_pos()));
                 let primary_down = ui.input(|i| i.pointer.primary_down());
 
-                if let Some(pos) = cur_pos {
-                    if body_screen.contains(pos) {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                let pointer_on_canvas = response.hovered();
+
+                if pointer_on_canvas {
+                    if let Some(pos) = cur_pos {
+                        if body_screen.contains(pos) {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                        }
                     }
                 }
 
@@ -404,7 +408,7 @@ pub(super) fn handle_canvas_input(
                     [nx, ny]
                 };
 
-                if primary_pressed {
+                if primary_pressed && pointer_on_canvas {
                     if let Some(pos) = cur_pos {
                         if body_screen.contains(pos) {
                             if app.sketch_eraser_mode {
