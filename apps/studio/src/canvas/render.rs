@@ -1276,7 +1276,7 @@ pub(super) fn draw_node(
             _ => Align2::CENTER_CENTER,
         };
         if let Some(icon) = node.icon {
-            let icon_sz = (srect.width().min(srect.height() * if has_body { 0.50 } else { 0.68 }))
+            let icon_sz = (srect.width().min(srect.height() * if has_body { 0.38 } else { 0.62 }))
                 .max(4.0);
             let icon_center_y = srect.min.y + icon_sz * 0.5 + (4.0 * zoom).clamp(1.0, 12.0);
             let icon_rect = EguiRect::from_center_size(
@@ -1297,7 +1297,7 @@ pub(super) fn draw_node(
             let body_font = (font_size * 0.80).clamp(2.5, 72.0);
             if has_body && body_font >= 3.0 {
                 let body_max_chars = ((srect.width() - (14.0 * zoom).clamp(2.0, 24.0)) / (body_font * 0.54).max(1.0)).floor().max(6.0) as usize;
-                let mut by = title_y + body_font * 0.8 + (4.0 * zoom).clamp(1.0, 10.0);
+                let mut by = title_y + font_size * 0.58 + (2.5 * zoom).clamp(0.5, 6.0);
                 let line_h = body_font + (2.5 * zoom).clamp(0.8, 8.0);
                 for raw_line in node.body.lines() {
                     if by > srect.max.y - (5.0 * zoom).clamp(1.0, 10.0) {
@@ -1922,10 +1922,10 @@ pub(super) fn node_title_screen_pos(srect: EguiRect, node: &Node, zoom: f32) -> 
     let base_pos = match node.text_style.position {
         NodeTextPosition::Auto => {
             if node.icon.is_some() {
-                let icon_sz = (srect.width().min(srect.height() * if has_body { 0.50 } else { 0.68 }))
+                let icon_sz = (srect.width().min(srect.height() * if has_body { 0.38 } else { 0.62 }))
                     .max(4.0);
                 let icon_bottom = srect.min.y + icon_sz + (4.0 * zoom).clamp(1.0, 12.0);
-                let title_y = icon_bottom + (font_size * 0.68) + (3.0 * zoom).clamp(0.5, 8.0);
+                let title_y = icon_bottom + (font_size * 0.58) + (2.0 * zoom).clamp(0.5, 5.0);
                 Pos2::new(srect.center().x, title_y)
             } else if has_body {
                 let title_y = srect.min.y + (16.0 * zoom).clamp(3.0, 48.0);

@@ -658,7 +658,7 @@ impl HeadlessFramebuffer {
             let br_r = (w.min(h) * 0.105).round().clamp(5.0, 10.0) as i32;
             let (bx, by) = if node.icon.is_some() {
                 let has_body = !node.body.trim().is_empty();
-                let icon_sz = (w.min(h * if has_body { 0.50 } else { 0.68 })).max(16.0);
+                let icon_sz = (w.min(h * if has_body { 0.38 } else { 0.62 })).max(16.0);
                 let iy = tl.y + (4.0 * vp.zoom).clamp(2.0, 16.0);
                 ((cx + icon_sz * 0.44).round() as i32, (iy + icon_sz * 0.06).round() as i32)
             } else {
@@ -1210,7 +1210,7 @@ impl HeadlessFramebuffer {
             if let Some(icon) = node.icon {
                 let icon_text_col = ensure_contrast_against(text_col, canvas_bg);
                 let has_body = !node.body.trim().is_empty();
-                let icon_sz = (w.min(h * if has_body { 0.50 } else { 0.68 }))
+                let icon_sz = (w.min(h * if has_body { 0.38 } else { 0.62 }))
                     .max(16.0);
                 let iy = tl.y + (4.0 * vp.zoom).clamp(2.0, 16.0);
                 let ix = cx - icon_sz * 0.5;
@@ -1374,7 +1374,7 @@ impl HeadlessFramebuffer {
             let br_r = (w.min(h) * 0.105).round().clamp(5.0, 9.0) as i32;
             let (bx, by) = if node.icon.is_some() {
                 let has_body = !node.body.trim().is_empty();
-                let icon_sz = (w.min(h * if has_body { 0.50 } else { 0.68 })).max(16.0);
+                let icon_sz = (w.min(h * if has_body { 0.38 } else { 0.62 })).max(16.0);
                 let iy = tl.y + (4.0 * vp.zoom).clamp(2.0, 16.0);
                 ((cx + icon_sz * 0.44).round() as i32, (iy + icon_sz * 0.06).round() as i32)
             } else {

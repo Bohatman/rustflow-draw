@@ -1029,10 +1029,10 @@ pub enum EdgeArrowStyle {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum EdgeLabelPlacement {
+    #[default]
     Center,
     Above,
     Below,
-    #[default]
     AlongPath,
 }
 
@@ -1054,10 +1054,10 @@ impl Default for EdgeLabelStyle {
             font_size: 11.5,
             text_color: ColorRgba::SLATE_900,
             bg_color: ColorRgba::new(1.0, 1.0, 1.0, 0.94),
-            show_bg: false,
+            show_bg: true,
             position: 0.5,
             offset_y: 0.0,
-            placement: EdgeLabelPlacement::AlongPath,
+            placement: EdgeLabelPlacement::Center,
         }
     }
 }

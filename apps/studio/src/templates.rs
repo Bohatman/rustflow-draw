@@ -994,9 +994,9 @@ pub fn instantiate_template(
             let p2 = b.node("CDC Source", "Debezium / DB", C1, R2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Debezium), blue, s1);
 
             let s2 = b.section("2. Apache Kafka 2.x/3.x (ZooKeeper)", X2, TOP_Y, W1, H3, indigo);
-            let zk = b.node("ZooKeeper Ensemble", "Metadata Quorum", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::ZooKeeper), amber, s2);
+            let zk = b.node("ZooKeeper Ensemble", "Metadata Quorum", C2A, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::ZooKeeper), amber, s2);
             let brokers = b.node("Kafka Brokers", "Partitions & Replicas", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), indigo, s2);
-            let sr = b.node("Schema Registry", "Avro / Protobuf", C2A, R2, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Storage), purple, s2);
+            let sr = b.node("Schema Registry", "Avro / Protobuf", C2A, R2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Storage), purple, s2);
             b.set_instances(zk, ctl);
             b.set_instances(brokers, pri);
 
@@ -1022,9 +1022,9 @@ pub fn instantiate_template(
             let p2 = b.node("IoT / Edge", "Telemetry Stream", C1, R2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Globe), blue, s1);
 
             let s2 = b.section("2. Apache Kafka 3.7+ / 4.0 (KRaft)", X2, TOP_Y, W1, H3, indigo);
-            let kraft = b.node("KRaft Controllers", "Raft Metadata Quorum", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Lock), emerald, s2);
+            let kraft = b.node("KRaft Controllers", "Raft Metadata Quorum", C2A, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Lock), emerald, s2);
             let brokers = b.node("Kafka Brokers", "KRaft Partition Leaders", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), indigo, s2);
-            let sr = b.node("Schema Registry", "Avro / JSON Schema", C2A, R2, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Storage), purple, s2);
+            let sr = b.node("Schema Registry", "Avro / JSON Schema", C2A, R2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Storage), purple, s2);
             b.set_instances(kraft, ctl);
             b.set_instances(brokers, pri);
 
@@ -1048,9 +1048,9 @@ pub fn instantiate_template(
             let p1 = b.node("App Producers", "Services & APIs", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
 
             let s2 = b.section("2. Confluent Platform (Self-Managed)", X2, TOP_Y, W2, H3, blue);
-            let cc = b.node("Control Center", "Monitoring & Ops", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Monitor), purple, s2);
+            let cc = b.node("Control Center", "Monitoring & Ops", C2A, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), purple, s2);
             let brokers = b.node("Confluent Server", "KRaft + Tiered Storage", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Confluent), blue, s2);
-            let sr = b.node("Schema Registry", "Data Contracts", C2A, R2, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Lock), purple, s2);
+            let sr = b.node("Schema Registry", "Data Contracts", C2A, R2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Lock), purple, s2);
             let ksql = b.node("ksqlDB / Connect", "SQL Stream Processing", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s2);
             b.set_instances(brokers, pri);
             b.set_instances(sr, ctl.min(3));
@@ -1074,7 +1074,7 @@ pub fn instantiate_template(
             let p1 = b.node("App & SaaS", "Producers / Webhooks", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Globe), blue, s1);
 
             let s2 = b.section("2. Confluent Cloud (Kora Serverless)", X2, TOP_Y, W2, H2, blue);
-            let sr = b.node("Stream Governance", "Schema + Data Catalog", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Lock), purple, s2);
+            let sr = b.node("Stream Governance", "Schema + Data Catalog", C2A, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Lock), purple, s2);
             let kora = b.node("Kora Cluster", "Elastic Compute + S3", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Confluent), blue, s2);
             let flink = b.node("Confluent Flink", "Serverless Flink SQL", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsFlink), indigo, s2);
             let conn = b.node("Managed Connect", "Zero-Ops Connectors", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s2);
@@ -1098,10 +1098,10 @@ pub fn instantiate_template(
             let p1 = b.node("OpenShift Apps", "Quarkus / Spring", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), red, s1);
 
             let s2 = b.section("2. OpenShift AMQ Streams 2.x (ZK)", X2, TOP_Y, W2, H3, red);
-            let op = b.node("Cluster Operator", "Strimzi Reconciler", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::OpenShift), red, s2);
-            let zk = b.node("ZooKeeper Pods", "StatefulSet Quorum", C2B, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::ZooKeeper), amber, s2);
+            let op = b.node("Cluster Operator", "Strimzi Reconciler", C2A, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::OpenShift), red, s2);
+            let zk = b.node("ZooKeeper Pods", "StatefulSet Quorum", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::ZooKeeper), amber, s2);
             let brokers = b.node("Kafka Brokers", "StatefulSet + PVC", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), red, s2);
-            let ent = b.node("Entity Operator", "Topic & User Ops", C2B, R2, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Microservice), slate, s2);
+            let ent = b.node("Entity Operator", "Topic & User Ops", C2B, R2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), slate, s2);
             b.set_instances(zk, ctl);
             b.set_instances(brokers, pri);
 
@@ -1122,9 +1122,9 @@ pub fn instantiate_template(
             let p1 = b.node("OpenShift Apps", "Producers", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), red, s1);
 
             let s2 = b.section("2. OpenShift Streams 2.7+ (KRaft)", X2, TOP_Y, W1, H3, red);
-            let op = b.node("Strimzi Operator", "KafkaNodePool CRDs", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::OpenShift), red, s2);
+            let op = b.node("Strimzi Operator", "KafkaNodePool CRDs", C2A, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::OpenShift), red, s2);
             let brokers = b.node("KRaft NodePools", "Controller + Brokers", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), red, s2);
-            let cc = b.node("Cruise Control", "Auto Rebalance", C2A, R2, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::LoadBalancer), purple, s2);
+            let cc = b.node("Cruise Control", "Auto Rebalance", C2A, R2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::LoadBalancer), purple, s2);
             b.set_instances(brokers, pri);
 
             let s3 = b.section("3. Consumers & DR", X3_AFTER_W1, TOP_Y, W2, H3, emerald);
@@ -1166,7 +1166,7 @@ pub fn instantiate_template(
             let p1 = b.node("Producers", "EC2 / EKS Services", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsEc2), amber, s1);
 
             let s2 = b.section("2. AWS VPC (MSK Provisioned - ZK)", X2, TOP_Y, W2, H2, amber);
-            let zk = b.node("Managed ZooKeeper", "AWS Quorum Nodes", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::ZooKeeper), slate, s2);
+            let zk = b.node("Managed ZooKeeper", "AWS Quorum Nodes", C2A, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::ZooKeeper), slate, s2);
             let msk = b.node("MSK Brokers", "Multi-AZ Provisioned", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsMsk), amber, s2);
             let conn = b.node("MSK Connect", "Managed Connect", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s2);
             b.set_instances(zk, ctl);
@@ -1187,7 +1187,7 @@ pub fn instantiate_template(
             let p1 = b.node("Producers", "EKS / EC2 / API GW", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsApiGateway), amber, s1);
 
             let s2 = b.section("2. AWS VPC (MSK KRaft 3.7+)", X2, TOP_Y, W2, H2, amber);
-            let glue = b.node("Glue Schema Reg", "Avro / Protobuf", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::AwsGlue), purple, s2);
+            let glue = b.node("Glue Schema Reg", "Avro / Protobuf", C2A, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsGlue), purple, s2);
             let msk = b.node("MSK KRaft Cluster", "Multi-AZ + Tiered", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsMsk), amber, s2);
             let flink = b.node("Managed Flink", "Stateful Stream App", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsFlink), indigo, s2);
             let conn = b.node("MSK Connect", "Sink Connectors", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s2);
@@ -1226,7 +1226,7 @@ pub fn instantiate_template(
         }
         ("cloud-microservices", "sync-rest") => {
             let s1 = b.section("1. Edge & Clients", X1, TOP_Y, W1, H2, blue);
-            let users = b.node("Web / Mobile", "Clients", C1, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Users), blue, s1);
+            let users = b.node("Web / Mobile", "Clients", C1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Users), blue, s1);
             let gw = b.node("API Gateway", "Auth & Rate Limit", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsApiGateway), indigo, s1);
 
             let s2 = b.section("2. Kubernetes Services", X2, TOP_Y, W1, H2, indigo);
@@ -1249,7 +1249,7 @@ pub fn instantiate_template(
         }
         ("cloud-microservices", _) => {
             let s1 = b.section("1. Edge & Gateway", X1, TOP_Y, W1, H2, blue);
-            let users = b.node("Clients", "Web & Mobile", C1, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Users), blue, s1);
+            let users = b.node("Clients", "Web & Mobile", C1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Users), blue, s1);
             let gw = b.node("API Gateway", "Load Balancer", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsApiGateway), indigo, s1);
 
             let s2 = b.section("2. Microservices & Event Bus", X2, TOP_Y, W2, H2, indigo);
@@ -1273,7 +1273,7 @@ pub fn instantiate_template(
         }
         ("ai-rag-pipeline", "azure-openai") => {
             let s1 = b.section("1. Client", X1, TOP_Y, W1, H2, blue);
-            let user = b.node("Enterprise User", "Web / Teams", C1, RM2, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::MsTeams), blue, s1);
+            let user = b.node("Enterprise User", "Web / Teams", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::MsTeams), blue, s1);
 
             let s2 = b.section("2. Azure AI RAG Pipeline", X2, TOP_Y, W2, H2, indigo);
             let orch = b.node("AI Orchestrator", "Prompt + Guardrails", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), indigo, s2);
@@ -1314,7 +1314,7 @@ pub fn instantiate_template(
         // --- De Facto Standard Technologies ---
         ("k8s-production", "ingress-nginx") => {
             let s1 = b.section("1. Edge Traffic", X1, TOP_Y, W1, H2, blue);
-            let users = b.node("External Clients", "HTTPS / DNS", C1, RM2, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Globe), blue, s1);
+            let users = b.node("External Clients", "HTTPS / DNS", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Globe), blue, s1);
 
             let s2 = b.section("2. Kubernetes Cluster (Ingress)", X2, TOP_Y, W2, H2, indigo);
             let ing = b.node("Ingress NGINX", "TLS + Path Rules", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Nginx), indigo, s2);
@@ -1334,7 +1334,7 @@ pub fn instantiate_template(
         }
         ("k8s-production", _) => {
             let s1 = b.section("1. Edge Traffic", X1, TOP_Y, W1, H2, blue);
-            let users = b.node("External Clients", "HTTPS / gRPC", C1, RM2, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Globe), blue, s1);
+            let users = b.node("External Clients", "HTTPS / gRPC", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Globe), blue, s1);
 
             let s2 = b.section("2. Kubernetes 1.30+ (Gateway API)", X2, TOP_Y, W2, H2, indigo);
             let gw = b.node("Gateway Controller", "HTTPRoute / Canary", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::LoadBalancer), indigo, s2);
@@ -1401,7 +1401,7 @@ pub fn instantiate_template(
             b.set_instances(app, wrk);
 
             let s2 = b.section("2. Redis Sentinel HA", X2, TOP_Y, W2, H2, red);
-            let sent = b.node("Redis Sentinel", "Failover Quorum", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Monitor), amber, s2);
+            let sent = b.node("Redis Sentinel", "Failover Quorum", C2A, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), amber, s2);
             let r_pri = b.node("Redis Primary", "Read / Write", C2A, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Redis), red, s2);
             let r_rep = b.node("Redis Replicas", "Async Replication", C2B, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Redis), red, s2);
             b.set_instances(sent, ctl);
@@ -1440,7 +1440,7 @@ pub fn instantiate_template(
 
             let s2 = b.section("2. BFF & Identity Provider", X2, TOP_Y, W2, H2, indigo);
             let bff = b.node("BFF Auth Proxy", "Session + Token Vault", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Lock), indigo, s2);
-            let idp = b.node("OIDC IdP", "Keycloak / Auth0", C2B, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Keycloak), amber, s2);
+            let idp = b.node("OIDC IdP", "Keycloak / Auth0", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Keycloak), amber, s2);
             let redis = b.node("Session Store", "Encrypted Tokens", C2B, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Redis), red, s2);
             b.set_instances(bff, ctl);
             b.set_instances(idp, pri);
@@ -1459,7 +1459,7 @@ pub fn instantiate_template(
             let cli = b.node("Web / Mobile App", "OAuth 2.1 + PKCE", C1, RM2, NW, NH, ShapeKind::MobileScreen, Some(SymbolIcon::MobileApp), blue, s1);
 
             let s2 = b.section("2. Identity & Edge Gateway", X2, TOP_Y, W1, H2, indigo);
-            let idp = b.node("Auth Server (IdP)", "OIDC + JWT Issuer", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Keycloak), amber, s2);
+            let idp = b.node("Auth Server (IdP)", "OIDC + JWT Issuer", C2A, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Keycloak), amber, s2);
             let gw = b.node("API Gateway", "JWT + JWKS Verify", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Lock), indigo, s2);
             b.set_instances(idp, pri);
             b.set_instances(gw, ctl);
@@ -1600,7 +1600,7 @@ pub fn instantiate_template(
         }
         ("pattern-strangler", _) => {
             let s1 = b.section("1. Clients", X1, TOP_Y, W1, H2, blue);
-            let cli = b.node("Web / API Clients", "Unchanged Endpoints", C1, RM2, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Users), blue, s1);
+            let cli = b.node("Web / API Clients", "Unchanged Endpoints", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Users), blue, s1);
 
             let s2 = b.section("2. Strangler Facade & Services", X2, TOP_Y, W2, H2, amber);
             let fac = b.node("Strangler Facade", "Path / Feature Router", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::LoadBalancer), amber, s2);
@@ -1803,7 +1803,7 @@ pub fn instantiate_template(
             b.set_instances(igw, wrk);
 
             let s2 = b.section("2. Service Mesh (Envoy Sidecars)", X2, TOP_Y, W2, H2, indigo);
-            let istiod = b.node("Istio Control Plane", "CA Certs + xDS Config", C2A, R0, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Istio), purple, s2);
+            let istiod = b.node("Istio Control Plane", "CA Certs + xDS Config", C2A, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Istio), purple, s2);
             let svc_a = b.node("Service A + Envoy", "mTLS Sidecar Proxy", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Istio), indigo, s2);
             let svc_b = b.node("Service B + Envoy", "mTLS Sidecar Proxy", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Istio), indigo, s2);
             b.set_instances(istiod, ctl);
@@ -2023,7 +2023,7 @@ pub fn instantiate_template(
         }
         ("net-hybrid-vpn", "zero-trust-ztna") => {
             let s1 = b.section("1. Remote Workforce", X1, TOP_Y, W1, H2, blue);
-            let usr = b.node("Managed Devices", "Device Posture + MFA", C1, RM2, NW, NH, ShapeKind::RoundedRect, Some(SymbolIcon::Users), blue, s1);
+            let usr = b.node("Managed Devices", "Device Posture + MFA", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Users), blue, s1);
 
             let s2 = b.section("2. Zero-Trust Broker (ZTNA)", X2, TOP_Y, W2, H2, indigo);
             let zt = b.node("ZTNA Policy Edge", "Identity & Per-App Auth", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Lock), indigo, s2);
