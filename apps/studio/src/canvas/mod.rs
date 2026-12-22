@@ -971,11 +971,15 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                             resp.request_focus();
                             focused_now = true;
                         }
-                        if enter_pressed {
-                            commit = true;
-                        }
+                        let clicked_outside = !needs_focus
+                            && ui.input(|i| i.pointer.primary_pressed())
+                            && ui
+                                .input(|i| i.pointer.interact_pos())
+                                .is_some_and(|p| !resp.rect.expand(6.0).contains(p));
                         if esc_pressed {
                             cancel = true;
+                        } else if enter_pressed || (!needs_focus && resp.lost_focus()) || clicked_outside {
+                            commit = true;
                         }
                     }
                 });
