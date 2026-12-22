@@ -215,10 +215,12 @@
       }, true);
 
       // Reliable browser Copy / Cut / Paste bridge for WASM canvas
-      // (eframe drops browser `paste` events when the OS clipboard holds image/png with empty text/plain)
+      // Auto-detects external pasted images (screenshots/PNG/JPEG) vs. Bohat Draw's own PNG copy vs. text/Mermaid/XML
       window.__bohatPendingCopy = false;
       window.__bohatPendingCut = false;
       window.__bohatPendingPaste = null;
+      window.__bohatPendingPasteImage = null;
+      window.__bohatLastSelfPngLen = -1;
       function isNativeTextTarget(t) {
         if (!t) return false;
         var tag = (t.tagName || '').toUpperCase();
@@ -234,6 +236,31 @@
       }, true);
       window.addEventListener('paste', function(e) {
         if (isNativeTextTarget(e.target)) return;
+        try {
+          var cd = e.clipboardData;
+          if (cd && cd.items) {
+            for (var i = 0; i < cd.items.length; i++) {
+              var item = cd.items[i];
+              if (item && item.type && item.type.indexOf('image/') === 0) {
+                var file = item.getAsFile();
+                if (file && file.size > 0 && file.size !== window.__bohatLastSelfPngLen) {
+                  var fname = file.name || 'Pasted Image';
+                  var reader = new FileReader();
+                  reader.onload = function() {
+                    if (reader.result) {
+                      window.__bohatPendingPasteImage = {
+                        name: fname,
+                        bytes: new Uint8Array(reader.result)
+                      };
+                    }
+                  };
+                  reader.readAsArrayBuffer(file);
+                  return;
+                }
+              }
+            }
+          }
+        } catch (_) {}
         var txt = '';
         try {
           if (e.clipboardData) txt = e.clipboardData.getData('text/plain') || '';
@@ -287,6 +314,7 @@
       };
       window.__bohatCopyPng = function(bytes) {
         try {
+          window.__bohatLastSelfPngLen = bytes ? bytes.length : -1;
           var blob = new Blob([bytes], { type: 'image/png' });
           if (navigator.clipboard && window.ClipboardItem) {
             navigator.clipboard.write([

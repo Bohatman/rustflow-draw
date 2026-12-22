@@ -1045,19 +1045,68 @@ impl BohatDrawApp {
     }
 
     pub fn paste_clipboard_with_text(&mut self, pasted_text: Option<&str>) {
-        let non_empty_pasted = pasted_text.filter(|s| !s.is_empty());
-        let local_fallback = if self.clipboard_nodes.is_empty() {
-            platform::load_local_clipboard()
-        } else {
-            None
-        };
-        let raw_opt = non_empty_pasted.or(local_fallback.as_deref());
-        if let Some(raw) = raw_opt {
+        if let Some(raw) = pasted_text.map(str::trim).filter(|s| !s.is_empty()) {
+            // 1. Lossless Bohat Draw vector payload
             if let Some(json) = raw.strip_prefix("BOHAT_CLIP_V1:") {
                 if let Ok((nodes, edges)) = serde_json::from_str::<(Vec<Node>, Vec<Edge>)>(json) {
                     if !nodes.is_empty() {
                         self.clipboard_nodes = nodes;
                         self.clipboard_edges = edges;
+                    }
+                }
+                self.paste_clipboard();
+                return;
+            }
+            // 2. Auto-detect Draw.io XML diagram
+            if raw.starts_with("<mxfile") || raw.starts_with("<mxGraphModel") {
+                self.load_diagram_text("Pasted Diagram.drawio", raw);
+                return;
+            }
+            // 3. Auto-detect Mermaid flowchart
+            let lower = raw.to_ascii_lowercase();
+            if lower.starts_with("flowchart ")
+                || lower.starts_with("flowchart\n")
+                || lower.starts_with("graph ")
+                || lower.starts_with("graph\n")
+            {
+                self.load_diagram_text("Pasted Diagram.mmd", raw);
+                return;
+            }
+            // 4. Auto-detect plain text -> create a TextBox directly on the canvas
+            let center = self.bridge.viewport.screen_to_world(Point::new(
+                self.bridge.viewport.screen_width * 0.5,
+                self.bridge.viewport.screen_height * 0.5,
+            ));
+            let longest_line = raw.lines().map(|l| l.chars().count()).max().unwrap_or(10);
+            let line_count = raw.lines().count().max(1);
+            let w = (longest_line as f32 * 8.5 + 32.0).clamp(140.0, 420.0);
+            let h = (line_count as f32 * 22.0 + 24.0).clamp(44.0, 260.0);
+            self.push_undo();
+            let id = self.bridge.scene.allocate_id();
+            let mut node = Node::new_shape(
+                id,
+                raw,
+                Rect::new(center.x - w * 0.5, center.y - h * 0.5, w, h),
+                ShapeKind::TextBox,
+            );
+            node.rebuild_ports();
+            self.bridge.scene.insert_node(node);
+            self.bridge.scene.normalize_layer_order();
+            self.bridge.selection.select_node(id, false);
+            self.set_status("Pasted text as TextBox on canvas");
+            self.broadcast_scene_snapshot();
+            return;
+        }
+
+        // Empty text (e.g. own 2x PNG copy or toolbar Paste): paste Bohat Draw vector selection
+        if self.clipboard_nodes.is_empty() {
+            if let Some(local_raw) = platform::load_local_clipboard() {
+                if let Some(json) = local_raw.strip_prefix("BOHAT_CLIP_V1:") {
+                    if let Ok((nodes, edges)) = serde_json::from_str::<(Vec<Node>, Vec<Edge>)>(json) {
+                        if !nodes.is_empty() {
+                            self.clipboard_nodes = nodes;
+                            self.clipboard_edges = edges;
+                        }
                     }
                 }
             }
@@ -2881,12 +2930,16 @@ impl BohatDrawApp {
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         let (js_copy, js_cut, js_paste) = platform::take_browser_clipboard_action();
+        let js_paste_image = platform::take_browser_pasted_image();
         if self.bridge.document.active_page().kind == rustflow_core::PageKind::Document
             || ctx.wants_keyboard_input()
             || self.editing_node.is_some()
             || self.editing_edge.is_some()
         {
             return;
+        }
+        if let Some((img_name, img_bytes)) = js_paste_image {
+            self.apply_image_bytes(None, img_name, img_bytes, ctx);
         }
         let (
             do_delete,

@@ -1044,3 +1044,34 @@ pub fn take_browser_clipboard_action() -> (bool, bool, Option<String>) {
 pub fn take_browser_clipboard_action() -> (bool, bool, Option<String>) {
     (false, false, None)
 }
+
+/// Drains an externally pasted image (`image/*` from OS clipboard) captured by `index.html`.
+#[cfg(target_arch = "wasm32")]
+pub fn take_browser_pasted_image() -> Option<(String, Vec<u8>)> {
+    use wasm_bindgen::JsCast;
+    let win = web_sys::window()?;
+    let key = wasm_bindgen::JsValue::from_str("__bohatPendingPasteImage");
+    let val = js_sys::Reflect::get(&win, &key).ok()?;
+    if val.is_null() || val.is_undefined() {
+        return None;
+    }
+    let _ = js_sys::Reflect::set(&win, &key, &wasm_bindgen::JsValue::NULL);
+    let name = js_sys::Reflect::get(&val, &wasm_bindgen::JsValue::from_str("name"))
+        .ok()
+        .and_then(|v| v.as_string())
+        .unwrap_or_else(|| "Pasted Image".to_string());
+    let bytes_val = js_sys::Reflect::get(&val, &wasm_bindgen::JsValue::from_str("bytes")).ok()?;
+    let u8a = bytes_val.dyn_into::<js_sys::Uint8Array>().ok()?;
+    let mut vec = vec![0u8; u8a.length() as usize];
+    u8a.copy_to(&mut vec);
+    if vec.is_empty() {
+        None
+    } else {
+        Some((name, vec))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn take_browser_pasted_image() -> Option<(String, Vec<u8>)> {
+    None
+}
