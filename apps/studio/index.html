@@ -209,17 +209,23 @@
         window.visualViewport.addEventListener('resize', syncViewport, { passive: true });
       }
       // Reliable browser Copy / Cut / Paste bridge for WASM canvas
-      // Works on ALL keyboard layouts (English, Thai, CJK, etc.) via e.code, and auto-detects
-      // external pasted images vs. Bohat Draw's own PNG copy vs. text/Mermaid/XML.
+      // Note: Do NOT ignore <input> here — eframe's hidden `text_agent` IS an <input> that receives focus!
+      // Rust's `handle_shortcuts` already gates on `ctx.wants_keyboard_input() || editing_node || editing_edge`.
       window.__bohatPendingCopy = false;
       window.__bohatPendingCut = false;
       window.__bohatPendingPaste = null;
       window.__bohatPendingPasteImage = null;
       window.__bohatLastSelfPngLen = -1;
+      window.__bohatSelfCopyActive = false;
       var lastCopyMs = 0;
       var lastCutMs = 0;
       var lastPasteMs = 0;
       var pasteFallbackTimer = null;
+
+      window.addEventListener('blur', function() {
+        // User left the tab (e.g. to take a screenshot or copy an external image/text)
+        window.__bohatSelfCopyActive = false;
+      });
 
       function wakeEframe() {
         try {
@@ -227,11 +233,6 @@
           var c = document.getElementById('bohat_canvas');
           if (c) c.dispatchEvent(new Event('focus'));
         } catch (_) {}
-      }
-      function isNativeTextTarget(t) {
-        if (!t) return false;
-        var tag = (t.tagName || '').toUpperCase();
-        return tag === 'INPUT' || tag === 'TEXTAREA' || t.isContentEditable;
       }
 
       window.addEventListener('keydown', function(e) {
@@ -242,7 +243,6 @@
           e.preventDefault();
           return;
         }
-        if (isNativeTextTarget(e.target)) return;
         var now = Date.now();
         if ((code === 'KeyC' || keyLow === 'c') && !e.shiftKey) {
           if (now - lastCopyMs > 120) {
@@ -269,8 +269,7 @@
         }
       }, true);
 
-      window.addEventListener('copy', function(e) {
-        if (isNativeTextTarget(e.target)) return;
+      window.addEventListener('copy', function() {
         var now = Date.now();
         if (now - lastCopyMs > 120) {
           lastCopyMs = now;
@@ -278,8 +277,7 @@
           wakeEframe();
         }
       }, true);
-      window.addEventListener('cut', function(e) {
-        if (isNativeTextTarget(e.target)) return;
+      window.addEventListener('cut', function() {
         var now = Date.now();
         if (now - lastCutMs > 120) {
           lastCutMs = now;
@@ -288,12 +286,11 @@
         }
       }, true);
       window.addEventListener('paste', function(e) {
-        if (isNativeTextTarget(e.target)) return;
         if (pasteFallbackTimer) { clearTimeout(pasteFallbackTimer); pasteFallbackTimer = null; }
         lastPasteMs = Date.now();
         try {
           var cd = e.clipboardData;
-          if (cd && cd.items) {
+          if (cd && cd.items && !window.__bohatSelfCopyActive) {
             for (var i = 0; i < cd.items.length; i++) {
               var item = cd.items[i];
               if (item && item.type && item.type.indexOf('image/') === 0) {
@@ -321,7 +318,8 @@
         try {
           if (e.clipboardData) txt = e.clipboardData.getData('text/plain') || '';
         } catch (_) {}
-        window.__bohatPendingPaste = txt;
+        // If we just copied inside Bohat Draw, ignore stale OS text and paste our vector selection
+        window.__bohatPendingPaste = window.__bohatSelfCopyActive ? '' : txt;
         wakeEframe();
       }, true);
       window.addEventListener('beforeunload', function(e) {
@@ -372,6 +370,7 @@
       window.__bohatCopyPng = function(bytes) {
         try {
           window.__bohatLastSelfPngLen = bytes ? bytes.length : -1;
+          window.__bohatSelfCopyActive = true;
           var blob = new Blob([bytes], { type: 'image/png' });
           if (navigator.clipboard && window.ClipboardItem) {
             navigator.clipboard.write([
