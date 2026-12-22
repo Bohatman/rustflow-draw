@@ -2962,7 +2962,7 @@ impl BohatDrawApp {
             nudge_dx,
             nudge_dy,
         ) = ctx.input(|i| {
-            let cmd = i.modifiers.command || i.modifiers.ctrl;
+            let cmd = i.modifiers.command || i.modifiers.mac_cmd || i.modifiers.ctrl;
             let do_delete = i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace);
             let do_undo = cmd && i.key_pressed(egui::Key::Z) && !i.modifiers.shift;
             let do_redo =

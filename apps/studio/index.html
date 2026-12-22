@@ -229,9 +229,12 @@
 
       function wakeEframe() {
         try {
-          window.dispatchEvent(new Event('focus'));
+          // eframe's `on_keyup` unconditionally calls `runner.needs_repaint.repaint_asap()`
+          // (whereas `focus` is a no-op when already focused — which broke Cmd+V on macOS!).
+          var ev = new KeyboardEvent('keyup', { key: 'Unidentified', bubbles: true });
+          window.dispatchEvent(ev);
           var c = document.getElementById('bohat_canvas');
-          if (c) c.dispatchEvent(new Event('focus'));
+          if (c) c.dispatchEvent(new KeyboardEvent('keyup', { key: 'Unidentified', bubbles: true }));
         } catch (_) {}
       }
 
