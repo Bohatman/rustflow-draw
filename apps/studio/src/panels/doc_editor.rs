@@ -422,57 +422,157 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                     ui.separator();
                                     ui.add_space(12.0);
 
-                                    // Render Document Blocks
+                                    // Ensure there is always at least one block to write into
+                                    if doc.blocks.is_empty() && !is_preview {
+                                        doc.blocks.push(DocBlock::Paragraph {
+                                            text: String::new(),
+                                        });
+                                    }
+
+                                    let focus_id = egui::Id::new("doc_focused_block_idx");
+                                    let plus_id = egui::Id::new("doc_plus_menu_idx");
+                                    let req_focus_id = egui::Id::new("doc_request_focus_idx");
+                                    let mut focused_idx = ui.data(|d| d.get_temp::<Option<usize>>(focus_id).flatten());
+                                    let mut plus_menu_idx = ui.data(|d| d.get_temp::<Option<usize>>(plus_id).flatten());
+                                    let req_focus_idx = ui.data(|d| d.get_temp::<Option<usize>>(req_focus_id).flatten());
+                                    if req_focus_idx.is_some() {
+                                        ui.data_mut(|d| d.insert_temp::<Option<usize>>(req_focus_id, None));
+                                    }
+
+                                    // Render Document Blocks (Medium-style inline editing)
                                     let mut move_up: Option<usize> = None;
                                     let mut move_down: Option<usize> = None;
                                     let mut delete_idx: Option<usize> = None;
+                                    let mut convert_block: Option<(usize, DocBlock)> = None;
+                                    let mut insert_after: Option<(usize, DocBlock)> = None;
                                     let block_count = doc.blocks.len();
 
                                     for idx in 0..block_count {
-                                        if !is_preview {
-                                            ui.horizontal(|ui| {
-                                                ui.with_layout(
-                                                    egui::Layout::right_to_left(egui::Align::Center),
-                                                    |ui| {
-                                                        ui.spacing_mut().item_spacing.x = 3.0;
-                                                        if ui
-                                                            .small_button(
-                                                                RichText::new("x")
-                                                                    .size(10.0)
-                                                                    .color(Color32::from_rgb(220, 38, 38)),
+                                        let is_focused = !is_preview && focused_idx == Some(idx);
+
+                                        // Medium-style dark floating format bubble on the active block
+                                        if is_focused {
+                                            let cur_is_p = matches!(doc.blocks[idx], DocBlock::Paragraph { .. });
+                                            let cur_is_h1 = matches!(doc.blocks[idx], DocBlock::Heading { level: 1, .. });
+                                            let cur_is_h2 = matches!(doc.blocks[idx], DocBlock::Heading { level: 2, .. });
+                                            let cur_is_call = matches!(doc.blocks[idx], DocBlock::Callout { .. });
+                                            let cur_is_list = matches!(doc.blocks[idx], DocBlock::Checklist { .. });
+                                            let cur_is_code = matches!(doc.blocks[idx], DocBlock::Code { .. });
+                                            let cur_text = match &doc.blocks[idx] {
+                                                DocBlock::Heading { text, .. }
+                                                | DocBlock::Paragraph { text }
+                                                | DocBlock::Callout { text, .. } => text.clone(),
+                                                DocBlock::Code { code, .. } => code.clone(),
+                                                DocBlock::Checklist { items } => items
+                                                    .first()
+                                                    .map(|(_, s)| s.clone())
+                                                    .unwrap_or_default(),
+                                                _ => String::new(),
+                                            };
+
+                                            egui::Frame::new()
+                                                .fill(Color32::from_rgb(24, 24, 27))
+                                                .corner_radius(CornerRadius::same(8))
+                                                .shadow(egui::epaint::Shadow {
+                                                    offset: [0, 2],
+                                                    blur: 8,
+                                                    spread: 0,
+                                                    color: Color32::from_black_alpha(45),
+                                                })
+                                                .inner_margin(Margin::symmetric(6, 3))
+                                                .show(ui, |ui| {
+                                                    ui.horizontal_wrapped(|ui| {
+                                                        ui.spacing_mut().item_spacing = Vec2::new(3.0, 2.0);
+                                                        let fmt_btn = |ui: &mut egui::Ui, lbl: &str, active: bool| -> bool {
+                                                            ui.add(
+                                                                egui::Button::new(
+                                                                    RichText::new(lbl)
+                                                                        .size(11.0)
+                                                                        .strong()
+                                                                        .color(if active {
+                                                                            Color32::from_rgb(96, 165, 250)
+                                                                        } else {
+                                                                            Color32::from_rgb(241, 245, 249)
+                                                                        }),
+                                                                )
+                                                                .fill(if active {
+                                                                    Color32::from_rgb(39, 39, 42)
+                                                                } else {
+                                                                    Color32::TRANSPARENT
+                                                                })
+                                                                .corner_radius(4.0),
                                                             )
-                                                            .on_hover_text("Delete block")
                                                             .clicked()
+                                                        };
+                                                        if fmt_btn(ui, "T", cur_is_p) && !cur_is_p {
+                                                            convert_block = Some((idx, DocBlock::Paragraph { text: cur_text.clone() }));
+                                                        }
+                                                        if fmt_btn(ui, "H1", cur_is_h1) && !cur_is_h1 {
+                                                            convert_block = Some((idx, DocBlock::Heading { level: 1, text: cur_text.clone() }));
+                                                        }
+                                                        if fmt_btn(ui, "H2", cur_is_h2) && !cur_is_h2 {
+                                                            convert_block = Some((idx, DocBlock::Heading { level: 2, text: cur_text.clone() }));
+                                                        }
+                                                        if fmt_btn(ui, "Quote", cur_is_call) && !cur_is_call {
+                                                            convert_block = Some((
+                                                                idx,
+                                                                DocBlock::Callout {
+                                                                    tone: DocCalloutKind::Info,
+                                                                    title: "Note".to_string(),
+                                                                    text: cur_text.clone(),
+                                                                },
+                                                            ));
+                                                        }
+                                                        if fmt_btn(ui, "List", cur_is_list) && !cur_is_list {
+                                                            convert_block = Some((
+                                                                idx,
+                                                                DocBlock::Checklist {
+                                                                    items: vec![(false, cur_text.clone())],
+                                                                },
+                                                            ));
+                                                        }
+                                                        if fmt_btn(ui, "Code", cur_is_code) && !cur_is_code {
+                                                            convert_block = Some((
+                                                                idx,
+                                                                DocBlock::Code {
+                                                                    language: "yaml".to_string(),
+                                                                    code: cur_text.clone(),
+                                                                },
+                                                            ));
+                                                        }
+                                                        ui.separator();
+                                                        if idx > 0 && fmt_btn(ui, "^", false) {
+                                                            move_up = Some(idx);
+                                                        }
+                                                        if idx + 1 < block_count && fmt_btn(ui, "v", false) {
+                                                            move_down = Some(idx);
+                                                        }
+                                                        if block_count > 1
+                                                            && ui
+                                                                .add(
+                                                                    egui::Button::new(
+                                                                        RichText::new("x")
+                                                                            .size(11.0)
+                                                                            .strong()
+                                                                            .color(Color32::from_rgb(248, 113, 113)),
+                                                                    )
+                                                                    .fill(Color32::TRANSPARENT),
+                                                                )
+                                                                .clicked()
                                                         {
                                                             delete_idx = Some(idx);
                                                         }
-                                                        if idx + 1 < block_count
-                                                            && ui
-                                                                .small_button(RichText::new("v").size(10.0))
-                                                                .on_hover_text("Move block down")
-                                                                .clicked()
-                                                        {
-                                                            move_down = Some(idx);
-                                                        }
-                                                        if idx > 0
-                                                            && ui
-                                                                .small_button(RichText::new("^").size(10.0))
-                                                                .on_hover_text("Move block up")
-                                                                .clicked()
-                                                        {
-                                                            move_up = Some(idx);
-                                                        }
-                                                    },
-                                                );
-                                            });
+                                                    });
+                                                });
+                                            ui.add_space(2.0);
                                         }
 
                                         match &mut doc.blocks[idx] {
                                             DocBlock::Heading { level, text } => {
                                                 let sz = match *level {
-                                                    1 => 21.0,
-                                                    2 => 17.5,
-                                                    _ => 15.0,
+                                                    1 => 22.0,
+                                                    2 => 18.0,
+                                                    _ => 15.5,
                                                 };
                                                 if is_preview {
                                                     ui.label(
@@ -482,24 +582,25 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                             .color(text_primary),
                                                     );
                                                 } else {
-                                                    ui.horizontal(|ui| {
-                                                        if ui
-                                                            .small_button(format!("H{}", *level))
-                                                            .on_hover_text("Cycle H1 / H2 / H3")
-                                                            .clicked()
-                                                        {
-                                                            *level = if *level >= 3 { 1 } else { *level + 1 };
-                                                            doc_changed = true;
-                                                        }
-                                                        let te = egui::TextEdit::singleline(text)
-                                                            .font(FontId::proportional(sz))
-                                                            .frame(false)
-                                                            .desired_width(f32::INFINITY)
-                                                            .hint_text("Heading...");
-                                                        if ui.add(te).changed() {
-                                                            doc_changed = true;
-                                                        }
-                                                    });
+                                                    let te = egui::TextEdit::singleline(text)
+                                                        .id_salt(("doc_blk_h", active_pid, idx))
+                                                        .font(FontId::proportional(sz))
+                                                        .frame(false)
+                                                        .desired_width(f32::INFINITY)
+                                                        .hint_text("Heading...");
+                                                    let resp = ui.add(te);
+                                                    if req_focus_idx == Some(idx) {
+                                                        resp.request_focus();
+                                                    }
+                                                    if resp.gained_focus() || resp.has_focus() {
+                                                        focused_idx = Some(idx);
+                                                    }
+                                                    if resp.changed() {
+                                                        doc_changed = true;
+                                                    }
+                                                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                                        insert_after = Some((idx, DocBlock::Paragraph { text: String::new() }));
+                                                    }
                                                 }
                                                 if *level == 1 {
                                                     ui.separator();
@@ -507,19 +608,184 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                             }
                                             DocBlock::Paragraph { text } => {
                                                 if is_preview {
-                                                    ui.label(
-                                                        RichText::new(text.as_str())
-                                                            .size(13.5)
-                                                            .color(text_primary),
-                                                    );
+                                                    if !text.trim().is_empty() {
+                                                        ui.label(
+                                                            RichText::new(text.as_str())
+                                                                .size(14.5)
+                                                                .color(text_primary),
+                                                        );
+                                                    }
                                                 } else {
-                                                    let te = egui::TextEdit::multiline(text)
-                                                        .font(FontId::proportional(13.5))
-                                                        .desired_rows(2)
-                                                        .desired_width(f32::INFINITY)
-                                                        .hint_text("Write documentation text...");
-                                                    if ui.add(te).changed() {
-                                                        doc_changed = true;
+                                                    let is_empty_line = text.is_empty();
+                                                    let show_plus = is_empty_line || is_focused || plus_menu_idx == Some(idx);
+                                                    ui.horizontal_top(|ui| {
+                                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                                        if show_plus {
+                                                            let plus_open = plus_menu_idx == Some(idx);
+                                                            let (pr, presp) = ui.allocate_exact_size(
+                                                                Vec2::splat(22.0),
+                                                                egui::Sense::click(),
+                                                            );
+                                                            let pcol = if plus_open {
+                                                                brand_blue
+                                                            } else {
+                                                                text_muted
+                                                            };
+                                                            ui.painter().circle_stroke(
+                                                                pr.center(),
+                                                                10.0,
+                                                                Stroke::new(1.2_f32, pcol),
+                                                            );
+                                                            ui.painter().text(
+                                                                pr.center(),
+                                                                Align2::CENTER_CENTER,
+                                                                if plus_open { "x" } else { "+" },
+                                                                FontId::proportional(13.0),
+                                                                pcol,
+                                                            );
+                                                            if presp.on_hover_text("Insert block here (or type /)").clicked() {
+                                                                plus_menu_idx = if plus_open { None } else { Some(idx) };
+                                                            }
+                                                        }
+                                                        let te = egui::TextEdit::multiline(text)
+                                                            .id_salt(("doc_blk_p", active_pid, idx))
+                                                            .font(FontId::proportional(14.5))
+                                                            .frame(false)
+                                                            .desired_rows(1)
+                                                            .desired_width(ui.available_width().max(120.0))
+                                                            .hint_text("Tell your story... (type # for heading, > for callout, / for blocks)");
+                                                        let resp = ui.add(te);
+                                                        if req_focus_idx == Some(idx) {
+                                                            resp.request_focus();
+                                                        }
+                                                        if resp.gained_focus() || resp.has_focus() {
+                                                            focused_idx = Some(idx);
+                                                        }
+                                                        if resp.changed() {
+                                                            doc_changed = true;
+                                                            // Markdown & slash auto-transforms as you type
+                                                            if text == "/" {
+                                                                plus_menu_idx = Some(idx);
+                                                            } else if let Some(rest) = text.strip_prefix("### ") {
+                                                                convert_block = Some((idx, DocBlock::Heading { level: 3, text: rest.to_string() }));
+                                                            } else if let Some(rest) = text.strip_prefix("## ") {
+                                                                convert_block = Some((idx, DocBlock::Heading { level: 2, text: rest.to_string() }));
+                                                            } else if let Some(rest) = text.strip_prefix("# ") {
+                                                                convert_block = Some((idx, DocBlock::Heading { level: 1, text: rest.to_string() }));
+                                                            } else if let Some(rest) = text.strip_prefix("> ") {
+                                                                convert_block = Some((
+                                                                    idx,
+                                                                    DocBlock::Callout {
+                                                                        tone: DocCalloutKind::Info,
+                                                                        title: "Note".to_string(),
+                                                                        text: rest.to_string(),
+                                                                    },
+                                                                ));
+                                                            } else if let Some(rest) = text.strip_prefix("[] ").or_else(|| text.strip_prefix("- [ ] ")) {
+                                                                convert_block = Some((
+                                                                    idx,
+                                                                    DocBlock::Checklist {
+                                                                        items: vec![(false, rest.to_string())],
+                                                                    },
+                                                                ));
+                                                            } else if text.starts_with("```") {
+                                                                let lang = text.trim_start_matches('`').trim().to_string();
+                                                                convert_block = Some((
+                                                                    idx,
+                                                                    DocBlock::Code {
+                                                                        language: if lang.is_empty() { "yaml".to_string() } else { lang },
+                                                                        code: String::new(),
+                                                                    },
+                                                                ));
+                                                            } else if text.trim() == "---" {
+                                                                convert_block = Some((idx, DocBlock::Divider));
+                                                                insert_after = Some((idx, DocBlock::Paragraph { text: String::new() }));
+                                                            } else if text.ends_with("\n\n") {
+                                                                // Double-Enter splits cleanly into a fresh block below
+                                                                let trimmed = text.trim_end_matches('\n').to_string();
+                                                                *text = trimmed;
+                                                                insert_after = Some((idx, DocBlock::Paragraph { text: String::new() }));
+                                                            }
+                                                        }
+                                                    });
+
+                                                    // Medium-style inline (+) / slash-command insert strip right under this line
+                                                    if plus_menu_idx == Some(idx) {
+                                                        ui.add_space(4.0);
+                                                        egui::Frame::new()
+                                                            .fill(if is_dark {
+                                                                Color32::from_rgb(32, 38, 52)
+                                                            } else {
+                                                                Color32::from_rgb(248, 250, 252)
+                                                            })
+                                                            .stroke(Stroke::new(1.0_f32, border))
+                                                            .corner_radius(8.0)
+                                                            .inner_margin(Margin::symmetric(8, 5))
+                                                            .show(ui, |ui| {
+                                                                ui.horizontal_wrapped(|ui| {
+                                                                    ui.spacing_mut().item_spacing = Vec2::new(5.0, 4.0);
+                                                                    let mut picked: Option<(DocBlock, bool)> = None;
+                                                                    if ui.small_button("H1").clicked() {
+                                                                        picked = Some((DocBlock::Heading { level: 1, text: String::new() }, false));
+                                                                    }
+                                                                    if ui.small_button("H2").clicked() {
+                                                                        picked = Some((DocBlock::Heading { level: 2, text: String::new() }, false));
+                                                                    }
+                                                                    if ui.small_button("Callout").clicked() {
+                                                                        picked = Some((DocBlock::Callout {
+                                                                            tone: DocCalloutKind::Info,
+                                                                            title: "Note".to_string(),
+                                                                            text: String::new(),
+                                                                        }, false));
+                                                                    }
+                                                                    if ui.small_button("Checklist").clicked() {
+                                                                        picked = Some((DocBlock::Checklist {
+                                                                            items: vec![(false, String::new())],
+                                                                        }, false));
+                                                                    }
+                                                                    if ui.small_button("Code").clicked() {
+                                                                        picked = Some((DocBlock::Code {
+                                                                            language: "yaml".to_string(),
+                                                                            code: String::new(),
+                                                                        }, false));
+                                                                    }
+                                                                    if ui.small_button("Divider").clicked() {
+                                                                        picked = Some((DocBlock::Divider, true));
+                                                                    }
+                                                                    if let Some((first_did, first_name, _, _)) = diagram_pages.first() {
+                                                                        if ui
+                                                                            .add(
+                                                                                egui::Button::new(
+                                                                                    RichText::new("Live Diagram")
+                                                                                        .size(11.0)
+                                                                                        .strong()
+                                                                                        .color(Color32::WHITE),
+                                                                                )
+                                                                                .fill(Color32::from_rgb(15, 118, 110))
+                                                                                .corner_radius(5.0),
+                                                                            )
+                                                                            .clicked()
+                                                                        {
+                                                                            picked = Some((DocBlock::DiagramRef {
+                                                                                page_id: *first_did,
+                                                                                caption: format!("Live reference: {first_name}"),
+                                                                                height: 280.0,
+                                                                            }, true));
+                                                                        }
+                                                                    }
+                                                                    if let Some((blk, add_para_below)) = picked {
+                                                                        if text.trim().is_empty() || text == "/" {
+                                                                            convert_block = Some((idx, blk));
+                                                                            if add_para_below {
+                                                                                insert_after = Some((idx, DocBlock::Paragraph { text: String::new() }));
+                                                                            }
+                                                                        } else {
+                                                                            insert_after = Some((idx, blk));
+                                                                        }
+                                                                        plus_menu_idx = None;
+                                                                    }
+                                                                });
+                                                            });
                                                     }
                                                 }
                                             }
@@ -875,18 +1141,38 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                         ui.add_space(10.0);
                                     }
 
+                                    if let Some((i, new_blk)) = convert_block {
+                                        if i < doc.blocks.len() {
+                                            doc.blocks[i] = new_blk;
+                                            focused_idx = Some(i);
+                                            ui.data_mut(|d| d.insert_temp::<Option<usize>>(req_focus_id, Some(i)));
+                                            doc_changed = true;
+                                        }
+                                    }
+                                    if let Some((i, new_blk)) = insert_after {
+                                        let pos = (i + 1).min(doc.blocks.len());
+                                        doc.blocks.insert(pos, new_blk);
+                                        focused_idx = Some(pos);
+                                        ui.data_mut(|d| d.insert_temp::<Option<usize>>(req_focus_id, Some(pos)));
+                                        doc_changed = true;
+                                    }
                                     if let Some(i) = move_up {
                                         doc.blocks.swap(i, i - 1);
+                                        focused_idx = Some(i - 1);
                                         doc_changed = true;
                                     }
                                     if let Some(i) = move_down {
                                         doc.blocks.swap(i, i + 1);
+                                        focused_idx = Some(i + 1);
                                         doc_changed = true;
                                     }
                                     if let Some(i) = delete_idx {
                                         doc.blocks.remove(i);
+                                        focused_idx = i.checked_sub(1);
                                         doc_changed = true;
                                     }
+                                    ui.data_mut(|d| d.insert_temp::<Option<usize>>(focus_id, focused_idx));
+                                    ui.data_mut(|d| d.insert_temp::<Option<usize>>(plus_id, plus_menu_idx));
 
                                     // Bottom Confluence "+ Insert Block" Bar (Edit mode)
                                     if !is_preview {
