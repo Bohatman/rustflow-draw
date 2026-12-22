@@ -136,45 +136,15 @@ impl Default for DocContent {
 }
 
 impl DocContent {
-    pub fn starter(title: impl Into<String>, first_diagram_page_id: Option<PageId>) -> Self {
-        let mut blocks = vec![
-            DocBlock::Callout {
-                tone: DocCalloutKind::Info,
-                title: "Summary".to_string(),
-                text: "Document your architecture decisions, service contracts, and live system diagrams in one place.".to_string(),
-            },
-            DocBlock::Heading {
-                level: 2,
-                text: "1. Architecture Overview".to_string(),
-            },
-            DocBlock::Paragraph {
-                text: "Describe the high-level goals, traffic profile, and non-functional requirements here.".to_string(),
-            },
-        ];
-        if let Some(pid) = first_diagram_page_id {
-            blocks.push(DocBlock::DiagramRef {
-                page_id: pid,
-                caption: "Live architecture diagram — updates automatically when edited.".to_string(),
-                height: 280.0,
-            });
-        }
-        blocks.push(DocBlock::Heading {
-            level: 2,
-            text: "2. Implementation Checklist".to_string(),
-        });
-        blocks.push(DocBlock::Checklist {
-            items: vec![
-                (true, "Define core components and data flows".to_string()),
-                (false, "Review failure modes and observability".to_string()),
-                (false, "Sign off for production rollout".to_string()),
-            ],
-        });
+    pub fn starter(title: impl Into<String>, _first_diagram_page_id: Option<PageId>) -> Self {
         Self {
             title: title.into(),
-            subtitle: "System Design & Architecture Specification".to_string(),
+            subtitle: String::new(),
             status: DocStatus::Draft,
-            author: "Architect".to_string(),
-            blocks,
+            author: String::new(),
+            blocks: vec![DocBlock::Paragraph {
+                text: String::new(),
+            }],
         }
     }
 }
