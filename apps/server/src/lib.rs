@@ -2,6 +2,7 @@ pub mod admin;
 pub mod ai;
 pub mod auth;
 pub mod drive;
+pub mod km;
 pub mod seo;
 
 use axum::{
@@ -150,6 +151,7 @@ pub struct AppState {
     pub admin_emails: Vec<String>,
     pub admin_config: admin::AdminConfigStore,
     pub ai_tokens: ai::AiTokenStore,
+    pub km: km::KmStore,
     pub http_requests_total: AtomicU64,
     pub http_errors_5xx: AtomicU64,
     pub ws_connections_total: AtomicU64,
@@ -172,6 +174,7 @@ impl AppState {
             admin_emails: admin::admin_emails_from_env(),
             admin_config: admin::AdminConfigStore::for_port(port),
             ai_tokens: ai::AiTokenStore::for_port(port),
+            km: km::KmStore::for_port(port),
             http_requests_total: AtomicU64::new(0),
             http_errors_5xx: AtomicU64::new(0),
             ws_connections_total: AtomicU64::new(0),
@@ -368,6 +371,14 @@ pub fn build_router_with_state(config: &ServerConfig, state: Arc<AppState>) -> R
         .route("/sitemap.xml", get(seo::sitemap_xml))
         .route("/templates", get(seo::templates_index_page))
         .route("/templates/{slug}", get(seo::template_detail_page))
+        .route("/km", get(km::km_index_page))
+        .route("/km/{slug}", get(km::km_article_page))
+        .route("/api/km/posts", get(km::list_posts).post(km::create_post))
+        .route(
+            "/api/km/posts/{id}",
+            get(km::get_post).put(km::update_post).delete(km::delete_post),
+        )
+        .route("/api/km/posts/{id}/clap", post(km::clap_post))
         .route("/api/config", get(admin::public_config))
         .route("/admin", get(admin::admin_page))
         .route("/api/admin/me", get(admin::admin_me))

@@ -1,0 +1,1234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Bohat Draw KM — Engineering Stories &amp; Architecture Notes</title>
+  <meta name="description" content="Engineering stories, architecture guides, and live diagrams by Bohat Draw creators." />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <style>
+    :root {
+      --bg: #ffffff;
+      --bg-subtle: #f9fafb;
+      --bg-pill: #f2f2f2;
+      --text: #242424;
+      --text-muted: #6b6b6b;
+      --border: #e6e6e6;
+      --accent: #1a8917;
+      --accent-hover: #156d12;
+      --brand: #1d4ed8;
+      --code-bg: #0f172a;
+      --code-fg: #e2e8f0;
+      --serif: Georgia, Cambria, "Times New Roman", "Sarabun", Times, serif;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Sarabun", Helvetica, Arial, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    [data-theme="dark"] {
+      --bg: #12151c;
+      --bg-subtle: #191e28;
+      --bg-pill: #232a38;
+      --text: #eceff4;
+      --text-muted: #9aa5b8;
+      --border: #2a3242;
+      --accent: #22c55e;
+      --accent-hover: #16a34a;
+      --brand: #60a5fa;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; text-decoration: none; }
+    button { font-family: inherit; cursor: pointer; }
+
+    /* Top Medium-style Navbar */
+    .nav {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+      height: 58px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      gap: 14px;
+    }
+    .nav-left {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      min-width: 0;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-family: var(--serif);
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      white-space: nowrap;
+    }
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      background: var(--text);
+      color: var(--bg);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--sans);
+      font-weight: 800;
+      font-size: 15px;
+    }
+    .km-pill {
+      font-family: var(--sans);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--bg-pill);
+      color: var(--text-muted);
+    }
+    .search-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--bg-pill);
+      border-radius: 999px;
+      padding: 0 14px;
+      height: 38px;
+      width: 240px;
+      max-width: 34vw;
+    }
+    .search-box input {
+      border: none;
+      background: transparent;
+      color: var(--text);
+      outline: none;
+      font-size: 14px;
+      width: 100%;
+    }
+    .nav-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .nav-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      font-size: 14px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      transition: background 0.15s, color 0.15s;
+    }
+    .nav-btn:hover { background: var(--bg-pill); color: var(--text); }
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 999px;
+      padding: 8px 16px;
+      font-size: 13.5px;
+      font-weight: 500;
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-outline {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 7px 14px;
+      font-size: 13.5px;
+    }
+    .btn-outline:hover { border-color: var(--text); }
+    .btn-danger {
+      background: transparent;
+      color: #dc2626;
+      border: 1px solid rgba(220,38,38,0.35);
+      border-radius: 999px;
+      padding: 7px 14px;
+      font-size: 13.5px;
+    }
+    .btn-danger:hover { background: rgba(220,38,38,0.08); }
+    .avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      object-fit: cover;
+      background: var(--brand);
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+    .avatar-sm { width: 22px; height: 22px; font-size: 10px; }
+
+    /* Topic Ribbon */
+    .ribbon-wrap {
+      max-width: 740px;
+      margin: 22px auto 0;
+      padding: 0 20px;
+    }
+    .ribbon {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+      scrollbar-width: none;
+    }
+    .ribbon::-webkit-scrollbar { display: none; }
+    .topic-pill {
+      white-space: nowrap;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 14px;
+      padding: 6px 12px;
+      border-radius: 999px;
+    }
+    .topic-pill:hover { color: var(--text); background: var(--bg-pill); }
+    .topic-pill.active {
+      color: var(--text);
+      font-weight: 600;
+      background: var(--bg-pill);
+    }
+
+    /* Feed */
+    .container {
+      max-width: 740px;
+      margin: 0 auto;
+      padding: 20px 20px 80px;
+    }
+    .story-card {
+      padding: 26px 0;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      gap: 28px;
+      align-items: flex-start;
+      cursor: pointer;
+    }
+    .story-main { flex: 1; min-width: 0; }
+    .story-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+    }
+    .story-author { color: var(--text); font-weight: 500; }
+    .draft-badge {
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: #fef3c7;
+      color: #92400e;
+    }
+    .story-title {
+      font-size: 21px;
+      font-weight: 700;
+      line-height: 1.28;
+      letter-spacing: -0.015em;
+      margin: 0 0 6px;
+      color: var(--text);
+    }
+    .story-sub {
+      font-size: 15.5px;
+      line-height: 1.48;
+      color: var(--text-muted);
+      margin: 0 0 14px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .story-foot {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+      flex-wrap: wrap;
+    }
+    .tag-chip {
+      background: var(--bg-pill);
+      color: var(--text-muted);
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+    }
+    .story-thumb {
+      width: 140px;
+      height: 98px;
+      border-radius: 6px;
+      object-fit: cover;
+      flex-shrink: 0;
+      background: var(--bg-pill);
+    }
+    .empty-state {
+      text-align: center;
+      padding: 72px 20px;
+      color: var(--text-muted);
+    }
+    .empty-state h2 {
+      font-family: var(--serif);
+      color: var(--text);
+      font-size: 28px;
+      margin: 0 0 10px;
+    }
+
+    /* Article Reader */
+    .reader {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 32px 20px 96px;
+    }
+    .reader-back {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13.5px;
+      color: var(--text-muted);
+      margin-bottom: 22px;
+      background: none;
+      border: none;
+      padding: 0;
+    }
+    .reader-back:hover { color: var(--text); }
+    .reader-title {
+      font-size: 38px;
+      font-weight: 800;
+      line-height: 1.18;
+      letter-spacing: -0.025em;
+      margin: 0 0 12px;
+    }
+    .reader-sub {
+      font-size: 20px;
+      line-height: 1.45;
+      color: var(--text-muted);
+      margin: 0 0 24px;
+      font-weight: 400;
+    }
+    .reader-author-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 0;
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 30px;
+      flex-wrap: wrap;
+    }
+    .reader-cover {
+      width: 100%;
+      max-height: 420px;
+      object-fit: cover;
+      border-radius: 8px;
+      margin-bottom: 28px;
+    }
+    .article-body {
+      font-family: var(--serif);
+      font-size: 19px;
+      line-height: 1.74;
+      color: var(--text);
+      word-break: break-word;
+    }
+    .article-body h1 { font-family: var(--sans); font-size: 28px; margin: 36px 0 12px; line-height: 1.25; }
+    .article-body h2 { font-family: var(--sans); font-size: 23px; margin: 32px 0 10px; line-height: 1.3; }
+    .article-body h3 { font-family: var(--sans); font-size: 19px; margin: 24px 0 8px; line-height: 1.35; }
+    .article-body p { margin: 0 0 20px; }
+    .article-body blockquote {
+      margin: 24px 0;
+      padding: 6px 0 6px 20px;
+      border-left: 3px solid var(--text);
+      font-style: italic;
+      color: var(--text-muted);
+    }
+    .article-body pre {
+      background: var(--code-bg);
+      color: var(--code-fg);
+      padding: 16px 18px;
+      border-radius: 8px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 13.5px;
+      line-height: 1.55;
+      margin: 22px 0;
+      position: relative;
+    }
+    .article-body code {
+      font-family: var(--mono);
+      font-size: 0.86em;
+      background: var(--bg-pill);
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+    .article-body pre code { background: none; padding: 0; font-size: inherit; }
+    .article-body table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 24px 0;
+      font-family: var(--sans);
+      font-size: 14.5px;
+    }
+    .article-body th, .article-body td {
+      border: 1px solid var(--border);
+      padding: 9px 12px;
+      text-align: left;
+    }
+    .article-body th { background: var(--bg-subtle); font-weight: 600; }
+    .article-body img { max-width: 100%; border-radius: 6px; margin: 18px 0; }
+    .article-body a { color: var(--brand); text-decoration: underline; }
+    .article-body hr { border: none; border-top: 1px solid var(--border); margin: 32px 0; }
+    .diagram-embed {
+      margin: 24px 0;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      background: var(--bg-subtle);
+    }
+    .diagram-embed-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 14px;
+      font-family: var(--sans);
+      font-size: 12.5px;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border);
+    }
+    .diagram-embed iframe {
+      width: 100%;
+      height: 380px;
+      border: none;
+      display: block;
+    }
+    .clap-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 40px;
+      padding-top: 22px;
+      border-top: 1px solid var(--border);
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .clap-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      border-radius: 999px;
+      padding: 8px 16px;
+      font-size: 14px;
+      font-weight: 500;
+      transition: transform 0.1s, border-color 0.15s;
+    }
+    .clap-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .clap-btn:active { transform: scale(1.06); }
+
+    /* Medium Distraction-Free Writer */
+    .writer {
+      max-width: 740px;
+      margin: 0 auto;
+      padding: 26px 20px 96px;
+    }
+    .writer-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 24px;
+      flex-wrap: wrap;
+    }
+    .writer-title {
+      width: 100%;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--text);
+      font-family: var(--serif);
+      font-size: 38px;
+      font-weight: 700;
+      line-height: 1.2;
+      margin-bottom: 10px;
+    }
+    .writer-sub {
+      width: 100%;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-family: var(--sans);
+      font-size: 18px;
+      margin-bottom: 18px;
+    }
+    .writer-meta-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .writer-meta-input {
+      width: 100%;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 9px 12px;
+      font-size: 13.5px;
+      outline: none;
+    }
+    .writer-meta-input:focus { border-color: var(--brand); }
+    .writer-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--bg-subtle);
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .tool-btn {
+      border: none;
+      background: transparent;
+      color: var(--text);
+      padding: 5px 9px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .tool-btn:hover { background: var(--bg-pill); }
+    .tool-btn.active { background: var(--text); color: var(--bg); }
+    .writer-body {
+      width: 100%;
+      min-height: 380px;
+      border: none;
+      outline: none;
+      resize: vertical;
+      background: transparent;
+      color: var(--text);
+      font-family: var(--serif);
+      font-size: 18.5px;
+      line-height: 1.72;
+    }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.52);
+      z-index: 60;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      width: 100%;
+      max-width: 520px;
+      max-height: 80vh;
+      overflow-y: auto;
+      padding: 22px;
+    }
+    .drive-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      margin-bottom: 8px;
+      gap: 10px;
+    }
+    .toast {
+      position: fixed;
+      bottom: 22px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #18181b;
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 13.5px;
+      z-index: 80;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.22);
+    }
+    .hidden { display: none !important; }
+    @media (max-width: 640px) {
+      .nav { padding: 0 12px; gap: 8px; }
+      .brand { font-size: 18px; }
+      .search-box { display: none; }
+      .story-card { gap: 14px; }
+      .story-thumb { width: 92px; height: 72px; }
+      .story-title { font-size: 18px; }
+      .reader-title, .writer-title { font-size: 28px; }
+      .writer-meta-row { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav-left">
+      <a class="brand" href="/km" id="brandHomeLink">
+        <span class="brand-mark">B</span>
+        <span>Bohat Draw</span>
+        <span class="km-pill">KM</span>
+      </a>
+      <div class="search-box">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="opacity:.6;flex-shrink:0"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="searchInput" type="search" placeholder="Search stories..." />
+      </div>
+    </div>
+    <div class="nav-right">
+      <a class="nav-btn" href="/" title="Open Diagram Studio">Studio</a>
+      <button class="nav-btn" id="writeBtn" title="Write a new story">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        <span>Write</span>
+      </button>
+      <button class="nav-btn hidden" id="myStoriesBtn">My Stories</button>
+      <button class="nav-btn" id="themeBtn" title="Toggle Dark Mode">Theme</button>
+      <div id="authSlot"></div>
+    </div>
+  </header>
+
+  <main id="appRoot"></main>
+  <div id="modalRoot"></div>
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    (function () {
+      const state = {
+        user: null,
+        googleEnabled: false,
+        view: 'feed', // 'feed' | 'read' | 'write'
+        posts: [],
+        tags: [],
+        activeTag: 'All',
+        onlyMine: false,
+        search: '',
+        currentPost: null,
+        editingId: null,
+        writerPreview: false,
+        draft: { title: '', subtitle: '', cover_image_url: '', tagsText: '', body_markdown: '', drive_file_id: null },
+      };
+
+      const root = document.getElementById('appRoot');
+      const authSlot = document.getElementById('authSlot');
+      const modalRoot = document.getElementById('modalRoot');
+      const toastEl = document.getElementById('toast');
+      const searchInput = document.getElementById('searchInput');
+      const myStoriesBtn = document.getElementById('myStoriesBtn');
+
+      // Theme persistence
+      const savedTheme = localStorage.getItem('bohat_km_theme') || 'light';
+      if (savedTheme === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+      document.getElementById('themeBtn').onclick = () => {
+        const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        if (next === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+        else document.documentElement.removeAttribute('data-theme');
+        localStorage.setItem('bohat_km_theme', next);
+      };
+
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.remove('hidden');
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => toastEl.classList.add('hidden'), 2800);
+      }
+
+      function esc(s) {
+        return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      }
+
+      function fmtDate(ts) {
+        if (!ts) return '';
+        const d = new Date(ts * 1000);
+        return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+      }
+
+      function avatarHtml(name, url, small) {
+        const cls = small ? 'avatar avatar-sm' : 'avatar';
+        if (url && /^https?:\/\//i.test(url)) {
+          return `<img class="${cls}" src="${esc(url)}" alt="${esc(name)}" referrerpolicy="no-referrer" />`;
+        }
+        const initial = (name || 'U').trim().charAt(0).toUpperCase();
+        return `<span class="${cls}">${esc(initial)}</span>`;
+      }
+
+      // Clean, XSS-safe Markdown renderer with Live Bohat Draw diagram embeds
+      function renderMarkdown(md) {
+        const lines = String(md || '').replace(/\r\n/g, '\n').split('\n');
+        let html = '';
+        let inCode = false;
+        let codeBuf = [];
+        let inList = false;
+        let inTable = false;
+        let tableRows = [];
+
+        function flushList() {
+          if (inList) { html += '</ul>'; inList = false; }
+        }
+        function flushTable() {
+          if (!inTable) return;
+          inTable = false;
+          if (!tableRows.length) return;
+          html += '<table><thead><tr>';
+          tableRows[0].forEach(c => { html += `<th>${inlineFmt(c)}</th>`; });
+          html += '</tr></thead><tbody>';
+          for (let i = 1; i < tableRows.length; i++) {
+            html += '<tr>';
+            tableRows[i].forEach(c => { html += `<td>${inlineFmt(c)}</td>`; });
+            html += '</tr>';
+          }
+          html += '</tbody></table>';
+          tableRows = [];
+        }
+        function inlineFmt(s) {
+          let out = esc(s);
+          out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
+          out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+          out = out.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+          out = out.replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+|\/[^)\s]+)\)/g, '<img src="$2" alt="$1" />');
+          out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+|\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+          return out;
+        }
+
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          if (line.trim().startsWith('```')) {
+            flushList(); flushTable();
+            if (!inCode) {
+              inCode = true;
+              codeBuf = [];
+            } else {
+              inCode = false;
+              html += `<pre><code>${esc(codeBuf.join('\n'))}</code></pre>`;
+            }
+            continue;
+          }
+          if (inCode) { codeBuf.push(line); continue; }
+
+          // Live Bohat Draw diagram embed: {{diagram:room=xyz}} or {{diagram:template=kafka}} or {{diagram:/?embed=1...}}
+          const diagMatch = line.trim().match(/^\{\{diagram:([^}]+)\}\}$/i);
+          if (diagMatch) {
+            flushList(); flushTable();
+            let param = diagMatch[1].trim();
+            let src = '/?embed=1';
+            if (param.startsWith('/')) src = param.includes('embed=1') ? param : (param + (param.includes('?') ? '&embed=1' : '?embed=1'));
+            else if (param.includes('=')) src = '/?embed=1&' + param;
+            else src = '/?embed=1&room=' + encodeURIComponent(param);
+            const openUrl = src.replace(/([?&])embed=1&?/, '$1').replace(/[?&]$/, '') || '/';
+            html += `<div class="diagram-embed"><div class="diagram-embed-hdr"><span>Interactive Bohat Draw Diagram</span><a href="${esc(openUrl)}" target="_blank" rel="noopener">Open in Studio &rarr;</a></div><iframe src="${esc(src)}" loading="lazy" allowfullscreen></iframe></div>`;
+            continue;
+          }
+
+          // Markdown table
+          if (line.trim().startsWith('|') && line.trim().endsWith('|')) {
+            flushList();
+            const cells = line.trim().slice(1, -1).split('|').map(c => c.trim());
+            if (cells.every(c => /^:?-{2,}:?$/.test(c))) continue;
+            inTable = true;
+            tableRows.push(cells);
+            continue;
+          } else {
+            flushTable();
+          }
+
+          if (!line.trim()) { flushList(); continue; }
+          if (/^---+$/.test(line.trim())) { flushList(); html += '<hr />'; continue; }
+          if (line.startsWith('### ')) { flushList(); html += `<h3>${inlineFmt(line.slice(4))}</h3>`; continue; }
+          if (line.startsWith('## ')) { flushList(); html += `<h2>${inlineFmt(line.slice(3))}</h2>`; continue; }
+          if (line.startsWith('# ')) { flushList(); html += `<h1>${inlineFmt(line.slice(2))}</h1>`; continue; }
+          if (line.startsWith('> ')) { flushList(); html += `<blockquote>${inlineFmt(line.slice(2))}</blockquote>`; continue; }
+          if (/^[-*] /.test(line.trim())) {
+            if (!inList) { html += '<ul style="margin:0 0 20px;padding-left:24px;">'; inList = true; }
+            let item = line.trim().slice(2);
+            item = item.replace(/^\[x\] /i, '&#9745; ').replace(/^\[ \] /, '&#9744; ');
+            html += `<li style="margin-bottom:6px;">${inlineFmt(item)}</li>`;
+            continue;
+          }
+          flushList();
+          html += `<p>${inlineFmt(line)}</p>`;
+        }
+        flushList(); flushTable();
+        if (inCode) html += `<pre><code>${esc(codeBuf.join('\n'))}</code></pre>`;
+        return html;
+      }
+
+      async function loadAuth() {
+        try {
+          const r = await fetch('/api/auth/me');
+          const data = await r.json();
+          state.user = data.user || null;
+          state.googleEnabled = !!data.google_enabled;
+        } catch (_) {
+          state.user = null;
+        }
+        renderAuthSlot();
+      }
+
+      function renderAuthSlot() {
+        if (state.user) {
+          myStoriesBtn.classList.remove('hidden');
+          authSlot.innerHTML = `
+            <div style="display:flex;align-items:center;gap:8px;">
+              ${avatarHtml(state.user.name, state.user.avatar_url, false)}
+              <button class="btn-outline" id="logoutBtn" style="padding:5px 11px;font-size:12.5px;">Sign out</button>
+            </div>`;
+          document.getElementById('logoutBtn').onclick = async () => {
+            await fetch('/api/auth/logout', { method: 'POST' });
+            state.user = null;
+            state.onlyMine = false;
+            renderAuthSlot();
+            await loadFeed();
+            showToast('Signed out');
+          };
+        } else {
+          myStoriesBtn.classList.add('hidden');
+          authSlot.innerHTML = `<a class="btn-primary" href="/api/auth/google/login?next=/km">Sign in with Google</a>`;
+        }
+      }
+
+      async function loadFeed() {
+        const params = new URLSearchParams();
+        if (state.activeTag && state.activeTag !== 'All') params.set('tag', state.activeTag);
+        if (state.search.trim()) params.set('q', state.search.trim());
+        if (state.onlyMine && state.user) params.set('mine', '1');
+        const r = await fetch('/api/km/posts?' + params.toString());
+        const data = await r.json();
+        state.posts = data.posts || [];
+        state.tags = data.tags || [];
+        render();
+      }
+
+      async function openArticle(slugOrId, pushUrl = true) {
+        const r = await fetch('/api/km/posts/' + encodeURIComponent(slugOrId));
+        if (!r.ok) {
+          showToast('Story not found');
+          state.view = 'feed';
+          if (pushUrl) history.pushState({}, '', '/km');
+          await loadFeed();
+          return;
+        }
+        state.currentPost = await r.json();
+        state.view = 'read';
+        if (pushUrl) history.pushState({ slug: state.currentPost.slug }, '', '/km/' + state.currentPost.slug);
+        document.title = state.currentPost.title + ' — Bohat Draw KM';
+        window.scrollTo(0, 0);
+        render();
+      }
+
+      function openWriter(existingPost = null) {
+        if (!state.user) {
+          window.location.href = '/api/auth/google/login?next=/km';
+          return;
+        }
+        state.view = 'write';
+        state.writerPreview = false;
+        if (existingPost) {
+          state.editingId = existingPost.id;
+          state.draft = {
+            title: existingPost.title || '',
+            subtitle: existingPost.subtitle || '',
+            cover_image_url: existingPost.cover_image_url || '',
+            tagsText: (existingPost.tags || []).join(', '),
+            body_markdown: existingPost.body_markdown || '',
+            drive_file_id: existingPost.drive_file_id || null,
+          };
+        } else {
+          state.editingId = null;
+          state.draft = { title: '', subtitle: '', cover_image_url: '', tagsText: '', body_markdown: '', drive_file_id: null };
+        }
+        window.scrollTo(0, 0);
+        render();
+      }
+
+      async function saveStory(status) {
+        const payload = {
+          title: state.draft.title.trim(),
+          subtitle: state.draft.subtitle.trim(),
+          cover_image_url: state.draft.cover_image_url.trim(),
+          tags: state.draft.tagsText.split(',').map(s => s.trim()).filter(Boolean),
+          body_markdown: state.draft.body_markdown,
+          status,
+          drive_file_id: state.draft.drive_file_id,
+        };
+        if (!payload.title) { showToast('Please add a title'); return; }
+        if (!payload.body_markdown.trim()) { showToast('Please write some content'); return; }
+        const url = state.editingId ? '/api/km/posts/' + encodeURIComponent(state.editingId) : '/api/km/posts';
+        const method = state.editingId ? 'PUT' : 'POST';
+        const r = await fetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await r.json();
+        if (!r.ok) { showToast(data.error || 'Failed to save story'); return; }
+        showToast(status === 'draft' ? 'Saved as draft' : 'Story published!');
+        state.currentPost = data;
+        state.view = 'read';
+        history.pushState({ slug: data.slug }, '', '/km/' + data.slug);
+        render();
+      }
+
+      async function openDriveImportModal() {
+        modalRoot.innerHTML = `<div class="modal-backdrop" id="driveModalBg"><div class="modal"><h3 style="margin:0 0 10px;">Import from Google Drive</h3><p style="font-size:13.5px;color:var(--text-muted);margin:0 0 14px;">Pick a Bohat Draw file from your Google Drive to turn its Document pages &amp; diagrams into a KM story.</p><div id="driveListSlot">Loading your Google Drive files...</div><div style="margin-top:14px;text-align:right;"><button class="btn-outline" id="closeDriveModal">Close</button></div></div></div>`;
+        document.getElementById('closeDriveModal').onclick = () => { modalRoot.innerHTML = ''; };
+        document.getElementById('driveModalBg').onclick = (e) => { if (e.target.id === 'driveModalBg') modalRoot.innerHTML = ''; };
+        const slot = document.getElementById('driveListSlot');
+        try {
+          const r = await fetch('/api/drive/list');
+          const data = await r.json();
+          if (!r.ok) { slot.innerHTML = `<p style="color:#dc2626;">${esc(data.error || 'Could not load Google Drive')}</p>`; return; }
+          const files = (data.items || []).filter(it => !it.is_folder);
+          if (!files.length) {
+            slot.innerHTML = `<p style="color:var(--text-muted);">No saved Bohat Draw files found in your Google Drive folder yet.</p>`;
+            return;
+          }
+          slot.innerHTML = files.map(f => `
+            <div class="drive-row">
+              <div style="min-width:0;">
+                <div style="font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(f.name)}</div>
+                <div style="font-size:12px;color:var(--text-muted);">${esc(f.modified_time || '')}</div>
+              </div>
+              <button class="btn-primary" data-drive-id="${esc(f.id)}" data-drive-name="${esc(f.name)}" style="padding:6px 12px;font-size:12.5px;">Import</button>
+            </div>
+          `).join('');
+          slot.querySelectorAll('[data-drive-id]').forEach(btn => {
+            btn.onclick = async () => {
+              btn.disabled = true; btn.textContent = 'Importing...';
+              const fid = btn.getAttribute('data-drive-id');
+              const fname = btn.getAttribute('data-drive-name') || 'Architecture Story';
+              try {
+                const lr = await fetch('/api/drive/diagrams/' + encodeURIComponent(fid));
+                const ldata = await lr.json();
+                if (!lr.ok) throw new Error(ldata.error || 'Failed to read file');
+                const parsed = JSON.parse(ldata.json || '{}');
+                let md = '';
+                let title = fname.replace(/\.json$/i, '');
+                let subtitle = '';
+                const pages = parsed.pages || [];
+                const docPage = pages.find(p => p.kind === 'Document' && p.doc);
+                if (docPage && docPage.doc) {
+                  title = docPage.doc.title || title;
+                  subtitle = docPage.doc.subtitle || '';
+                  (docPage.doc.blocks || []).forEach(b => {
+                    if (b.kind === 'heading') md += '#'.repeat(Math.min(3, Math.max(1, b.level || 2))) + ' ' + (b.text || '') + '\n\n';
+                    else if (b.kind === 'paragraph') md += (b.text || '') + '\n\n';
+                    else if (b.kind === 'callout') md += `> **${b.title || 'Note'}:** ${b.text || ''}\n\n`;
+                    else if (b.kind === 'code') md += '```' + (b.language || '') + '\n' + (b.code || '') + '\n```\n\n';
+                    else if (b.kind === 'checklist') (b.items || []).forEach(([done, txt]) => { md += `- [${done ? 'x' : ' '}] ${txt}\n`; });
+                    else if (b.kind === 'table' && b.headers && b.headers.length) {
+                      md += '| ' + b.headers.join(' | ') + ' |\n| ' + b.headers.map(() => '---').join(' | ') + ' |\n';
+                      (b.rows || []).forEach(row => { md += '| ' + row.join(' | ') + ' |\n'; });
+                      md += '\n';
+                    }
+                    else if (b.kind === 'divider') md += '---\n\n';
+                  });
+                } else {
+                  md = `## Overview\n\nImported from Google Drive file **${title}**.\n\n- Pages: ${pages.length || 1}\n\n`;
+                }
+                state.draft.title = state.draft.title || title;
+                state.draft.subtitle = state.draft.subtitle || subtitle;
+                state.draft.body_markdown = (state.draft.body_markdown ? state.draft.body_markdown + '\n\n' : '') + md.trim();
+                state.draft.drive_file_id = fid;
+                modalRoot.innerHTML = '';
+                render();
+                showToast('Imported from Google Drive');
+              } catch (err) {
+                showToast(err.message || 'Import failed');
+                btn.disabled = false; btn.textContent = 'Import';
+              }
+            };
+          });
+        } catch (_) {
+          slot.innerHTML = `<p style="color:#dc2626;">Network error loading Google Drive.</p>`;
+        }
+      }
+
+      function renderFeed() {
+        const defaultTags = ['All', 'Architecture', 'System Design', 'Cloud', 'Kafka', 'Kubernetes', 'Rust'];
+        const allTags = [...defaultTags];
+        state.tags.forEach(t => { if (!allTags.some(x => x.toLowerCase() === t.toLowerCase())) allTags.push(t); });
+
+        let cardsHtml = '';
+        if (!state.posts.length) {
+          cardsHtml = `
+            <div class="empty-state">
+              <h2>Share what you build.</h2>
+              <p style="max-width:460px;margin:0 auto 22px;line-height:1.6;">
+                Write clean architecture stories, engineering postmortems, and system design guides — with live interactive Bohat Draw diagrams and Google Drive import.
+              </p>
+              <button class="btn-primary" id="emptyWriteBtn" style="padding:10px 22px;font-size:15px;">
+                ${state.user ? 'Write the first story' : 'Sign in with Google to write'}
+              </button>
+            </div>`;
+        } else {
+          cardsHtml = state.posts.map(p => `
+            <article class="story-card" data-open-slug="${esc(p.slug)}">
+              <div class="story-main">
+                <div class="story-meta">
+                  ${avatarHtml(p.author_name, p.author_avatar, true)}
+                  <span class="story-author">${esc(p.author_name)}</span>
+                  <span>&middot;</span>
+                  <span>${fmtDate(p.updated_at)}</span>
+                  ${p.status === 'draft' ? '<span class="draft-badge">DRAFT</span>' : ''}
+                </div>
+                <h2 class="story-title">${esc(p.title)}</h2>
+                <p class="story-sub">${esc(p.subtitle || p.body_markdown.replace(/[#>*`]/g, '').slice(0, 180))}</p>
+                <div class="story-foot">
+                  ${(p.tags || []).slice(0, 2).map(t => `<span class="tag-chip">${esc(t)}</span>`).join('')}
+                  <span>${p.read_minutes || 1} min read</span>
+                  <span>&middot;</span>
+                  <span>&#128079; ${p.claps || 0}</span>
+                </div>
+              </div>
+              ${p.cover_image_url ? `<img class="story-thumb" src="${esc(p.cover_image_url)}" alt="" loading="lazy" />` : ''}
+            </article>
+          `).join('');
+        }
+
+        root.innerHTML = `
+          <div class="ribbon-wrap">
+            <div class="ribbon">
+              ${allTags.map(t => `<button class="topic-pill ${state.activeTag.toLowerCase() === t.toLowerCase() && !state.onlyMine ? 'active' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}
+            </div>
+          </div>
+          <section class="container">
+            ${state.onlyMine ? `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;"><h2 style="margin:0;font-size:22px;">Your Stories</h2><button class="btn-outline" id="backAllBtn">View all stories</button></div>` : ''}
+            ${cardsHtml}
+          </section>
+        `;
+
+        root.querySelectorAll('[data-tag]').forEach(btn => {
+          btn.onclick = () => {
+            state.onlyMine = false;
+            state.activeTag = btn.getAttribute('data-tag');
+            loadFeed();
+          };
+        });
+        root.querySelectorAll('[data-open-slug]').forEach(card => {
+          card.onclick = () => openArticle(card.getAttribute('data-open-slug'), true);
+        });
+        const ew = document.getElementById('emptyWriteBtn');
+        if (ew) ew.onclick = () => openWriter(null);
+        const ba = document.getElementById('backAllBtn');
+        if (ba) ba.onclick = () => { state.onlyMine = false; loadFeed(); };
+      }
+
+      function renderReader() {
+        const p = state.currentPost;
+        if (!p) { state.view = 'feed'; renderFeed(); return; }
+        root.innerHTML = `
+          <article class="reader">
+            <button class="reader-back" id="backFeedBtn">&larr; All stories</button>
+            <h1 class="reader-title">${esc(p.title)}</h1>
+            ${p.subtitle ? `<p class="reader-sub">${esc(p.subtitle)}</p>` : ''}
+            <div class="reader-author-bar">
+              <div style="display:flex;align-items:center;gap:12px;">
+                ${avatarHtml(p.author_name, p.author_avatar, false)}
+                <div>
+                  <div style="font-weight:600;font-size:14.5px;">${esc(p.author_name)} ${p.status === 'draft' ? '<span class="draft-badge">DRAFT</span>' : ''}</div>
+                  <div style="font-size:12.5px;color:var(--text-muted);">${p.read_minutes || 1} min read &middot; ${fmtDate(p.updated_at)}</div>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                ${p.can_edit ? `<button class="btn-outline" id="editPostBtn">Edit</button><button class="btn-danger" id="delPostBtn">Delete</button>` : ''}
+              </div>
+            </div>
+            ${p.cover_image_url ? `<img class="reader-cover" src="${esc(p.cover_image_url)}" alt="" />` : ''}
+            <div class="article-body">${renderMarkdown(p.body_markdown)}</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:28px;">
+              ${(p.tags || []).map(t => `<span class="tag-chip">${esc(t)}</span>`).join('')}
+            </div>
+            <div class="clap-bar">
+              <button class="clap-btn" id="clapBtn"><span>&#128079;</span><span id="clapCount">${p.claps || 0}</span></button>
+              <button class="btn-outline" id="sharePostBtn">Copy link</button>
+            </div>
+          </article>
+        `;
+        document.getElementById('backFeedBtn').onclick = () => {
+          state.view = 'feed';
+          document.title = 'Bohat Draw KM — Engineering Stories & Architecture Notes';
+          history.pushState({}, '', '/km');
+          loadFeed();
+        };
+        document.getElementById('clapBtn').onclick = async () => {
+          if (p.status !== 'published') { showToast('Publish first to receive claps'); return; }
+          const r = await fetch('/api/km/posts/' + encodeURIComponent(p.id) + '/clap', { method: 'POST' });
+          if (r.ok) {
+            const d = await r.json();
+            p.claps = d.claps;
+            document.getElementById('clapCount').textContent = d.claps;
+          }
+        };
+        document.getElementById('sharePostBtn').onclick = () => {
+          navigator.clipboard?.writeText(window.location.href);
+          showToast('Story link copied');
+        };
+        const eb = document.getElementById('editPostBtn');
+        if (eb) eb.onclick = () => openWriter(p);
+        const db = document.getElementById('delPostBtn');
+        if (db) db.onclick = async () => {
+          if (!confirm('Delete this story permanently?')) return;
+          const r = await fetch('/api/km/posts/' + encodeURIComponent(p.id), { method: 'DELETE' });
+          if (r.ok) {
+            showToast('Story deleted');
+            state.view = 'feed';
+            history.pushState({}, '', '/km');
+            loadFeed();
+          }
+        };
+      }
+
+      function renderWriter() {
+        root.innerHTML = `
+          <section class="writer">
+            <div class="writer-top">
+              <button class="reader-back" id="cancelWriteBtn" style="margin:0;">&larr; Back</button>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <button class="btn-outline" id="driveImportBtn">Import from Google Drive</button>
+                <button class="btn-outline" id="saveDraftBtn">Save draft</button>
+                <button class="btn-primary" id="publishBtn">Publish</button>
+              </div>
+            </div>
+            <input class="writer-title" id="wTitle" placeholder="Title" value="${esc(state.draft.title)}" />
+            <input class="writer-sub" id="wSub" placeholder="Add a short subtitle..." value="${esc(state.draft.subtitle)}" />
+            <div class="writer-meta-row">
+              <input class="writer-meta-input" id="wTags" placeholder="Tags (comma separated, e.g. Architecture, Kafka, Rust)" value="${esc(state.draft.tagsText)}" />
+              <input class="writer-meta-input" id="wCover" placeholder="Cover image URL (optional, https://...)" value="${esc(state.draft.cover_image_url)}" />
+            </div>
+            <div class="writer-toolbar">
+              <button class="tool-btn ${!state.writerPreview ? 'active' : ''}" id="modeEditBtn">Write</button>
+              <button class="tool-btn ${state.writerPreview ? 'active' : ''}" id="modePrevBtn">Preview</button>
+              <span style="width:1px;height:18px;background:var(--border);margin:0 4px;"></span>
+              <button class="tool-btn" data-ins="## Heading\n">H2</button>
+              <button class="tool-btn" data-ins="**bold**">B</button>
+              <button class="tool-btn" data-ins="*italic*">I</button>
+              <button class="tool-btn" data-ins="> Pull quote\n">Quote</button>
+              <button class="tool-btn" data-ins="\`\`\`yaml\nservice: api-gateway\n\`\`\`\n">Code</button>
+              <button class="tool-btn" data-ins="| Column 1 | Column 2 |\n| --- | --- |\n| Value | Value |\n">Table</button>
+              <button class="tool-btn" data-ins="{{diagram:template=kafka}}\n" style="color:var(--brand);">+ Embed Diagram</button>
+            </div>
+            ${state.writerPreview
+              ? `<div class="article-body" style="padding-top:12px;">${renderMarkdown(state.draft.body_markdown || '*Nothing to preview yet...*')}</div>`
+              : `<textarea class="writer-body" id="wBody" placeholder="Tell your story... (Markdown supported, or embed a live diagram with {{diagram:template=kafka}})">${esc(state.draft.body_markdown)}</textarea>`
+            }
+          </section>
+        `;
+
+        document.getElementById('wTitle').oninput = e => { state.draft.title = e.target.value; };
+        document.getElementById('wSub').oninput = e => { state.draft.subtitle = e.target.value; };
+        document.getElementById('wTags').oninput = e => { state.draft.tagsText = e.target.value; };
+        document.getElementById('wCover').oninput = e => { state.draft.cover_image_url = e.target.value; };
+        const wb = document.getElementById('wBody');
+        if (wb) wb.oninput = e => { state.draft.body_markdown = e.target.value; };
+
+        document.getElementById('modeEditBtn').onclick = () => { state.writerPreview = false; render(); };
+        document.getElementById('modePrevBtn').onclick = () => { state.writerPreview = true; render(); };
+        document.getElementById('cancelWriteBtn').onclick = () => {
+          state.view = 'feed';
+          history.pushState({}, '', '/km');
+          loadFeed();
+        };
+        document.getElementById('driveImportBtn').onclick = openDriveImportModal;
+        document.getElementById('saveDraftBtn').onclick = () => saveStory('draft');
+        document.getElementById('publishBtn').onclick = () => saveStory('published');
+
+        root.querySelectorAll('[data-ins]').forEach(btn => {
+          btn.onclick = () => {
+            const snippet = btn.getAttribute('data-ins');
+            if (state.writerPreview) { state.writerPreview = false; }
+            const ta = document.getElementById('wBody');
+            if (ta) {
+              const s = ta.selectionStart || 0;
+              const e = ta.selectionEnd || 0;
+              state.draft.body_markdown = state.draft.body_markdown.slice(0, s) + snippet + state.draft.body_markdown.slice(e);
+              render();
+              const ta2 = document.getElementById('wBody');
+              if (ta2) { ta2.focus(); ta2.selectionStart = ta2.selectionEnd = s + snippet.length; }
+            } else {
+              state.draft.body_markdown += '\n' + snippet;
+              render();
+            }
+          };
+        });
+      }
+
+      function render() {
+        if (state.view === 'read') renderReader();
+        else if (state.view === 'write') renderWriter();
+        else renderFeed();
+      }
+
+      document.getElementById('writeBtn').onclick = () => openWriter(null);
+      myStoriesBtn.onclick = () => {
+        state.view = 'feed';
+        state.onlyMine = !state.onlyMine;
+        history.pushState({}, '', '/km');
+        loadFeed();
+      };
+      document.getElementById('brandHomeLink').onclick = (e) => {
+        e.preventDefault();
+        state.view = 'feed';
+        state.onlyMine = false;
+        state.activeTag = 'All';
+        history.pushState({}, '', '/km');
+        loadFeed();
+      };
+      let searchTimer = null;
+      searchInput.oninput = () => {
+        state.search = searchInput.value;
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => {
+          if (state.view !== 'feed') { state.view = 'feed'; history.pushState({}, '', '/km'); }
+          loadFeed();
+        }, 200);
+      };
+      window.onpopstate = () => {
+        const m = location.pathname.match(/^\/km\/([^/]+)$/);
+        if (m) openArticle(decodeURIComponent(m[1]), false);
+        else { state.view = 'feed'; loadFeed(); }
+      };
+
+      (async function init() {
+        await loadAuth();
+        const m = location.pathname.match(/^\/km\/([^/]+)$/);
+        if (m) await openArticle(decodeURIComponent(m[1]), false);
+        else await loadFeed();
+      })();
+    })();
+  </script>
+</body>
+</html>

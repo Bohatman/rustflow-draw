@@ -151,6 +151,7 @@ pub struct PendingOAuthState {
     pub code_verifier: String,
     pub browser_nonce: String,
     pub native_port: Option<u16>,
+    pub next_path: Option<String>,
     pub created_at: u64,
 }
 
@@ -460,6 +461,16 @@ fn clear_oauth_nonce_cookies(resp: &mut Response, is_https: bool) {
 #[derive(Deserialize)]
 pub struct LoginQuery {
     pub native_port: Option<u16>,
+    pub next: Option<String>,
+}
+
+fn sanitize_next_path(raw: Option<&str>) -> Option<String> {
+    let s = raw?.trim();
+    if s.starts_with('/') && !s.starts_with("//") && s.len() <= 200 && !s.contains('\r') && !s.contains('\n') {
+        Some(s.to_string())
+    } else {
+        None
+    }
 }
 
 pub async fn google_login(
@@ -492,6 +503,7 @@ pub async fn google_login(
     let safe_native_port = query
         .native_port
         .filter(|&p| allow_native_loopback && p >= 1024);
+    let safe_next = sanitize_next_path(query.next.as_deref());
 
     {
         let mut pending = state.auth.pending.write().await;
@@ -506,6 +518,7 @@ pub async fn google_login(
                 code_verifier: verifier,
                 browser_nonce: browser_nonce.clone(),
                 native_port: safe_native_port,
+                next_path: safe_next,
                 created_at: unix_now(),
             },
         );
@@ -799,7 +812,8 @@ pub async fn google_callback(
             "{SESSION_COOKIE}={session_token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000"
         )
     };
-    let mut resp = Redirect::temporary("/").into_response();
+    let redirect_target = pending.next_path.as_deref().unwrap_or("/");
+    let mut resp = Redirect::temporary(redirect_target).into_response();
     clear_oauth_nonce_cookies(&mut resp, is_https);
     if let Ok(val) = HeaderValue::from_str(&cookie) {
         resp.headers_mut().append(header::SET_COOKIE, val);
