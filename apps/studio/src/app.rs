@@ -2438,7 +2438,7 @@ impl BohatDrawApp {
 
     pub fn export_json_file(&mut self) {
         match self.serialize_full_document_json() {
-            Ok(json) => match platform::save_bytes_dialog("diagram.bohat.json", json.as_bytes()) {
+            Ok(json) => match platform::save_local_json_in_place("diagram.bohat.json", json.as_bytes()) {
                 Ok(msg) => {
                     self.mark_clean();
                     platform::clear_local_autosave();

@@ -370,6 +370,44 @@
           setTimeout(function() { if (el.parentNode) el.parentNode.removeChild(el); }, 300);
         }
       };
+      // Local File System Access API bridge: pick file once, then Cmd+S / Ctrl+S overwrites in place!
+      window.__bohatLocalFileHandle = null;
+      window.__bohatLocalFileName = '';
+      window.__bohatClearLocalFileHandle = function() {
+        window.__bohatLocalFileHandle = null;
+        window.__bohatLocalFileName = '';
+      };
+      window.__bohatSaveLocalFile = function(defaultName, bytes, forceSaveAs) {
+        if (typeof window.showSaveFilePicker !== 'function') {
+          return ''; // Caller falls back to classic browser download
+        }
+        (async function() {
+          try {
+            var handle = (!forceSaveAs && window.__bohatLocalFileHandle) ? window.__bohatLocalFileHandle : null;
+            if (!handle) {
+              handle = await window.showSaveFilePicker({
+                suggestedName: window.__bohatLocalFileName || defaultName || 'diagram.bohat.json',
+                types: [{
+                  description: 'Bohat Draw Diagram',
+                  accept: { 'application/json': ['.json', '.bohat.json'] }
+                }]
+              });
+              window.__bohatLocalFileHandle = handle;
+              window.__bohatLocalFileName = handle.name || defaultName || 'diagram.bohat.json';
+            }
+            var writable = await handle.createWritable();
+            await writable.write(new Blob([bytes], { type: 'application/json' }));
+            await writable.close();
+          } catch (err) {
+            // User cancelled picker or permission revoked: if existing handle failed, clear it
+            if (err && err.name !== 'AbortError') {
+              window.__bohatLocalFileHandle = null;
+            }
+          }
+        })();
+        return window.__bohatLocalFileName || defaultName || 'diagram.bohat.json';
+      };
+
       window.__bohatCopyPng = function(bytes) {
         try {
           window.__bohatLastSelfPngLen = bytes ? bytes.length : -1;

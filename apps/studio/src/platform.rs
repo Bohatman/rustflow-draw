@@ -203,6 +203,42 @@ pub fn copy_animated_gif_or_save(gif_bytes: &[u8]) -> Result<String, String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+static ACTIVE_LOCAL_SAVE_PATH: std::sync::OnceLock<std::sync::Mutex<Option<std::path::PathBuf>>> =
+    std::sync::OnceLock::new();
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn clear_active_local_file() {
+    if let Ok(mut g) = ACTIVE_LOCAL_SAVE_PATH
+        .get_or_init(|| std::sync::Mutex::new(None))
+        .lock()
+    {
+        *g = None;
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save_local_json_in_place(default_name: &str, bytes: &[u8]) -> Result<String, String> {
+    let lock = ACTIVE_LOCAL_SAVE_PATH.get_or_init(|| std::sync::Mutex::new(None));
+    let existing = lock.lock().ok().and_then(|g| g.clone());
+    if let Some(path) = existing {
+        std::fs::write(&path, bytes).map_err(|e| format!("Save failed: {e}"))?;
+        let fname = path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.display().to_string());
+        return Ok(format!("Saved {fname}"));
+    }
+    let Some(path) = rfd::FileDialog::new().set_file_name(default_name).save_file() else {
+        return Err("Save cancelled".to_string());
+    };
+    std::fs::write(&path, bytes).map_err(|e| format!("Save failed: {e}"))?;
+    if let Ok(mut g) = lock.lock() {
+        *g = Some(path.clone());
+    }
+    Ok(format!("Saved {}", path.display()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn save_bytes_dialog(default_name: &str, bytes: &[u8]) -> Result<String, String> {
     let Some(path) = rfd::FileDialog::new().set_file_name(default_name).save_file() else {
         return Err("Save cancelled".to_string());
@@ -524,6 +560,43 @@ pub fn copy_png_to_clipboard(png_bytes: &[u8]) -> Result<String, String> {
 pub fn copy_animated_gif_or_save(gif_bytes: &[u8]) -> Result<String, String> {
     trigger_browser_download("bohat-draw-animated.gif", "image/gif", gif_bytes)?;
     Ok("Exported Animated GIF".to_string())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn clear_active_local_file() {
+    use wasm_bindgen::JsCast;
+    if let Some(win) = web_sys::window() {
+        if let Ok(f) = js_sys::Reflect::get(&win, &wasm_bindgen::JsValue::from_str("__bohatClearLocalFileHandle")) {
+            if let Ok(func) = f.dyn_into::<js_sys::Function>() {
+                let _ = func.call0(&win);
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn save_local_json_in_place(default_name: &str, bytes: &[u8]) -> Result<String, String> {
+    use wasm_bindgen::JsCast;
+    if let Some(win) = web_sys::window() {
+        if let Ok(f) = js_sys::Reflect::get(&win, &wasm_bindgen::JsValue::from_str("__bohatSaveLocalFile")) {
+            if let Ok(func) = f.dyn_into::<js_sys::Function>() {
+                let u8a = js_sys::Uint8Array::from(bytes);
+                if let Ok(res) = func.call3(
+                    &win,
+                    &wasm_bindgen::JsValue::from_str(default_name),
+                    &u8a,
+                    &wasm_bindgen::JsValue::FALSE,
+                ) {
+                    if let Some(fname) = res.as_string() {
+                        if !fname.is_empty() {
+                            return Ok(format!("Saved {fname}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    save_bytes_dialog(default_name, bytes)
 }
 
 #[cfg(target_arch = "wasm32")]
