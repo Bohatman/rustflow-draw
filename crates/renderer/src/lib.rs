@@ -3,7 +3,8 @@
 
 pub mod raster;
 pub use raster::{
-    register_fallback_font_bytes, ExportBgStyle, RasterExportConfig, EMBEDDED_THAI_FONT,
+    register_fallback_font_bytes, ExportBgStyle, RasterExportConfig, EMBEDDED_BOLD_FONT,
+    EMBEDDED_THAI_FONT,
 };
 
 use rustflow_core::{

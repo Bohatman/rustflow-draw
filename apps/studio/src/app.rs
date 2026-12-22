@@ -557,12 +557,24 @@ fn build_base_utf8_fonts() -> egui::FontDefinitions {
         "utf8_thai_sarabun".to_string(),
         std::sync::Arc::new(egui::FontData::from_static(rustflow_renderer::EMBEDDED_THAI_FONT)),
     );
+    fonts.font_data.insert(
+        "utf8_bold_sarabun".to_string(),
+        std::sync::Arc::new(egui::FontData::from_static(rustflow_renderer::EMBEDDED_BOLD_FONT)),
+    );
     if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
         fam.push("utf8_thai_sarabun".to_string());
     }
     if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
         fam.push("utf8_thai_sarabun".to_string());
     }
+    // Dedicated real Bold font family (`FontFamily::Name("bold".into())`) with full UTF-8 fallback chain
+    let mut bold_chain = vec!["utf8_bold_sarabun".to_string()];
+    if let Some(prop) = fonts.families.get(&egui::FontFamily::Proportional) {
+        bold_chain.extend(prop.iter().cloned());
+    }
+    fonts
+        .families
+        .insert(egui::FontFamily::Name("bold".into()), bold_chain);
 
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -633,6 +645,9 @@ fn poll_runtime_utf8_fonts(ctx: &egui::Context) {
                 fam.push(name.clone());
             }
             if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+                fam.push(name.clone());
+            }
+            if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Name("bold".into())) {
                 fam.push(name.clone());
             }
         }

@@ -10,6 +10,9 @@ use std::sync::{OnceLock, RwLock};
 /// so Thai and Vietnamese text renders immediately on frame 1 in both Web/WASM and native exports.
 pub const EMBEDDED_THAI_FONT: &[u8] = include_bytes!("../assets/fonts/Sarabun-Regular.ttf");
 
+/// Embedded static Bold TrueType font (Sarabun Bold, OFL 1.1, ~88 KB) for crisp Latin + Thai bold text.
+pub const EMBEDDED_BOLD_FONT: &[u8] = include_bytes!("../assets/fonts/Sarabun-Bold.ttf");
+
 static EXTRA_FALLBACK_FONTS: OnceLock<RwLock<Vec<FontArc>>> = OnceLock::new();
 
 fn extra_fonts_lock() -> &'static RwLock<Vec<FontArc>> {
