@@ -2,9 +2,9 @@ use crate::canvas::render_canvas;
 use crate::collab::CollabClient;
 use crate::inventory::{InventoryEvent, InventoryState};
 use crate::panels::{
-    render_bottom_bar, render_collab_and_duel_modals, render_extra_modals, render_inspector_panel,
-    render_inventory_modals, render_menu_and_toolbar, render_palette_panel,
-    render_presentation_hud, render_story_panel,
+    render_bottom_bar, render_collab_and_duel_modals, render_confluence_doc_view,
+    render_extra_modals, render_inspector_panel, render_inventory_modals, render_menu_and_toolbar,
+    render_palette_panel, render_presentation_hud, render_story_panel,
 };
 use crate::platform;
 use crate::theme::{apply_theme, canvas_clear_rgba, desktop_bg_color, draw_platinum_titlebar, platinum_window_frame};
@@ -2750,8 +2750,14 @@ impl BohatDrawApp {
             return;
         }
         self.bridge.document.active_page_mut().scene = self.bridge.scene.clone();
-        let multi_page = self.bridge.document.pages().len() > 1;
-        let Ok(scene_json) = (if multi_page {
+        let use_doc_format = self.bridge.document.pages().len() > 1
+            || self
+                .bridge
+                .document
+                .pages()
+                .iter()
+                .any(|p| p.kind == rustflow_core::PageKind::Document);
+        let Ok(scene_json) = (if use_doc_format {
             export_document_serde_json(&self.bridge.document)
         } else {
             export_scene_serde_json(&self.bridge.scene)
@@ -3605,14 +3611,19 @@ impl eframe::App for BohatDrawApp {
             crate::panels::story::apply_story_step(self, 0, sz);
         }
 
+        let is_doc_page =
+            self.bridge.document.active_page().kind == rustflow_core::PageKind::Document;
+
         if !self.embed_mode && !self.presenting {
             render_menu_and_toolbar(self, ctx, narrow);
             render_bottom_bar(self, ctx);
-            render_palette_panel(self, ctx);
-            if self.story_panel_open {
-                render_story_panel(self, ctx);
-            } else {
-                render_inspector_panel(self, ctx);
+            if !is_doc_page {
+                render_palette_panel(self, ctx);
+                if self.story_panel_open {
+                    render_story_panel(self, ctx);
+                } else {
+                    render_inspector_panel(self, ctx);
+                }
             }
         } else if self.embed_mode {
             // Subtle PLG attribution pill on embedded diagrams
@@ -3649,15 +3660,19 @@ impl eframe::App for BohatDrawApp {
             .show(ctx, |ui| {
                 platinum_window_frame(self.theme_mode).show(ui, |ui| {
                     ui.vertical(|ui| {
-                        if !self.presenting && !is_phone {
-                            let canvas_title = match self.theme_mode {
-                                ThemeMode::Light => "Bohat Draw Canvas — Platinum 90s",
-                                ThemeMode::Dark => "Bohat Draw Canvas — Classic Dark",
-                                ThemeMode::HighContrast => "Bohat Draw Canvas — High Contrast",
-                            };
-                            let _ = draw_platinum_titlebar(ui, self.theme_mode, canvas_title, None);
+                        if is_doc_page {
+                            render_confluence_doc_view(self, ui);
+                        } else {
+                            if !self.presenting && !is_phone {
+                                let canvas_title = match self.theme_mode {
+                                    ThemeMode::Light => "Bohat Draw Canvas — Platinum 90s",
+                                    ThemeMode::Dark => "Bohat Draw Canvas — Classic Dark",
+                                    ThemeMode::HighContrast => "Bohat Draw Canvas — High Contrast",
+                                };
+                                let _ = draw_platinum_titlebar(ui, self.theme_mode, canvas_title, None);
+                            }
+                            render_canvas(self, ui);
                         }
-                        render_canvas(self, ui);
                     });
                 });
             });

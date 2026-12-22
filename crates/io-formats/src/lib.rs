@@ -1956,6 +1956,10 @@ struct SerdeScenePayload {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SerdePagePayload {
     name: String,
+    #[serde(default)]
+    kind: rustflow_core::PageKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    doc: Option<rustflow_core::DocContent>,
     nodes: Vec<Node>,
     edges: Vec<Edge>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2066,6 +2070,12 @@ pub fn export_document_serde_json(doc: &Document) -> Result<String, FormatError>
         .iter()
         .map(|p| SerdePagePayload {
             name: p.name.clone(),
+            kind: p.kind,
+            doc: if p.kind == rustflow_core::PageKind::Document {
+                Some(p.doc.clone())
+            } else {
+                None
+            },
             nodes: p.scene.nodes().to_vec(),
             edges: p.scene.edges().to_vec(),
             story_steps: p.scene.story_steps.clone(),
@@ -2126,7 +2136,12 @@ pub fn import_document_serde_json(
                     doc.add_page(p.name)
                 };
                 doc.switch_page(pid);
-                doc.active_page_mut().scene = scene;
+                let ap = doc.active_page_mut();
+                ap.kind = p.kind;
+                if let Some(dc) = p.doc {
+                    ap.doc = dc;
+                }
+                ap.scene = scene;
                 page_ids.push(pid);
             }
             let target_idx = doc_payload

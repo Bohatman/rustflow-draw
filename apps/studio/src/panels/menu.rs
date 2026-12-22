@@ -1662,15 +1662,25 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                                 }
                                                 _ => {
                                                     let active_id = app.bridge.document.active_page_id();
-                                                    let pages: Vec<(u64, String)> = app
+                                                    let pages: Vec<(u64, String, rustflow_core::PageKind)> = app
                                                         .bridge
                                                         .document
                                                         .pages()
                                                         .iter()
-                                                        .map(|p| (p.id, p.name.clone()))
+                                                        .map(|p| (p.id, p.name.clone(), p.kind))
                                                         .collect();
-                                                    for (pid, pname) in pages {
-                                                        if flat_row(ui, MobileMenuIcon::Pages, &pname, false, pid == active_id, None) {
+                                                    for (pid, pname, pkind) in pages {
+                                                        let lbl = if pkind == rustflow_core::PageKind::Document {
+                                                            format!("[Doc] {pname}")
+                                                        } else {
+                                                            pname
+                                                        };
+                                                        let ic = if pkind == rustflow_core::PageKind::Document {
+                                                            MobileMenuIcon::NewDoc
+                                                        } else {
+                                                            MobileMenuIcon::Pages
+                                                        };
+                                                        if flat_row(ui, ic, &lbl, false, pid == active_id, None) {
                                                             app.bridge.switch_page(pid);
                                                             close_now = true;
                                                         }
@@ -1678,15 +1688,32 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                                     draw_divider(ui);
                                                     if flat_row(
                                                         ui,
+                                                        MobileMenuIcon::NewDoc,
+                                                        "+ Add Doc Page (Confluence)",
+                                                        false,
+                                                        false,
+                                                        Some(Color32::from_rgb(0, 82, 204)),
+                                                    ) {
+                                                        let idx = app.bridge.document.pages().len() + 1;
+                                                        let new_id = app.bridge.add_doc_page(format!("Doc {idx}"));
+                                                        app.bridge.switch_page(new_id);
+                                                        app.mark_dirty();
+                                                        app.broadcast_scene_snapshot();
+                                                        close_now = true;
+                                                    }
+                                                    if flat_row(
+                                                        ui,
                                                         MobileMenuIcon::Plus,
-                                                        "Add Page",
+                                                        "+ Add Diagram Page",
                                                         false,
                                                         false,
-                                                        Some(Color32::from_rgb(37, 99, 235)),
+                                                        Some(Color32::from_rgb(15, 118, 110)),
                                                     ) {
                                                         let idx = app.bridge.document.pages().len() + 1;
                                                         let new_id = app.bridge.add_page(format!("Page {idx}"));
                                                         app.bridge.switch_page(new_id);
+                                                        app.mark_dirty();
+                                                        app.broadcast_scene_snapshot();
                                                         close_now = true;
                                                     }
                                                 }
@@ -2017,33 +2044,43 @@ pub fn render_bottom_bar(app: &mut BohatDrawApp, ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 let active_id = app.bridge.document.active_page_id();
-                let pages: Vec<(u64, String)> = app
+                let pages: Vec<(u64, String, rustflow_core::PageKind)> = app
                     .bridge
                     .document
                     .pages()
                     .iter()
-                    .map(|p| (p.id, p.name.clone()))
+                    .map(|p| (p.id, p.name.clone(), p.kind))
                     .collect();
-                for (pid, pname) in pages {
+                for (pid, pname, pkind) in pages {
                     let selected = pid == active_id;
+                    let is_doc = pkind == rustflow_core::PageKind::Document;
+                    let tab_label = if is_doc {
+                        format!("[Doc] {pname}")
+                    } else {
+                        pname.clone()
+                    };
                     let resp = if is_phone {
                         ui.add_sized(
-                            [68.0, 24.0],
+                            [if is_doc { 82.0 } else { 68.0 }, 24.0],
                             egui::Button::new(
-                                RichText::new(&pname).size(11.0).color(if selected {
+                                RichText::new(&tab_label).size(11.0).color(if selected {
                                     Color32::WHITE
                                 } else {
                                     Color32::from_rgb(20, 24, 36)
                                 }),
                             )
                             .fill(if selected {
-                                Color32::from_rgb(0, 0, 128)
+                                if is_doc {
+                                    Color32::from_rgb(0, 82, 204)
+                                } else {
+                                    Color32::from_rgb(0, 0, 128)
+                                }
                             } else {
                                 Color32::from_rgb(238, 239, 244)
                             }),
                         )
                     } else {
-                        ui.selectable_label(selected, &pname)
+                        ui.selectable_label(selected, &tab_label)
                     };
                     if resp.clicked() && !selected {
                         app.bridge.switch_page(pid);
@@ -2119,11 +2156,39 @@ pub fn render_bottom_bar(app: &mut BohatDrawApp, ctx: &egui::Context) {
                 let add_resp = if is_phone {
                     ui.add_sized([28.0, 24.0], egui::Button::new(RichText::new("+").strong()))
                 } else {
-                    ui.small_button("+")
+                    ui.small_button("+ Diagram")
                 };
-                if add_resp.on_hover_text("Add Page").clicked() {
+                if add_resp.on_hover_text("Add Diagram Page").clicked() {
                     let next_num = app.bridge.document.pages().len() + 1;
                     app.bridge.add_page(format!("Page-{next_num}"));
+                    app.mark_dirty();
+                    app.broadcast_scene_snapshot();
+                }
+                let add_doc_resp = if is_phone {
+                    ui.add_sized(
+                        [44.0, 24.0],
+                        egui::Button::new(
+                            RichText::new("+Doc").size(10.5).strong().color(Color32::WHITE),
+                        )
+                        .fill(Color32::from_rgb(0, 82, 204)),
+                    )
+                } else {
+                    ui.add(
+                        egui::Button::new(
+                            RichText::new("+ Doc").size(11.0).strong().color(Color32::WHITE),
+                        )
+                        .fill(Color32::from_rgb(0, 82, 204))
+                        .corner_radius(4.0),
+                    )
+                };
+                if add_doc_resp
+                    .on_hover_text("Add Confluence-style Document Page with live diagram links")
+                    .clicked()
+                {
+                    let next_num = app.bridge.document.pages().len() + 1;
+                    app.bridge.add_doc_page(format!("Doc-{next_num}"));
+                    app.mark_dirty();
+                    app.broadcast_scene_snapshot();
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

@@ -1,0 +1,1247 @@
+use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Margin, Pos2, Rect as EguiRect, RichText, Stroke, Vec2};
+use rustflow_core::{DocBlock, DocCalloutKind, DocContent, DocStatus, PageId, PageKind, SceneGraph, ShapeKind, ThemeMode};
+use rustflow_renderer::tessellate_edge_path;
+
+use crate::app::BohatDrawApp;
+use crate::theme::to_color32;
+
+/// Renders a Confluence-style Document workspace when the active tab is `PageKind::Document`.
+pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
+    let is_dark = matches!(app.theme_mode, ThemeMode::Dark);
+    let avail_w = ui.available_width();
+    let is_compact = avail_w <= 760.0;
+
+    let page_bg = if is_dark {
+        Color32::from_rgb(20, 24, 33)
+    } else {
+        Color32::from_rgb(244, 245, 247) // Atlassian N20
+    };
+    let sheet_bg = if is_dark {
+        Color32::from_rgb(27, 32, 43)
+    } else {
+        Color32::WHITE
+    };
+    let sidebar_bg = if is_dark {
+        Color32::from_rgb(24, 28, 38)
+    } else {
+        Color32::from_rgb(250, 251, 252)
+    };
+    let border = if is_dark {
+        Color32::from_rgb(51, 60, 78)
+    } else {
+        Color32::from_rgb(223, 225, 230) // Atlassian N40
+    };
+    let text_primary = if is_dark {
+        Color32::from_rgb(241, 245, 249)
+    } else {
+        Color32::from_rgb(23, 43, 77) // Atlassian N800
+    };
+    let text_muted = if is_dark {
+        Color32::from_rgb(148, 163, 184)
+    } else {
+        Color32::from_rgb(94, 108, 132) // Atlassian N300
+    };
+    let brand_blue = Color32::from_rgb(0, 82, 204); // Atlassian B400
+
+    let active_pid = app.bridge.document.active_page_id();
+    let doc_title_space = app.bridge.document.title.clone();
+    let pages_meta: Vec<(PageId, String, PageKind, usize, usize)> = app
+        .bridge
+        .document
+        .pages()
+        .iter()
+        .map(|p| {
+            (
+                p.id,
+                p.name.clone(),
+                p.kind,
+                p.scene.nodes().len(),
+                p.scene.edges().len(),
+            )
+        })
+        .collect();
+    let diagram_pages: Vec<(PageId, String, usize, usize)> = pages_meta
+        .iter()
+        .filter(|(_, _, k, _, _)| *k == PageKind::Diagram)
+        .map(|(id, name, _, nc, ec)| (*id, name.clone(), *nc, *ec))
+        .collect();
+
+    let mut doc = app.bridge.document.active_page().doc.clone();
+    let mut doc_changed = false;
+    let mut switch_to_page: Option<PageId> = None;
+    let mut add_new_doc = false;
+    let mut add_new_diagram = false;
+    let mut export_md = false;
+
+    let preview_id = egui::Id::new("confluence_doc_preview_mode");
+    let mut is_preview = ui.data(|d| d.get_temp::<bool>(preview_id).unwrap_or(false));
+
+    // Top Confluence Breadcrumb & Action Toolbar
+    egui::Frame::new()
+        .fill(sheet_bg)
+        .stroke(Stroke::new(1.0_f32, border))
+        .inner_margin(Margin::symmetric(if is_compact { 10 } else { 18 }, 8))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+
+                // Breadcrumb
+                let active_name = pages_meta
+                    .iter()
+                    .find(|(id, _, _, _, _)| *id == active_pid)
+                    .map(|(_, n, _, _, _)| n.as_str())
+                    .unwrap_or("Document");
+                ui.label(
+                    RichText::new(format!("{doc_title_space}  /"))
+                        .size(12.0)
+                        .color(text_muted),
+                );
+                ui.label(
+                    RichText::new(active_name)
+                        .size(12.0)
+                        .strong()
+                        .color(text_primary),
+                );
+
+                // Status Lozenge (Confluence-style colored pill, click to cycle)
+                let (st_bg, st_fg) = status_colors(doc.status);
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(doc.status.label())
+                                .size(10.0)
+                                .strong()
+                                .color(st_fg),
+                        )
+                        .fill(st_bg)
+                        .corner_radius(4.0),
+                    )
+                    .on_hover_text("Click to change document status")
+                    .clicked()
+                {
+                    doc.status = doc.status.next();
+                    doc_changed = true;
+                }
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+
+                    // Edit / Preview toggle
+                    let mode_btn = egui::Button::new(
+                        RichText::new(if is_preview { "Edit Page" } else { "Publish View" })
+                            .size(11.5)
+                            .strong()
+                            .color(Color32::WHITE),
+                    )
+                    .fill(brand_blue)
+                    .corner_radius(5.0);
+                    if ui.add(mode_btn).clicked() {
+                        is_preview = !is_preview;
+                        ui.data_mut(|d| d.insert_temp::<bool>(preview_id, is_preview));
+                    }
+
+                    // Export Markdown
+                    if ui
+                        .button(RichText::new("Copy MD").size(11.5))
+                        .on_hover_text("Copy Confluence document as Markdown")
+                        .clicked()
+                    {
+                        export_md = true;
+                    }
+
+                    // 1-Click Insert Diagram Reference dropdown
+                    if !is_preview {
+                        ui.menu_button(
+                            RichText::new("+ Link Diagram")
+                                .size(11.5)
+                                .strong()
+                                .color(Color32::from_rgb(15, 118, 110)),
+                            |ui| {
+                                if diagram_pages.is_empty() {
+                                    ui.label("No diagram tabs yet.");
+                                    if ui.button("+ Create Diagram Tab").clicked() {
+                                        add_new_diagram = true;
+                                        ui.close_menu();
+                                    }
+                                } else {
+                                    for (did, dname, nc, ec) in &diagram_pages {
+                                        if ui
+                                            .button(format!("{dname}  ({nc} nodes, {ec} edges)"))
+                                            .clicked()
+                                        {
+                                            doc.blocks.push(DocBlock::DiagramRef {
+                                                page_id: *did,
+                                                caption: format!("Live reference: {dname}"),
+                                                height: 280.0,
+                                            });
+                                            doc_changed = true;
+                                            ui.close_menu();
+                                        }
+                                    }
+                                }
+                            },
+                        );
+                    }
+                });
+            });
+        });
+
+    // Main Split: Left Confluence Space Tree + Centered Paper Document
+    egui::Frame::new()
+        .fill(page_bg)
+        .inner_margin(Margin::same(0))
+        .show(ui, |ui| {
+            let total_h = ui.available_height().max(260.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+
+                // Left Confluence Space Tree Sidebar (desktop / tablet)
+                if !is_compact {
+                    let side_w = 228.0_f32;
+                    egui::Frame::new()
+                        .fill(sidebar_bg)
+                        .stroke(Stroke::new(1.0_f32, border))
+                        .inner_margin(Margin::same(12))
+                        .show(ui, |ui| {
+                            ui.set_width(side_w);
+                            ui.set_min_height(total_h);
+                            egui::ScrollArea::vertical()
+                                .id_salt("confluence_sidebar_scroll")
+                                .max_height(total_h - 24.0)
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new("SPACE PAGES")
+                                            .size(10.0)
+                                            .strong()
+                                            .color(text_muted),
+                                    );
+                                    ui.add_space(6.0);
+                                    for (pid, pname, pkind, _, _) in &pages_meta {
+                                        let selected = *pid == active_pid;
+                                        let badge = match pkind {
+                                            PageKind::Document => "DOC",
+                                            PageKind::Diagram => "DIA",
+                                        };
+                                        let badge_col = match pkind {
+                                            PageKind::Document => Color32::from_rgb(0, 82, 204),
+                                            PageKind::Diagram => Color32::from_rgb(15, 118, 110),
+                                        };
+                                        let row_bg = if selected {
+                                            if is_dark {
+                                                Color32::from_rgb(38, 52, 78)
+                                            } else {
+                                                Color32::from_rgb(233, 242, 255)
+                                            }
+                                        } else {
+                                            Color32::TRANSPARENT
+                                        };
+                                        let (rect, resp) = ui.allocate_exact_size(
+                                            Vec2::new(side_w - 4.0, 28.0),
+                                            egui::Sense::click(),
+                                        );
+                                        if selected || resp.hovered() {
+                                            ui.painter().rect_filled(
+                                                rect,
+                                                6.0,
+                                                if selected {
+                                                    row_bg
+                                                } else if is_dark {
+                                                    Color32::from_rgb(35, 41, 55)
+                                                } else {
+                                                    Color32::from_rgb(235, 236, 240)
+                                                },
+                                            );
+                                        }
+                                        let pill = EguiRect::from_center_size(
+                                            Pos2::new(rect.min.x + 20.0, rect.center().y),
+                                            Vec2::new(28.0, 16.0),
+                                        );
+                                        ui.painter().rect_filled(pill, 3.0, badge_col);
+                                        ui.painter().text(
+                                            pill.center(),
+                                            Align2::CENTER_CENTER,
+                                            badge,
+                                            FontId::proportional(8.5),
+                                            Color32::WHITE,
+                                        );
+                                        ui.painter().text(
+                                            Pos2::new(rect.min.x + 40.0, rect.center().y),
+                                            Align2::LEFT_CENTER,
+                                            pname,
+                                            FontId::proportional(12.0),
+                                            if selected { brand_blue } else { text_primary },
+                                        );
+                                        if resp.clicked() && !selected {
+                                            switch_to_page = Some(*pid);
+                                        }
+                                    }
+
+                                    ui.add_space(8.0);
+                                    ui.horizontal(|ui| {
+                                        if ui.small_button("+ Doc").clicked() {
+                                            add_new_doc = true;
+                                        }
+                                        if ui.small_button("+ Diagram").clicked() {
+                                            add_new_diagram = true;
+                                        }
+                                    });
+
+                                    // Auto Table of Contents from Headings
+                                    let headings: Vec<(u8, String)> = doc
+                                        .blocks
+                                        .iter()
+                                        .filter_map(|b| match b {
+                                            DocBlock::Heading { level, text }
+                                                if !text.trim().is_empty() =>
+                                            {
+                                                Some((*level, text.trim().to_string()))
+                                            }
+                                            _ => None,
+                                        })
+                                        .collect();
+                                    if !headings.is_empty() {
+                                        ui.add_space(16.0);
+                                        ui.separator();
+                                        ui.add_space(6.0);
+                                        ui.label(
+                                            RichText::new("ON THIS PAGE")
+                                                .size(10.0)
+                                                .strong()
+                                                .color(text_muted),
+                                        );
+                                        ui.add_space(4.0);
+                                        for (lvl, htxt) in headings {
+                                            let indent = if lvl <= 1 { 0.0 } else { (lvl - 1) as f32 * 10.0 };
+                                            ui.horizontal(|ui| {
+                                                ui.add_space(indent);
+                                                ui.label(
+                                                    RichText::new(htxt)
+                                                        .size(11.5)
+                                                        .color(text_muted),
+                                                );
+                                            });
+                                        }
+                                    }
+                                });
+                        });
+                }
+
+                // Right / Main Centered Confluence Page Canvas
+                let main_w = ui.available_width().max(260.0);
+                let sheet_w = (main_w - if is_compact { 16.0 } else { 56.0 }).clamp(240.0, 820.0);
+                let side_pad = ((main_w - sheet_w) * 0.5).max(8.0);
+
+                egui::ScrollArea::vertical()
+                    .id_salt("confluence_doc_main_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add_space(if is_compact { 10.0 } else { 22.0 });
+                        ui.horizontal(|ui| {
+                            ui.add_space(side_pad);
+                            egui::Frame::new()
+                                .fill(sheet_bg)
+                                .stroke(Stroke::new(1.0_f32, border))
+                                .corner_radius(CornerRadius::same(8))
+                                .shadow(egui::epaint::Shadow {
+                                    offset: [0, 2],
+                                    blur: 10,
+                                    spread: 0,
+                                    color: Color32::from_black_alpha(if is_dark { 60 } else { 14 }),
+                                })
+                                .inner_margin(Margin::symmetric(
+                                    if is_compact { 14 } else { 36 },
+                                    if is_compact { 16 } else { 30 },
+                                ))
+                                .show(ui, |ui| {
+                                    let inner_w = sheet_w - if is_compact { 28.0 } else { 72.0 };
+                                    ui.set_width(inner_w.max(200.0));
+
+                                    // Confluence Page Title & Metadata Header
+                                    if is_preview {
+                                        ui.label(
+                                            RichText::new(&doc.title)
+                                                .size(if is_compact { 22.0 } else { 28.0 })
+                                                .strong()
+                                                .color(text_primary),
+                                        );
+                                        if !doc.subtitle.trim().is_empty() {
+                                            ui.add_space(4.0);
+                                            ui.label(
+                                                RichText::new(&doc.subtitle)
+                                                    .size(14.0)
+                                                    .color(text_muted),
+                                            );
+                                        }
+                                    } else {
+                                        let te = egui::TextEdit::singleline(&mut doc.title)
+                                            .font(FontId::proportional(if is_compact { 21.0 } else { 26.0 }))
+                                            .frame(false)
+                                            .hint_text("Untitled Document")
+                                            .desired_width(f32::INFINITY);
+                                        if ui.add(te).changed() {
+                                            doc_changed = true;
+                                        }
+                                        let sub_te = egui::TextEdit::singleline(&mut doc.subtitle)
+                                            .font(FontId::proportional(13.5))
+                                            .frame(false)
+                                            .hint_text("Add a subtitle or summary...")
+                                            .desired_width(f32::INFINITY);
+                                        if ui.add(sub_te).changed() {
+                                            doc_changed = true;
+                                        }
+                                    }
+
+                                    // Author & linked diagrams metadata line
+                                    ui.add_space(6.0);
+                                    let linked_count = doc
+                                        .blocks
+                                        .iter()
+                                        .filter(|b| matches!(b, DocBlock::DiagramRef { .. }))
+                                        .count();
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "Author: {}  |  {} blocks  |  {} linked diagram{}",
+                                                if doc.author.trim().is_empty() {
+                                                    "Architect"
+                                                } else {
+                                                    doc.author.trim()
+                                                },
+                                                doc.blocks.len(),
+                                                linked_count,
+                                                if linked_count == 1 { "" } else { "s" }
+                                            ))
+                                            .size(11.0)
+                                            .color(text_muted),
+                                        );
+                                    });
+                                    ui.add_space(10.0);
+                                    ui.separator();
+                                    ui.add_space(12.0);
+
+                                    // Render Document Blocks
+                                    let mut move_up: Option<usize> = None;
+                                    let mut move_down: Option<usize> = None;
+                                    let mut delete_idx: Option<usize> = None;
+                                    let block_count = doc.blocks.len();
+
+                                    for idx in 0..block_count {
+                                        if !is_preview {
+                                            ui.horizontal(|ui| {
+                                                ui.with_layout(
+                                                    egui::Layout::right_to_left(egui::Align::Center),
+                                                    |ui| {
+                                                        ui.spacing_mut().item_spacing.x = 3.0;
+                                                        if ui
+                                                            .small_button(
+                                                                RichText::new("x")
+                                                                    .size(10.0)
+                                                                    .color(Color32::from_rgb(220, 38, 38)),
+                                                            )
+                                                            .on_hover_text("Delete block")
+                                                            .clicked()
+                                                        {
+                                                            delete_idx = Some(idx);
+                                                        }
+                                                        if idx + 1 < block_count
+                                                            && ui
+                                                                .small_button(RichText::new("v").size(10.0))
+                                                                .on_hover_text("Move block down")
+                                                                .clicked()
+                                                        {
+                                                            move_down = Some(idx);
+                                                        }
+                                                        if idx > 0
+                                                            && ui
+                                                                .small_button(RichText::new("^").size(10.0))
+                                                                .on_hover_text("Move block up")
+                                                                .clicked()
+                                                        {
+                                                            move_up = Some(idx);
+                                                        }
+                                                    },
+                                                );
+                                            });
+                                        }
+
+                                        match &mut doc.blocks[idx] {
+                                            DocBlock::Heading { level, text } => {
+                                                let sz = match *level {
+                                                    1 => 21.0,
+                                                    2 => 17.5,
+                                                    _ => 15.0,
+                                                };
+                                                if is_preview {
+                                                    ui.label(
+                                                        RichText::new(text.as_str())
+                                                            .size(sz)
+                                                            .strong()
+                                                            .color(text_primary),
+                                                    );
+                                                } else {
+                                                    ui.horizontal(|ui| {
+                                                        if ui
+                                                            .small_button(format!("H{}", *level))
+                                                            .on_hover_text("Cycle H1 / H2 / H3")
+                                                            .clicked()
+                                                        {
+                                                            *level = if *level >= 3 { 1 } else { *level + 1 };
+                                                            doc_changed = true;
+                                                        }
+                                                        let te = egui::TextEdit::singleline(text)
+                                                            .font(FontId::proportional(sz))
+                                                            .frame(false)
+                                                            .desired_width(f32::INFINITY)
+                                                            .hint_text("Heading...");
+                                                        if ui.add(te).changed() {
+                                                            doc_changed = true;
+                                                        }
+                                                    });
+                                                }
+                                                if *level == 1 {
+                                                    ui.separator();
+                                                }
+                                            }
+                                            DocBlock::Paragraph { text } => {
+                                                if is_preview {
+                                                    ui.label(
+                                                        RichText::new(text.as_str())
+                                                            .size(13.5)
+                                                            .color(text_primary),
+                                                    );
+                                                } else {
+                                                    let te = egui::TextEdit::multiline(text)
+                                                        .font(FontId::proportional(13.5))
+                                                        .desired_rows(2)
+                                                        .desired_width(f32::INFINITY)
+                                                        .hint_text("Write documentation text...");
+                                                    if ui.add(te).changed() {
+                                                        doc_changed = true;
+                                                    }
+                                                }
+                                            }
+                                            DocBlock::Callout { tone, title, text } => {
+                                                let (cbg, accent, cfg) = callout_colors(*tone, is_dark);
+                                                egui::Frame::new()
+                                                    .fill(cbg)
+                                                    .stroke(Stroke::new(1.0_f32, accent.linear_multiply(0.45)))
+                                                    .corner_radius(6.0)
+                                                    .inner_margin(Margin::symmetric(12, 10))
+                                                    .show(ui, |ui| {
+                                                        ui.horizontal(|ui| {
+                                                            let badge = egui::Button::new(
+                                                                RichText::new(tone.label().to_uppercase())
+                                                                    .size(9.5)
+                                                                    .strong()
+                                                                    .color(Color32::WHITE),
+                                                            )
+                                                            .fill(accent)
+                                                            .corner_radius(4.0);
+                                                            if ui.add(badge).clicked() && !is_preview {
+                                                                *tone = tone.next();
+                                                                doc_changed = true;
+                                                            }
+                                                            if is_preview {
+                                                                ui.label(
+                                                                    RichText::new(title.as_str())
+                                                                        .size(13.0)
+                                                                        .strong()
+                                                                        .color(cfg),
+                                                                );
+                                                            } else if ui
+                                                                .add(
+                                                                    egui::TextEdit::singleline(title)
+                                                                        .frame(false)
+                                                                        .desired_width(f32::INFINITY)
+                                                                        .hint_text("Callout title"),
+                                                                )
+                                                                .changed()
+                                                            {
+                                                                doc_changed = true;
+                                                            }
+                                                        });
+                                                        ui.add_space(4.0);
+                                                        if is_preview {
+                                                            ui.label(
+                                                                RichText::new(text.as_str())
+                                                                    .size(13.0)
+                                                                    .color(cfg),
+                                                            );
+                                                        } else if ui
+                                                            .add(
+                                                                egui::TextEdit::multiline(text)
+                                                                    .frame(false)
+                                                                    .desired_rows(2)
+                                                                    .desired_width(f32::INFINITY)
+                                                                    .hint_text("Callout details..."),
+                                                            )
+                                                            .changed()
+                                                        {
+                                                            doc_changed = true;
+                                                        }
+                                                    });
+                                            }
+                                            DocBlock::Checklist { items } => {
+                                                let mut del_item: Option<usize> = None;
+                                                for (ii, (checked, txt)) in items.iter_mut().enumerate() {
+                                                    ui.horizontal(|ui| {
+                                                        if ui.checkbox(checked, "").changed() {
+                                                            doc_changed = true;
+                                                        }
+                                                        if is_preview {
+                                                            let rt = if *checked {
+                                                                RichText::new(txt.as_str())
+                                                                    .size(13.0)
+                                                                    .strikethrough()
+                                                                    .color(text_muted)
+                                                            } else {
+                                                                RichText::new(txt.as_str())
+                                                                    .size(13.0)
+                                                                    .color(text_primary)
+                                                            };
+                                                            ui.label(rt);
+                                                        } else {
+                                                            if ui
+                                                                .add(
+                                                                    egui::TextEdit::singleline(txt)
+                                                                        .frame(false)
+                                                                        .desired_width(
+                                                                            (ui.available_width() - 28.0).max(120.0),
+                                                                        )
+                                                                        .hint_text("Task item..."),
+                                                                )
+                                                                .changed()
+                                                            {
+                                                                doc_changed = true;
+                                                            }
+                                                            if ui.small_button("-").clicked() {
+                                                                del_item = Some(ii);
+                                                            }
+                                                        }
+                                                    });
+                                                }
+                                                if let Some(di) = del_item {
+                                                    items.remove(di);
+                                                    doc_changed = true;
+                                                }
+                                                if !is_preview && ui.small_button("+ Add task").clicked() {
+                                                    items.push((false, "New checklist item".to_string()));
+                                                    doc_changed = true;
+                                                }
+                                            }
+                                            DocBlock::Code { language, code } => {
+                                                let code_bg = if is_dark {
+                                                    Color32::from_rgb(15, 23, 42)
+                                                } else {
+                                                    Color32::from_rgb(241, 245, 249)
+                                                };
+                                                egui::Frame::new()
+                                                    .fill(code_bg)
+                                                    .stroke(Stroke::new(1.0_f32, border))
+                                                    .corner_radius(6.0)
+                                                    .inner_margin(Margin::same(10))
+                                                    .show(ui, |ui| {
+                                                        ui.horizontal(|ui| {
+                                                            if is_preview {
+                                                                ui.label(
+                                                                    RichText::new(language.to_uppercase())
+                                                                        .monospace()
+                                                                        .size(10.0)
+                                                                        .color(text_muted),
+                                                                );
+                                                            } else {
+                                                                ui.label(RichText::new("Lang:").size(10.5).color(text_muted));
+                                                                if ui
+                                                                    .add(
+                                                                        egui::TextEdit::singleline(language)
+                                                                            .desired_width(72.0),
+                                                                    )
+                                                                    .changed()
+                                                                {
+                                                                    doc_changed = true;
+                                                                }
+                                                            }
+                                                        });
+                                                        if is_preview {
+                                                            ui.label(
+                                                                RichText::new(code.as_str())
+                                                                    .monospace()
+                                                                    .size(12.0)
+                                                                    .color(text_primary),
+                                                            );
+                                                        } else if ui
+                                                            .add(
+                                                                egui::TextEdit::multiline(code)
+                                                                    .code_editor()
+                                                                    .desired_rows(4)
+                                                                    .desired_width(f32::INFINITY),
+                                                            )
+                                                            .changed()
+                                                        {
+                                                            doc_changed = true;
+                                                        }
+                                                    });
+                                            }
+                                            DocBlock::Divider => {
+                                                ui.add_space(4.0);
+                                                ui.separator();
+                                                ui.add_space(4.0);
+                                            }
+                                            DocBlock::DiagramRef {
+                                                page_id,
+                                                caption,
+                                                height,
+                                            } => {
+                                                let target_page = app
+                                                    .bridge
+                                                    .document
+                                                    .pages()
+                                                    .iter()
+                                                    .find(|p| p.id == *page_id);
+                                                let target_name = target_page
+                                                    .map(|p| p.name.clone())
+                                                    .unwrap_or_else(|| "Missing Diagram Tab".to_string());
+                                                let target_scene = target_page.map(|p| p.scene.clone());
+
+                                                egui::Frame::new()
+                                                    .fill(if is_dark {
+                                                        Color32::from_rgb(22, 27, 38)
+                                                    } else {
+                                                        Color32::from_rgb(250, 251, 253)
+                                                    })
+                                                    .stroke(Stroke::new(1.2_f32, Color32::from_rgb(147, 197, 253)))
+                                                    .corner_radius(8.0)
+                                                    .inner_margin(Margin::same(10))
+                                                    .show(ui, |ui| {
+                                                        // Macro Header Bar
+                                                        ui.horizontal_wrapped(|ui| {
+                                                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+                                                            egui::Frame::new()
+                                                                .fill(Color32::from_rgb(15, 118, 110))
+                                                                .corner_radius(4.0)
+                                                                .inner_margin(Margin::symmetric(6, 2))
+                                                                .show(ui, |ui| {
+                                                                    ui.label(
+                                                                        RichText::new("LIVE DIAGRAM")
+                                                                            .size(9.5)
+                                                                            .strong()
+                                                                            .color(Color32::WHITE),
+                                                                    );
+                                                                });
+                                                            if !is_preview && !diagram_pages.is_empty() {
+                                                                egui::ComboBox::from_id_salt(format!(
+                                                                    "doc_diag_ref_{idx}"
+                                                                ))
+                                                                .selected_text(&target_name)
+                                                                .show_ui(ui, |ui| {
+                                                                    for (did, dname, _, _) in &diagram_pages {
+                                                                        if ui
+                                                                            .selectable_value(
+                                                                                page_id,
+                                                                                *did,
+                                                                                dname,
+                                                                            )
+                                                                            .changed()
+                                                                        {
+                                                                            doc_changed = true;
+                                                                        }
+                                                                    }
+                                                                });
+                                                            } else {
+                                                                ui.label(
+                                                                    RichText::new(&target_name)
+                                                                        .size(12.5)
+                                                                        .strong()
+                                                                        .color(text_primary),
+                                                                );
+                                                            }
+                                                            if let Some(ref sc) = target_scene {
+                                                                ui.label(
+                                                                    RichText::new(format!(
+                                                                        "{} nodes · {} edges",
+                                                                        sc.nodes().len(),
+                                                                        sc.edges().len()
+                                                                    ))
+                                                                    .size(10.5)
+                                                                    .color(text_muted),
+                                                                );
+                                                            }
+                                                            ui.with_layout(
+                                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                                |ui| {
+                                                                    if target_page.is_some()
+                                                                        && ui
+                                                                            .add(
+                                                                                egui::Button::new(
+                                                                                    RichText::new("Open Diagram ->")
+                                                                                        .size(11.0)
+                                                                                        .strong()
+                                                                                        .color(Color32::WHITE),
+                                                                                )
+                                                                                .fill(brand_blue)
+                                                                                .corner_radius(5.0),
+                                                                            )
+                                                                            .clicked()
+                                                                    {
+                                                                        switch_to_page = Some(*page_id);
+                                                                    }
+                                                                    if !is_preview {
+                                                                        let h_lbl = if *height < 220.0 {
+                                                                            "S"
+                                                                        } else if *height < 340.0 {
+                                                                            "M"
+                                                                        } else {
+                                                                            "L"
+                                                                        };
+                                                                        if ui
+                                                                            .small_button(format!("Height: {h_lbl}"))
+                                                                            .on_hover_text("Cycle embed height")
+                                                                            .clicked()
+                                                                        {
+                                                                            *height = if *height < 220.0 {
+                                                                                280.0
+                                                                            } else if *height < 340.0 {
+                                                                                400.0
+                                                                            } else {
+                                                                                190.0
+                                                                            };
+                                                                            doc_changed = true;
+                                                                        }
+                                                                    }
+                                                                },
+                                                            );
+                                                        });
+                                                        ui.add_space(6.0);
+
+                                                        // Live Vector Diagram Preview Canvas
+                                                        let preview_h = height.clamp(160.0, 480.0);
+                                                        let preview_w = ui.available_width().max(180.0);
+                                                        let (prect, presp) = ui.allocate_exact_size(
+                                                            Vec2::new(preview_w, preview_h),
+                                                            egui::Sense::click(),
+                                                        );
+                                                        if let Some(ref sc) = target_scene {
+                                                            render_embedded_scene_preview(
+                                                                ui.painter(),
+                                                                prect,
+                                                                sc,
+                                                                is_dark,
+                                                            );
+                                                            if presp.double_clicked() {
+                                                                switch_to_page = Some(*page_id);
+                                                            }
+                                                        } else {
+                                                            ui.painter().rect_filled(
+                                                                prect,
+                                                                6.0,
+                                                                Color32::from_rgb(241, 245, 249),
+                                                            );
+                                                            ui.painter().text(
+                                                                prect.center(),
+                                                                Align2::CENTER_CENTER,
+                                                                "Referenced diagram tab was deleted — choose another tab above.",
+                                                                FontId::proportional(12.0),
+                                                                text_muted,
+                                                            );
+                                                        }
+
+                                                        ui.add_space(4.0);
+                                                        if is_preview {
+                                                            if !caption.trim().is_empty() {
+                                                                ui.label(
+                                                                    RichText::new(caption.as_str())
+                                                                        .italics()
+                                                                        .size(11.5)
+                                                                        .color(text_muted),
+                                                                );
+                                                            }
+                                                        } else if ui
+                                                            .add(
+                                                                egui::TextEdit::singleline(caption)
+                                                                    .frame(false)
+                                                                    .desired_width(f32::INFINITY)
+                                                                    .hint_text("Add diagram caption..."),
+                                                            )
+                                                            .changed()
+                                                        {
+                                                            doc_changed = true;
+                                                        }
+                                                    });
+                                            }
+                                        }
+                                        ui.add_space(10.0);
+                                    }
+
+                                    if let Some(i) = move_up {
+                                        doc.blocks.swap(i, i - 1);
+                                        doc_changed = true;
+                                    }
+                                    if let Some(i) = move_down {
+                                        doc.blocks.swap(i, i + 1);
+                                        doc_changed = true;
+                                    }
+                                    if let Some(i) = delete_idx {
+                                        doc.blocks.remove(i);
+                                        doc_changed = true;
+                                    }
+
+                                    // Bottom Confluence "+ Insert Block" Bar (Edit mode)
+                                    if !is_preview {
+                                        ui.add_space(8.0);
+                                        ui.separator();
+                                        ui.add_space(8.0);
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                                            ui.label(
+                                                RichText::new("Insert:")
+                                                    .size(11.5)
+                                                    .strong()
+                                                    .color(text_muted),
+                                            );
+                                            if ui.small_button("+ H1").clicked() {
+                                                doc.blocks.push(DocBlock::Heading {
+                                                    level: 1,
+                                                    text: "New Section".to_string(),
+                                                });
+                                                doc_changed = true;
+                                            }
+                                            if ui.small_button("+ H2").clicked() {
+                                                doc.blocks.push(DocBlock::Heading {
+                                                    level: 2,
+                                                    text: "Subsection".to_string(),
+                                                });
+                                                doc_changed = true;
+                                            }
+                                            if ui.small_button("+ Paragraph").clicked() {
+                                                doc.blocks.push(DocBlock::Paragraph {
+                                                    text: String::new(),
+                                                });
+                                                doc_changed = true;
+                                            }
+                                            if ui.small_button("+ Callout").clicked() {
+                                                doc.blocks.push(DocBlock::Callout {
+                                                    tone: DocCalloutKind::Info,
+                                                    title: "Note".to_string(),
+                                                    text: "Important architectural detail.".to_string(),
+                                                });
+                                                doc_changed = true;
+                                            }
+                                            if ui.small_button("+ Checklist").clicked() {
+                                                doc.blocks.push(DocBlock::Checklist {
+                                                    items: vec![(false, "Action item".to_string())],
+                                                });
+                                                doc_changed = true;
+                                            }
+                                            if ui.small_button("+ Code").clicked() {
+                                                doc.blocks.push(DocBlock::Code {
+                                                    language: "yaml".to_string(),
+                                                    code: "service: api-gateway\nreplicas: 3".to_string(),
+                                                });
+                                                doc_changed = true;
+                                            }
+                                            if ui.small_button("+ Divider").clicked() {
+                                                doc.blocks.push(DocBlock::Divider);
+                                                doc_changed = true;
+                                            }
+                                            if let Some((first_did, first_name, _, _)) = diagram_pages.first() {
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            RichText::new("+ Diagram Ref")
+                                                                .size(11.0)
+                                                                .strong()
+                                                                .color(Color32::WHITE),
+                                                        )
+                                                        .fill(Color32::from_rgb(15, 118, 110))
+                                                        .corner_radius(5.0),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    doc.blocks.push(DocBlock::DiagramRef {
+                                                        page_id: *first_did,
+                                                        caption: format!("Live reference: {first_name}"),
+                                                        height: 280.0,
+                                                    });
+                                                    doc_changed = true;
+                                                }
+                                            }
+                                        });
+                                    }
+                                });
+                        });
+                        ui.add_space(32.0);
+                    });
+            });
+        });
+
+    if doc_changed {
+        app.bridge.document.active_page_mut().doc = doc.clone();
+        app.mark_dirty();
+        app.broadcast_scene_snapshot();
+    }
+    if export_md {
+        let md = doc_to_markdown(&doc, &diagram_pages);
+        ui.ctx().copy_text(md);
+        app.set_status("Copied Confluence document as Markdown");
+    }
+    if add_new_doc {
+        let idx = app.bridge.document.pages().len() + 1;
+        app.bridge.add_doc_page(format!("Doc {idx}"));
+        app.mark_dirty();
+        app.broadcast_scene_snapshot();
+    } else if add_new_diagram {
+        let idx = app.bridge.document.pages().len() + 1;
+        app.bridge.add_page(format!("Diagram {idx}"));
+        app.mark_dirty();
+        app.broadcast_scene_snapshot();
+    } else if let Some(pid) = switch_to_page {
+        app.bridge.switch_page(pid);
+    }
+}
+
+fn status_colors(status: DocStatus) -> (Color32, Color32) {
+    match status {
+        DocStatus::Draft => (Color32::from_rgb(255, 240, 179), Color32::from_rgb(151, 79, 12)),
+        DocStatus::InReview => (Color32::from_rgb(222, 235, 255), Color32::from_rgb(7, 71, 166)),
+        DocStatus::Approved => (Color32::from_rgb(227, 252, 239), Color32::from_rgb(0, 102, 68)),
+        DocStatus::Deprecated => (Color32::from_rgb(255, 235, 230), Color32::from_rgb(191, 38, 0)),
+    }
+}
+
+fn callout_colors(tone: DocCalloutKind, dark: bool) -> (Color32, Color32, Color32) {
+    if dark {
+        match tone {
+            DocCalloutKind::Info => (Color32::from_rgb(23, 37, 64), Color32::from_rgb(59, 130, 246), Color32::from_rgb(219, 234, 254)),
+            DocCalloutKind::Note => (Color32::from_rgb(38, 28, 66), Color32::from_rgb(139, 92, 246), Color32::from_rgb(237, 233, 254)),
+            DocCalloutKind::Warning => (Color32::from_rgb(58, 42, 16), Color32::from_rgb(245, 158, 11), Color32::from_rgb(254, 243, 199)),
+            DocCalloutKind::Success => (Color32::from_rgb(16, 48, 38), Color32::from_rgb(16, 185, 129), Color32::from_rgb(209, 250, 229)),
+        }
+    } else {
+        match tone {
+            DocCalloutKind::Info => (Color32::from_rgb(222, 235, 255), Color32::from_rgb(0, 82, 204), Color32::from_rgb(23, 43, 77)),
+            DocCalloutKind::Note => (Color32::from_rgb(234, 230, 255), Color32::from_rgb(101, 84, 192), Color32::from_rgb(23, 43, 77)),
+            DocCalloutKind::Warning => (Color32::from_rgb(255, 250, 230), Color32::from_rgb(255, 153, 31), Color32::from_rgb(23, 43, 77)),
+            DocCalloutKind::Success => (Color32::from_rgb(227, 252, 239), Color32::from_rgb(0, 135, 90), Color32::from_rgb(23, 43, 77)),
+        }
+    }
+}
+
+fn doc_to_markdown(doc: &DocContent, diagram_pages: &[(PageId, String, usize, usize)]) -> String {
+    let mut out = format!("# {}\n\n", doc.title.trim());
+    if !doc.subtitle.trim().is_empty() {
+        out.push_str(&format!("> {}\n\n", doc.subtitle.trim()));
+    }
+    out.push_str(&format!("**Status:** {}\n\n", doc.status.label()));
+    for b in &doc.blocks {
+        match b {
+            DocBlock::Heading { level, text } => {
+                let hashes = "#".repeat((*level).clamp(1, 3) as usize);
+                out.push_str(&format!("{hashes} {}\n\n", text.trim()));
+            }
+            DocBlock::Paragraph { text } => {
+                out.push_str(&format!("{}\n\n", text.trim()));
+            }
+            DocBlock::Callout { tone, title, text } => {
+                out.push_str(&format!("> **[{}] {}**\n> {}\n\n", tone.label(), title.trim(), text.trim()));
+            }
+            DocBlock::Checklist { items } => {
+                for (done, txt) in items {
+                    out.push_str(&format!("- [{}] {}\n", if *done { "x" } else { " " }, txt.trim()));
+                }
+                out.push('\n');
+            }
+            DocBlock::Code { language, code } => {
+                out.push_str(&format!("```{}\n{}\n```\n\n", language.trim(), code));
+            }
+            DocBlock::Divider => {
+                out.push_str("---\n\n");
+            }
+            DocBlock::DiagramRef { page_id, caption, .. } => {
+                let name = diagram_pages
+                    .iter()
+                    .find(|(id, _, _, _)| id == page_id)
+                    .map(|(_, n, _, _)| n.as_str())
+                    .unwrap_or("Diagram");
+                out.push_str(&format!("**[Embedded Live Diagram: {name}]**"));
+                if !caption.trim().is_empty() {
+                    out.push_str(&format!(" — *{}*", caption.trim()));
+                }
+                out.push_str("\n\n");
+            }
+        }
+    }
+    out
+}
+
+/// Live vector preview renderer for an embedded Diagram tab inside a Confluence Doc page.
+fn render_embedded_scene_preview(
+    painter: &egui::Painter,
+    rect: EguiRect,
+    scene: &SceneGraph,
+    is_dark: bool,
+) {
+    let bg = if is_dark {
+        Color32::from_rgb(18, 22, 31)
+    } else {
+        Color32::WHITE
+    };
+    let border = if is_dark {
+        Color32::from_rgb(51, 60, 78)
+    } else {
+        Color32::from_rgb(226, 232, 240)
+    };
+    painter.rect_filled(rect, 6.0, bg);
+    painter.rect_stroke(rect, 6.0, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+
+    let nodes: Vec<_> = scene.nodes().iter().filter(|n| n.visible).collect();
+    if nodes.is_empty() {
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            "Empty diagram tab — double-click to open and draw",
+            FontId::proportional(12.0),
+            Color32::from_rgb(148, 163, 184),
+        );
+        return;
+    }
+
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for n in &nodes {
+        min_x = min_x.min(n.bounds.x);
+        min_y = min_y.min(n.bounds.y);
+        max_x = max_x.max(n.bounds.right());
+        max_y = max_y.max(n.bounds.bottom());
+    }
+    let world_w = (max_x - min_x).max(40.0);
+    let world_h = (max_y - min_y).max(40.0);
+    let pad = 18.0_f32;
+    let scale = ((rect.width() - pad * 2.0) / world_w)
+        .min((rect.height() - pad * 2.0) / world_h)
+        .clamp(0.05, 1.5);
+    let ox = rect.center().x - (min_x + world_w * 0.5) * scale;
+    let oy = rect.center().y - (min_y + world_h * 0.5) * scale;
+    let to_s = |x: f32, y: f32| Pos2::new(ox + x * scale, oy + y * scale);
+
+    let clipped = painter.with_clip_rect(rect.shrink(2.0));
+
+    // 1. Sections first
+    for n in &nodes {
+        if !(n.is_section || matches!(n.shape, ShapeKind::Section)) {
+            continue;
+        }
+        let r = EguiRect::from_min_max(
+            to_s(n.bounds.x, n.bounds.y),
+            to_s(n.bounds.right(), n.bounds.bottom()),
+        );
+        let fill = to_color32(n.style.fill);
+        let st = to_color32(n.style.stroke);
+        clipped.rect_filled(r, (n.style.corner_radius * scale).clamp(2.0, 10.0), fill);
+        clipped.rect_stroke(
+            r,
+            (n.style.corner_radius * scale).clamp(2.0, 10.0),
+            Stroke::new(1.0_f32, st),
+            egui::StrokeKind::Inside,
+        );
+        let fs = (11.0 * scale).clamp(7.5, 13.0);
+        clipped.text(
+            Pos2::new(r.min.x + 6.0, r.min.y + fs * 0.9),
+            Align2::LEFT_CENTER,
+            &n.title,
+            FontId::proportional(fs),
+            st,
+        );
+    }
+
+    // 2. Edges
+    for e in scene.edges() {
+        let pts = tessellate_edge_path(scene, e);
+        if pts.len() < 2 {
+            continue;
+        }
+        let spts: Vec<Pos2> = pts.iter().map(|p| to_s(p.x, p.y)).collect();
+        let col = to_color32(e.stroke);
+        let sw = (e.stroke_width * scale).clamp(1.0, 3.0);
+        clipped.add(egui::Shape::line(spts.clone(), Stroke::new(sw, col)));
+        if let (Some(&p1), Some(&p2)) = (spts.get(spts.len() - 2), spts.last()) {
+            let d = (p2 - p1).normalized();
+            let perp = Vec2::new(-d.y, d.x);
+            let sz = (7.0 * scale).clamp(3.5, 8.0);
+            let tri = vec![p2, p2 - d * sz + perp * (sz * 0.5), p2 - d * sz - perp * (sz * 0.5)];
+            clipped.add(egui::Shape::convex_polygon(tri, col, Stroke::NONE));
+        }
+    }
+
+    // 3. Foreground Nodes + SketchPad strokes
+    for n in &nodes {
+        if n.is_section || matches!(n.shape, ShapeKind::Section) {
+            continue;
+        }
+        let r = EguiRect::from_min_max(
+            to_s(n.bounds.x, n.bounds.y),
+            to_s(n.bounds.right(), n.bounds.bottom()),
+        );
+        let cr = (n.style.corner_radius * scale).clamp(2.0, 10.0);
+        let fill = to_color32(n.style.fill);
+        let st = to_color32(n.style.stroke);
+        clipped.rect_filled(r, cr, fill);
+        clipped.rect_stroke(
+            r,
+            cr,
+            Stroke::new((n.style.stroke_width * scale).clamp(0.8, 2.5), st),
+            egui::StrokeKind::Inside,
+        );
+
+        if matches!(n.shape, ShapeKind::SketchPad) {
+            let body = n.sketch_pad_body_rect();
+            let fit = n.sketch_fit_rect(body);
+            let fit_s = EguiRect::from_min_max(
+                to_s(fit.x, fit.y),
+                to_s(fit.right(), fit.bottom()),
+            );
+            for sk in &n.sketch_strokes {
+                if sk.points.len() >= 2 {
+                    let spts: Vec<Pos2> = sk
+                        .points
+                        .iter()
+                        .map(|&[nx, ny]| {
+                            Pos2::new(fit_s.min.x + nx * fit_s.width(), fit_s.min.y + ny * fit_s.height())
+                        })
+                        .collect();
+                    clipped.add(egui::Shape::line(
+                        spts,
+                        Stroke::new((sk.width * scale).clamp(0.8, 4.0), to_color32(sk.color)),
+                    ));
+                }
+            }
+        } else {
+            let fs = (n.text_style.font_size * scale).clamp(7.0, 13.5);
+            if fs >= 7.0 {
+                clipped.text(
+                    r.center(),
+                    Align2::CENTER_CENTER,
+                    &n.title,
+                    FontId::proportional(fs),
+                    to_color32(n.text_style.color),
+                );
+            }
+        }
+
+        if n.instance_count > 1 {
+            let badge = EguiRect::from_center_size(
+                Pos2::new(r.max.x - 8.0, r.min.y + 4.0),
+                Vec2::new(18.0, 12.0),
+            );
+            clipped.rect_filled(badge, 5.0, Color32::from_rgb(15, 118, 110));
+            clipped.text(
+                badge.center(),
+                Align2::CENTER_CENTER,
+                format!("x{}", n.instance_count),
+                FontId::proportional(8.0),
+                Color32::WHITE,
+            );
+        }
+    }
+}

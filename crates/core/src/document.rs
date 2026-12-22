@@ -10,6 +10,175 @@ fn default_show_grid() -> bool {
     true
 }
 
+fn default_embed_height() -> f32 {
+    260.0
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum PageKind {
+    #[default]
+    Diagram,
+    Document,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum DocStatus {
+    #[default]
+    Draft,
+    InReview,
+    Approved,
+    Deprecated,
+}
+
+impl DocStatus {
+    pub fn label(&self) -> &'static str {
+        match self {
+            DocStatus::Draft => "DRAFT",
+            DocStatus::InReview => "IN REVIEW",
+            DocStatus::Approved => "APPROVED",
+            DocStatus::Deprecated => "DEPRECATED",
+        }
+    }
+
+    pub fn next(&self) -> Self {
+        match self {
+            DocStatus::Draft => DocStatus::InReview,
+            DocStatus::InReview => DocStatus::Approved,
+            DocStatus::Approved => DocStatus::Deprecated,
+            DocStatus::Deprecated => DocStatus::Draft,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum DocCalloutKind {
+    #[default]
+    Info,
+    Note,
+    Warning,
+    Success,
+}
+
+impl DocCalloutKind {
+    pub fn label(&self) -> &'static str {
+        match self {
+            DocCalloutKind::Info => "Info",
+            DocCalloutKind::Note => "Note",
+            DocCalloutKind::Warning => "Warning",
+            DocCalloutKind::Success => "Success",
+        }
+    }
+
+    pub fn next(&self) -> Self {
+        match self {
+            DocCalloutKind::Info => DocCalloutKind::Note,
+            DocCalloutKind::Note => DocCalloutKind::Warning,
+            DocCalloutKind::Warning => DocCalloutKind::Success,
+            DocCalloutKind::Success => DocCalloutKind::Info,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DocBlock {
+    Heading {
+        level: u8,
+        text: String,
+    },
+    Paragraph {
+        text: String,
+    },
+    Callout {
+        #[serde(default)]
+        tone: DocCalloutKind,
+        #[serde(default)]
+        title: String,
+        text: String,
+    },
+    Checklist {
+        #[serde(default)]
+        items: Vec<(bool, String)>,
+    },
+    Code {
+        #[serde(default)]
+        language: String,
+        code: String,
+    },
+    Divider,
+    /// Live interactive reference to a Diagram page/tab in this same workbook.
+    DiagramRef {
+        page_id: PageId,
+        #[serde(default)]
+        caption: String,
+        #[serde(default = "default_embed_height")]
+        height: f32,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DocContent {
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub status: DocStatus,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub blocks: Vec<DocBlock>,
+}
+
+impl Default for DocContent {
+    fn default() -> Self {
+        Self::starter("Architecture Design Document", None)
+    }
+}
+
+impl DocContent {
+    pub fn starter(title: impl Into<String>, first_diagram_page_id: Option<PageId>) -> Self {
+        let mut blocks = vec![
+            DocBlock::Callout {
+                tone: DocCalloutKind::Info,
+                title: "Summary".to_string(),
+                text: "Document your architecture decisions, service contracts, and live system diagrams in one place.".to_string(),
+            },
+            DocBlock::Heading {
+                level: 2,
+                text: "1. Architecture Overview".to_string(),
+            },
+            DocBlock::Paragraph {
+                text: "Describe the high-level goals, traffic profile, and non-functional requirements here.".to_string(),
+            },
+        ];
+        if let Some(pid) = first_diagram_page_id {
+            blocks.push(DocBlock::DiagramRef {
+                page_id: pid,
+                caption: "Live architecture diagram — updates automatically when edited.".to_string(),
+                height: 280.0,
+            });
+        }
+        blocks.push(DocBlock::Heading {
+            level: 2,
+            text: "2. Implementation Checklist".to_string(),
+        });
+        blocks.push(DocBlock::Checklist {
+            items: vec![
+                (true, "Define core components and data flows".to_string()),
+                (false, "Review failure modes and observability".to_string()),
+                (false, "Sign off for production rollout".to_string()),
+            ],
+        });
+        Self {
+            title: title.into(),
+            subtitle: "System Design & Architecture Specification".to_string(),
+            status: DocStatus::Draft,
+            author: "Architect".to_string(),
+            blocks,
+        }
+    }
+}
+
 /// Canvas background & theme metadata attached to a saved document file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CanvasBackgroundMeta {
@@ -35,6 +204,8 @@ impl Default for CanvasBackgroundMeta {
 pub struct Page {
     pub id: PageId,
     pub name: String,
+    pub kind: PageKind,
+    pub doc: DocContent,
     pub scene: SceneGraph,
     pub viewport: Viewport,
     pub history: CommandHistory,
@@ -43,9 +214,32 @@ pub struct Page {
 
 impl Page {
     pub fn new(id: PageId, name: impl Into<String>, width: f32, height: f32) -> Self {
+        let name_str = name.into();
         Self {
             id,
-            name: name.into(),
+            doc: DocContent::starter(name_str.clone(), None),
+            name: name_str,
+            kind: PageKind::Diagram,
+            scene: SceneGraph::new(),
+            viewport: Viewport::new(width, height),
+            history: CommandHistory::new(256),
+            selection: SelectionState::new(),
+        }
+    }
+
+    pub fn new_document(
+        id: PageId,
+        name: impl Into<String>,
+        width: f32,
+        height: f32,
+        first_diagram_page_id: Option<PageId>,
+    ) -> Self {
+        let name_str = name.into();
+        Self {
+            id,
+            doc: DocContent::starter(name_str.clone(), first_diagram_page_id),
+            name: name_str,
+            kind: PageKind::Document,
             scene: SceneGraph::new(),
             viewport: Viewport::new(width, height),
             history: CommandHistory::new(256),
@@ -117,6 +311,20 @@ impl Document {
         self.next_page_id = self.next_page_id.saturating_add(1);
         let (w, h) = self.default_size;
         self.pages.push(Page::new(id, name, w, h));
+        self.active_page_id = id;
+        id
+    }
+
+    pub fn add_doc_page(&mut self, name: impl Into<String>) -> PageId {
+        let first_diagram_id = self
+            .pages
+            .iter()
+            .find(|p| p.kind == PageKind::Diagram)
+            .map(|p| p.id);
+        let id = self.next_page_id;
+        self.next_page_id = self.next_page_id.saturating_add(1);
+        let (w, h) = self.default_size;
+        self.pages.push(Page::new_document(id, name, w, h, first_diagram_id));
         self.active_page_id = id;
         id
     }

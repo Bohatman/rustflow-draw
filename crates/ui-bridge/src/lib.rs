@@ -75,6 +75,13 @@ impl EngineBridge {
         new_id
     }
 
+    pub fn add_doc_page(&mut self, name: impl Into<String>) -> PageId {
+        self.sync_active_page_to_document();
+        let new_id = self.document.add_doc_page(name);
+        self.load_active_page_from_document();
+        new_id
+    }
+
     pub fn switch_page(&mut self, page_id: PageId) -> bool {
         self.sync_active_page_to_document();
         if self.document.switch_page(page_id) {
