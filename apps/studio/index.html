@@ -4,12 +4,16 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-visual" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Bohat Draw" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="mobile-web-app-capable" content="yes" />
   <title>Bohat Draw — 100% Rust 2D & 3D Animated Architecture Diagram Studio</title>
   <meta name="description" content="Free 100% Rust + WebAssembly architecture diagram studio. Switch any diagram between 2D and interactive 3D, animate live data flows & error states, and export Animated GIF, 2x PNG, SVG, XML, or Mermaid — no signup required." />
   <meta name="keywords" content="architecture diagram, 3D diagram, animated diagram, GIF export, rust wasm, diagram studio, aws diagram, kubernetes diagram, mermaid, flowchart, system design" />
   <meta name="theme-color" content="#1d4ed8" />
   <link rel="canonical" href="https://draw.bohat.info/" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 
   <!-- Open Graph / Social Preview -->
@@ -47,6 +51,10 @@
 
   <link data-trunk rel="copy-file" href="assets/og-preview.png" />
   <link data-trunk rel="copy-file" href="assets/favicon.svg" />
+  <link data-trunk rel="copy-file" href="assets/icon-192.png" />
+  <link data-trunk rel="copy-file" href="assets/icon-512.png" />
+  <link data-trunk rel="copy-file" href="assets/manifest.webmanifest" />
+  <link data-trunk rel="copy-file" href="assets/sw.js" />
   <link data-trunk rel="copy-file" href="assets/robots.txt" />
   <link data-trunk rel="copy-file" href="assets/sitemap.xml" />
   <link data-trunk rel="copy-dir" href="assets/fonts" />
@@ -482,6 +490,36 @@
           }
         }
       });
+      // PWA Install as App (beforeinstallprompt + service worker)
+      window.__bohatInstallPrompt = null;
+      window.addEventListener('beforeinstallprompt', function(e) {
+        e.preventDefault();
+        window.__bohatInstallPrompt = e;
+        wakeEframe();
+      });
+      window.addEventListener('appinstalled', function() {
+        window.__bohatInstallPrompt = null;
+        wakeEframe();
+      });
+      window.__bohatCanInstallApp = function() {
+        if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return false;
+        return Boolean(window.__bohatInstallPrompt);
+      };
+      window.__bohatTriggerInstallApp = function() {
+        var p = window.__bohatInstallPrompt;
+        if (!p) return;
+        window.__bohatInstallPrompt = null;
+        try {
+          p.prompt();
+          if (p.userChoice) p.userChoice.catch(function() {});
+        } catch (_) {}
+      };
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function() {
+          navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function() {});
+        });
+      }
+
       // Background UTF-8 fallback font loader (CJK, Arabic, Devanagari) — Thai is embedded in WASM
       window.__bohatLoadedFonts = [];
       window.__bohatFetchUtf8Fonts = function() {

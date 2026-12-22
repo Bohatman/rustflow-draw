@@ -147,6 +147,13 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                                 app.export_gif_file();
                                 ui.close_menu();
                             }
+                            if crate::platform::can_install_pwa() {
+                                ui.separator();
+                                if ui.button("Install Bohat Draw App...").clicked() {
+                                    crate::platform::trigger_pwa_install();
+                                    ui.close_menu();
+                                }
+                            }
                         });
 
                         ui.menu_button("Edit", |ui| {
@@ -1582,6 +1589,20 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                                             app.inventory.start_google_login(ctx.clone());
                                                         }
                                                         close_now = true;
+                                                    }
+                                                    if crate::platform::can_install_pwa() {
+                                                        draw_divider(ui);
+                                                        if flat_row(
+                                                            ui,
+                                                            MobileMenuIcon::Plus,
+                                                            "Install Bohat Draw App",
+                                                            false,
+                                                            false,
+                                                            Some(Color32::from_rgb(29, 78, 216)),
+                                                        ) {
+                                                            crate::platform::trigger_pwa_install();
+                                                            close_now = true;
+                                                        }
                                                     }
                                                 }
                                                 2 => {

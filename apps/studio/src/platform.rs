@@ -1148,3 +1148,37 @@ pub fn take_browser_pasted_image() -> Option<(String, Vec<u8>)> {
 pub fn take_browser_pasted_image() -> Option<(String, Vec<u8>)> {
     None
 }
+
+#[cfg(target_arch = "wasm32")]
+pub fn can_install_pwa() -> bool {
+    use wasm_bindgen::JsCast;
+    let Some(win) = web_sys::window() else {
+        return false;
+    };
+    js_sys::Reflect::get(&win, &wasm_bindgen::JsValue::from_str("__bohatCanInstallApp"))
+        .ok()
+        .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
+        .and_then(|f| f.call0(&win).ok())
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn trigger_pwa_install() {
+    use wasm_bindgen::JsCast;
+    if let Some(win) = web_sys::window() {
+        if let Ok(f) = js_sys::Reflect::get(&win, &wasm_bindgen::JsValue::from_str("__bohatTriggerInstallApp")) {
+            if let Ok(func) = f.dyn_into::<js_sys::Function>() {
+                let _ = func.call0(&win);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn can_install_pwa() -> bool {
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn trigger_pwa_install() {}
