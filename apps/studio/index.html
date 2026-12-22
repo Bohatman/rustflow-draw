@@ -49,6 +49,7 @@
   <link data-trunk rel="copy-file" href="assets/favicon.svg" />
   <link data-trunk rel="copy-file" href="assets/robots.txt" />
   <link data-trunk rel="copy-file" href="assets/sitemap.xml" />
+  <link data-trunk rel="copy-dir" href="assets/fonts" />
   <link data-trunk rel="rust" data-bin="bohat-draw" data-wasm-opt="0" />
   <style>
     :root {
@@ -329,6 +330,28 @@
           }
         }
       });
+      // Background UTF-8 fallback font loader (CJK, Arabic, Devanagari) — Thai is embedded in WASM
+      window.__bohatLoadedFonts = [];
+      window.__bohatFetchUtf8Fonts = function() {
+        if (window.__bohatUtf8FontsStarted) return;
+        window.__bohatUtf8FontsStarted = true;
+        var list = [
+          ['utf8_cjk_mplus', '/fonts/MPLUS1p-Regular.ttf'],
+          ['utf8_arabic_noto', '/fonts/NotoSansArabic-Regular.ttf'],
+          ['utf8_devanagari_noto', '/fonts/NotoSansDevanagari-Regular.ttf']
+        ];
+        list.forEach(function(item) {
+          fetch(item[1], { cache: 'force-cache' })
+            .then(function(res) { return res.ok ? res.arrayBuffer() : null; })
+            .then(function(buf) {
+              if (buf && buf.byteLength > 1024) {
+                window.__bohatLoadedFonts.push({ name: item[0], bytes: new Uint8Array(buf) });
+              }
+            })
+            .catch(function() {});
+        });
+      };
+
       document.addEventListener('DOMContentLoaded', function() {
         attachCanvasRecovery();
         syncViewport();

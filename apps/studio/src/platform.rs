@@ -947,3 +947,56 @@ pub fn is_browser_fullscreen() -> bool {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn toggle_browser_fullscreen() {}
+
+#[cfg(target_arch = "wasm32")]
+pub fn start_utf8_font_fetch() {
+    use wasm_bindgen::JsCast;
+    if let Some(win) = web_sys::window() {
+        if let Ok(f) = js_sys::Reflect::get(&win, &wasm_bindgen::JsValue::from_str("__bohatFetchUtf8Fonts")) {
+            if let Ok(func) = f.dyn_into::<js_sys::Function>() {
+                let _ = func.call0(&win);
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn take_loaded_utf8_fonts() -> Vec<(String, Vec<u8>)> {
+    use wasm_bindgen::JsCast;
+    let mut out = Vec::new();
+    let Some(win) = web_sys::window() else {
+        return out;
+    };
+    let Ok(arr_val) = js_sys::Reflect::get(&win, &wasm_bindgen::JsValue::from_str("__bohatLoadedFonts")) else {
+        return out;
+    };
+    let Ok(arr) = arr_val.dyn_into::<js_sys::Array>() else {
+        return out;
+    };
+    if arr.length() == 0 {
+        return out;
+    }
+    while arr.length() > 0 {
+        let item = arr.shift();
+        let name = js_sys::Reflect::get(&item, &wasm_bindgen::JsValue::from_str("name"))
+            .ok()
+            .and_then(|v| v.as_string());
+        let bytes_val = js_sys::Reflect::get(&item, &wasm_bindgen::JsValue::from_str("bytes")).ok();
+        if let (Some(name), Some(bv)) = (name, bytes_val) {
+            if let Ok(u8a) = bv.dyn_into::<js_sys::Uint8Array>() {
+                let mut vec = vec![0u8; u8a.length() as usize];
+                u8a.copy_to(&mut vec);
+                out.push((name, vec));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn start_utf8_font_fetch() {}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn take_loaded_utf8_fonts() -> Vec<(String, Vec<u8>)> {
+    Vec::new()
+}

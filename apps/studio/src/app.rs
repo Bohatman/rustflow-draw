@@ -550,49 +550,96 @@ pub(crate) fn merge_custom_stencils(
     (local_changed, needs_push)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn install_utf8_fallback_fonts(ctx: &egui::Context) {
-    let candidates: &[(&str, &str)] = &[
-        // Thai fonts (Linux / macOS / Windows)
-        ("utf8_thai_noto", "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf"),
-        ("utf8_thai_loma", "/usr/share/fonts/opentype/tlwg/Loma.otf"),
-        ("utf8_thai_garuda", "/usr/share/fonts/truetype/tlwg/Garuda.ttf"),
-        ("utf8_thai_mac", "/System/Library/Fonts/Thonburi.ttc"),
-        ("utf8_thai_win", "C:\\Windows\\Fonts\\leelawui.ttf"),
-        // Broad Unicode / Symbols / Cyrillic / Greek
-        ("utf8_dejavu", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
-        ("utf8_noto_sans", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"),
-        ("utf8_freesans", "/usr/share/fonts/truetype/freefont/FreeSans.ttf"),
-        ("utf8_mac_uni", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"),
-        ("utf8_win_sym", "C:\\Windows\\Fonts\\seguisym.ttf"),
-        // CJK & full BMP fallback
-        ("utf8_jp", "/usr/share/fonts/opentype/ipafont-gothic/ipagp.ttf"),
-        ("utf8_unifont", "/usr/share/fonts/opentype/unifont/unifont.otf"),
-        ("utf8_win_cjk", "C:\\Windows\\Fonts\\msyh.ttc"),
-    ];
+fn build_base_utf8_fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
-    let mut added = false;
-    for &(name, path) in candidates {
-        if let Ok(bytes) = std::fs::read(path) {
-            fonts
-                .font_data
-                .insert(name.to_string(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
-            if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-                fam.push(name.to_string());
+    // Always register embedded Thai + Latin fallback font (Sarabun Regular, ~89 KB) on both WASM & Native
+    fonts.font_data.insert(
+        "utf8_thai_sarabun".to_string(),
+        std::sync::Arc::new(egui::FontData::from_static(rustflow_renderer::EMBEDDED_THAI_FONT)),
+    );
+    if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+        fam.push("utf8_thai_sarabun".to_string());
+    }
+    if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+        fam.push("utf8_thai_sarabun".to_string());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let candidates: &[(&str, &str)] = &[
+            // Thai fonts (Linux / macOS / Windows)
+            ("utf8_thai_noto", "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf"),
+            ("utf8_thai_loma", "/usr/share/fonts/opentype/tlwg/Loma.otf"),
+            ("utf8_thai_garuda", "/usr/share/fonts/truetype/tlwg/Garuda.ttf"),
+            ("utf8_thai_mac", "/System/Library/Fonts/Thonburi.ttc"),
+            ("utf8_thai_win", "C:\\Windows\\Fonts\\leelawui.ttf"),
+            // Broad Unicode / Symbols / Cyrillic / Greek
+            ("utf8_dejavu", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+            ("utf8_noto_sans", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"),
+            ("utf8_freesans", "/usr/share/fonts/truetype/freefont/FreeSans.ttf"),
+            ("utf8_mac_uni", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"),
+            ("utf8_win_sym", "C:\\Windows\\Fonts\\seguisym.ttf"),
+            // CJK & full BMP fallback
+            ("utf8_jp", "/usr/share/fonts/opentype/ipafont-gothic/ipagp.ttf"),
+            ("utf8_unifont", "/usr/share/fonts/opentype/unifont/unifont.otf"),
+            ("utf8_win_cjk", "C:\\Windows\\Fonts\\msyh.ttc"),
+        ];
+        for &(name, path) in candidates {
+            if let Ok(bytes) = std::fs::read(path) {
+                fonts
+                    .font_data
+                    .insert(name.to_string(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+                if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+                    fam.push(name.to_string());
+                }
+                if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+                    fam.push(name.to_string());
+                }
             }
-            if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
-                fam.push(name.to_string());
-            }
-            added = true;
         }
     }
-    if added {
-        ctx.set_fonts(fonts);
-    }
+    fonts
 }
 
-#[cfg(target_arch = "wasm32")]
-fn install_utf8_fallback_fonts(_ctx: &egui::Context) {}
+static RUNTIME_UTF8_FONTS: std::sync::OnceLock<std::sync::Mutex<Vec<(String, Vec<u8>)>>> =
+    std::sync::OnceLock::new();
+
+fn install_utf8_fallback_fonts(ctx: &egui::Context) {
+    let fonts = build_base_utf8_fonts();
+    ctx.set_fonts(fonts);
+    platform::start_utf8_font_fetch();
+}
+
+fn poll_runtime_utf8_fonts(ctx: &egui::Context) {
+    let newly_loaded = platform::take_loaded_utf8_fonts();
+    if newly_loaded.is_empty() {
+        return;
+    }
+    let store = RUNTIME_UTF8_FONTS.get_or_init(|| std::sync::Mutex::new(Vec::new()));
+    if let Ok(mut guard) = store.lock() {
+        for (name, bytes) in newly_loaded {
+            if !guard.iter().any(|(n, _)| n == &name) {
+                rustflow_renderer::register_fallback_font_bytes(bytes.clone());
+                guard.push((name, bytes));
+            }
+        }
+        let mut fonts = build_base_utf8_fonts();
+        for (name, bytes) in guard.iter() {
+            fonts.font_data.insert(
+                name.clone(),
+                std::sync::Arc::new(egui::FontData::from_owned(bytes.clone())),
+            );
+            if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+                fam.push(name.clone());
+            }
+            if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+                fam.push(name.clone());
+            }
+        }
+        ctx.set_fonts(fonts);
+        ctx.request_repaint();
+    }
+}
 
 impl BohatDrawApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -3501,6 +3548,7 @@ impl eframe::App for BohatDrawApp {
             apply_theme(ctx, self.theme_mode);
             self.theme_applied = true;
         }
+        poll_runtime_utf8_fonts(ctx);
 
         // On Web/WASM, when the browser tab is hidden/out-of-focus, pause GPU/WebGL rendering
         // and stop requesting repaints so the browser never kills the background tab (OOM / context loss).
