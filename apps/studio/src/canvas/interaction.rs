@@ -558,6 +558,25 @@ pub(super) fn handle_canvas_input(
                                     (prev_p * 0.58 + vel_p * 0.42).clamp(0.24, 0.95)
                                 };
                                 p_vec.push(next_p);
+                                // Stream live mid-stroke progress to collaborators (~20 Hz)
+                                if app.collab.connected && now_sec - app.last_sketch_live_sent_at >= 0.05 {
+                                    app.last_sketch_live_sent_at = now_sec;
+                                    let c = app.sketch_pen_color;
+                                    app.collab.send(&rustflow_collab_protocol::ClientMsg::SketchLive {
+                                        node_id: pad_id,
+                                        stroke: Some(rustflow_collab_protocol::LiveSketchPayload {
+                                            points: pts.clone(),
+                                            pressures: if app.sketch_pressure_enabled {
+                                                p_vec.clone()
+                                            } else {
+                                                Vec::new()
+                                            },
+                                            color: [c.r, c.g, c.b, c.a],
+                                            width: app.sketch_pen_width,
+                                            pen_style: app.sketch_pen_style.label().to_string(),
+                                        }),
+                                    });
+                                }
                             }
                             return;
                         }
@@ -565,6 +584,12 @@ pub(super) fn handle_canvas_input(
                 } else {
                     if let Some(mut pts) = app.active_sketch_stroke.take() {
                         let mut pressures = app.active_sketch_pressures.take().unwrap_or_default();
+                        if app.collab.connected {
+                            app.collab.send(&rustflow_collab_protocol::ClientMsg::SketchLive {
+                                node_id: pad_id,
+                                stroke: None,
+                            });
+                        }
                         if !pts.is_empty() {
                             if pts.len() == 1 {
                                 let p0 = pts[0];

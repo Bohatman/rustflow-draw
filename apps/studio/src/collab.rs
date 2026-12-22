@@ -1,5 +1,5 @@
 use ewebsock::{WsEvent, WsMessage, WsReceiver, WsSender};
-use rustflow_collab_protocol::{ClientMsg, DuelInfo, PeerInfo, ServerMsg};
+use rustflow_collab_protocol::{ClientMsg, DuelInfo, LiveSketchPayload, PeerInfo, ServerMsg};
 use std::collections::HashMap;
 
 const MAX_WS_TEXT_BYTES: usize = 2 * 1024 * 1024;
@@ -16,6 +16,12 @@ pub struct CollabClient {
     pub locks: HashMap<u64, String>,
     pub active_duel: Option<DuelInfo>,
     pub last_duel_banner: Option<String>,
+    /// Live in-progress SketchPad strokes streamed from peers: keyed by `(sender_id, node_id)`.
+    pub remote_sketch_strokes: HashMap<(String, u64), LiveSketchPayload>,
+    /// Active remote presenter: `(sender_id, presenter_name, step_index)`.
+    pub active_presenter: Option<(String, String, usize)>,
+    /// Whether this client automatically follows a remote presenter's Story steps.
+    pub follow_presenter: bool,
     sender: Option<WsSender>,
     receiver: Option<WsReceiver>,
 }
@@ -32,6 +38,9 @@ impl Default for CollabClient {
             locks: HashMap::new(),
             active_duel: None,
             last_duel_banner: None,
+            remote_sketch_strokes: HashMap::new(),
+            active_presenter: None,
+            follow_presenter: true,
             sender: None,
             receiver: None,
         }
@@ -57,6 +66,8 @@ impl CollabClient {
         self.peers.clear();
         self.locks.clear();
         self.active_duel = None;
+        self.remote_sketch_strokes.clear();
+        self.active_presenter = None;
     }
 
     pub fn send(&mut self, msg: &ClientMsg) {
@@ -130,6 +141,42 @@ impl CollabClient {
                                     self.last_duel_banner = Some(format!(
                                         "{winner_name} won ownership ({challenger_taps} vs {defender_taps})"
                                     ));
+                                }
+                                ServerMsg::SketchLive {
+                                    sender_id,
+                                    node_id,
+                                    stroke,
+                                } => {
+                                    let key = (sender_id.clone(), *node_id);
+                                    if let Some(s) = stroke {
+                                        if self.remote_sketch_strokes.len() < 64
+                                            || self.remote_sketch_strokes.contains_key(&key)
+                                        {
+                                            self.remote_sketch_strokes.insert(key, s.clone());
+                                        }
+                                    } else {
+                                        self.remote_sketch_strokes.remove(&key);
+                                    }
+                                }
+                                ServerMsg::PresentStep {
+                                    sender_id,
+                                    presenter_name,
+                                    active,
+                                    step_index,
+                                } => {
+                                    if *active {
+                                        self.active_presenter = Some((
+                                            sender_id.clone(),
+                                            presenter_name.clone(),
+                                            *step_index,
+                                        ));
+                                    } else if self
+                                        .active_presenter
+                                        .as_ref()
+                                        .is_some_and(|(sid, _, _)| sid == sender_id)
+                                    {
+                                        self.active_presenter = None;
+                                    }
                                 }
                                 ServerMsg::Snapshot { .. } | ServerMsg::Notice { .. } => {}
                             }

@@ -26,6 +26,16 @@ pub struct DuelInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LiveSketchPayload {
+    pub points: Vec<[f32; 2]>,
+    #[serde(default)]
+    pub pressures: Vec<f32>,
+    pub color: [f32; 4],
+    pub width: f32,
+    pub pen_style: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMsg {
     Join {
@@ -52,6 +62,14 @@ pub enum ClientMsg {
     DuelMash {
         item_id: u64,
     },
+    PresentStep {
+        active: bool,
+        step_index: usize,
+    },
+    SketchLive {
+        node_id: u64,
+        stroke: Option<LiveSketchPayload>,
+    },
 }
 
 impl ClientMsg {
@@ -67,6 +85,21 @@ impl ClientMsg {
             }
             ClientMsg::Lock { .. } | ClientMsg::Unlock { .. } | ClientMsg::DuelMash { .. } => true,
             ClientMsg::DuelStart { item_label, .. } => item_label.len() <= 256,
+            ClientMsg::PresentStep { step_index, .. } => *step_index <= 256,
+            ClientMsg::SketchLive { stroke, .. } => match stroke {
+                None => true,
+                Some(s) => {
+                    s.points.len() <= 2048
+                        && s.pressures.len() <= 2048
+                        && s.pen_style.len() <= 32
+                        && s.width.is_finite()
+                        && s.width >= 0.1
+                        && s.width <= 128.0
+                        && s.color.iter().all(|c| c.is_finite())
+                        && s.points.iter().all(|p| p[0].is_finite() && p[1].is_finite())
+                        && s.pressures.iter().all(|p| p.is_finite())
+                }
+            },
         }
     }
 }
@@ -111,6 +144,17 @@ pub enum ServerMsg {
     },
     Notice {
         message: String,
+    },
+    PresentStep {
+        sender_id: String,
+        presenter_name: String,
+        active: bool,
+        step_index: usize,
+    },
+    SketchLive {
+        sender_id: String,
+        node_id: u64,
+        stroke: Option<LiveSketchPayload>,
     },
 }
 

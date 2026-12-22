@@ -230,6 +230,7 @@ pub struct BohatDrawApp {
     pub active_sketch_stroke: Option<Vec<[f32; 2]>>,
     pub active_sketch_pressures: Option<Vec<f32>>,
     pub active_sketch_last_pt_time: f64,
+    pub last_sketch_live_sent_at: f64,
     pub sketch_eraser_snapshot_pushed: bool,
     pub default_edge_kind: EdgeKind,
     pub default_edge_arrow: EdgeArrowStyle,
@@ -677,6 +678,7 @@ impl BohatDrawApp {
             active_sketch_stroke: None,
             active_sketch_pressures: None,
             active_sketch_last_pt_time: 0.0,
+            last_sketch_live_sent_at: 0.0,
             sketch_eraser_snapshot_pushed: false,
             default_edge_kind: EdgeKind::Bezier,
             default_edge_arrow: EdgeArrowStyle::OneWay,
@@ -2747,7 +2749,13 @@ impl BohatDrawApp {
         if !self.collab.connected {
             return;
         }
-        let Ok(scene_json) = export_scene_serde_json(&self.bridge.scene) else {
+        self.bridge.document.active_page_mut().scene = self.bridge.scene.clone();
+        let multi_page = self.bridge.document.pages().len() > 1;
+        let Ok(scene_json) = (if multi_page {
+            export_document_serde_json(&self.bridge.document)
+        } else {
+            export_scene_serde_json(&self.bridge.scene)
+        }) else {
             return;
         };
         if scene_json.len() <= MAX_COLLAB_SNAPSHOT_BYTES {
@@ -2952,6 +2960,7 @@ impl BohatDrawApp {
 
     fn poll_collab(&mut self) {
         let mut latest_snapshot: Option<String> = None;
+        let mut follow_step: Option<(String, bool, usize)> = None;
         for msg in self.collab.poll() {
             match msg {
                 ServerMsg::Welcome {
@@ -2962,6 +2971,14 @@ impl BohatDrawApp {
                     scene_json: json, ..
                 } => {
                     latest_snapshot = Some(json);
+                }
+                ServerMsg::PresentStep {
+                    presenter_name,
+                    active,
+                    step_index,
+                    ..
+                } => {
+                    follow_step = Some((presenter_name, active, step_index));
                 }
                 ServerMsg::DuelEnded {
                     winner_name,
@@ -2980,8 +2997,54 @@ impl BohatDrawApp {
             }
         }
         if let Some(json) = latest_snapshot {
-            if let Ok(mut scene) = import_scene_serde_json(&json) {
-                // Preserve local image_data for nodes with the same id whose remote image_data is None
+            let vw = self.bridge.viewport.screen_width.max(640.0);
+            let vh = self.bridge.viewport.screen_height.max(360.0);
+            let is_doc_payload = json.contains("\"pages\"");
+            if is_doc_payload {
+                if let Ok(mut doc) =
+                    import_document_serde_json(&json, &self.bridge.document.title, vw, vh)
+                {
+                    let mut local_images: HashMap<NodeId, Vec<u8>> = HashMap::new();
+                    for n in self.bridge.scene.nodes() {
+                        if let Some(ref data) = n.image_data {
+                            local_images.insert(n.id, data.clone());
+                        }
+                    }
+                    if !local_images.is_empty() {
+                        let remote_ids: Vec<NodeId> =
+                            doc.active_page().scene.nodes().iter().map(|n| n.id).collect();
+                        for nid in remote_ids {
+                            if let Some(local_img) = local_images.remove(&nid) {
+                                if let Some(remote_node) =
+                                    doc.active_page_mut().scene.get_node_mut(nid)
+                                {
+                                    if remote_node.image_data.is_none() {
+                                        remote_node.image_data = Some(local_img);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let cur_active_id = self.bridge.document.active_page_id();
+                    let cur_idx = self
+                        .bridge
+                        .document
+                        .pages()
+                        .iter()
+                        .position(|p| p.id == cur_active_id)
+                        .unwrap_or(0);
+                    let target_pid = doc
+                        .pages()
+                        .get(cur_idx)
+                        .map(|p| p.id)
+                        .unwrap_or_else(|| doc.active_page_id());
+                    doc.switch_page(target_pid);
+                    self.bridge.scene = doc.active_page().scene.clone();
+                    self.bridge.document = doc;
+                    self.image_textures.clear();
+                    self.image_texture_hashes.clear();
+                }
+            } else if let Ok(mut scene) = import_scene_serde_json(&json) {
                 let mut local_images: HashMap<NodeId, Vec<u8>> = HashMap::new();
                 for n in self.bridge.scene.nodes() {
                     if let Some(ref data) = n.image_data {
@@ -3006,9 +3069,30 @@ impl BohatDrawApp {
                         self.undo_stack.remove(0);
                     }
                 }
-                self.bridge.scene = scene;
+                self.bridge.scene = scene.clone();
+                self.bridge.document.active_page_mut().scene = scene;
                 self.image_textures.clear();
                 self.image_texture_hashes.clear();
+            }
+        }
+        if let Some((presenter_name, active, step_index)) = follow_step {
+            if self.collab.follow_presenter && !self.presenting {
+                if active {
+                    if !self.bridge.scene.story_steps.is_empty() {
+                        let sz = egui::Vec2::new(
+                            self.bridge.viewport.screen_width.max(400.0),
+                            self.bridge.viewport.screen_height.max(300.0),
+                        );
+                        crate::panels::story::apply_story_step(self, step_index, sz);
+                        self.set_status(format!(
+                            "Following {presenter_name} (Step {})",
+                            step_index + 1
+                        ));
+                    }
+                } else {
+                    self.story_cam_target = None;
+                    self.set_status(format!("{presenter_name} ended presentation"));
+                }
             }
         }
     }
@@ -3580,6 +3664,8 @@ impl eframe::App for BohatDrawApp {
 
         if self.presenting {
             render_presentation_hud(self, ctx);
+        } else if self.collab.active_presenter.is_some() {
+            crate::panels::story::render_follow_presenter_pill(self, ctx);
         }
 
         render_collab_and_duel_modals(self, ctx);

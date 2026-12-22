@@ -245,11 +245,20 @@ pub fn apply_story_step(app: &mut BohatDrawApp, idx: usize, canvas_size: Vec2) {
     let pan_x = canvas_size.x * 0.5 - cx * target_zoom;
     let pan_y = (canvas_size.y - if app.presenting { 52.0 } else { 0.0 }) * 0.5 - cy * target_zoom;
     app.story_cam_target = Some((Point::new(pan_x, pan_y), target_zoom));
+
+    // Broadcast live step to room collaborators when presenting
+    if app.presenting && app.collab.connected {
+        app.collab.send(&rustflow_collab_protocol::ClientMsg::PresentStep {
+            active: true,
+            step_index: idx,
+        });
+    }
 }
 
 /// Returns `(focus_nodes, focus_edges)` if spotlight dimming should be active right now.
 pub fn active_spotlight_filter(app: &BohatDrawApp) -> Option<(HashSet<NodeId>, HashSet<EdgeId>)> {
-    if !app.presenting && !app.story_panel_open {
+    let following_remote = app.collab.active_presenter.is_some() && app.collab.follow_presenter;
+    if !app.presenting && !app.story_panel_open && !following_remote {
         return None;
     }
     let step = app.bridge.scene.story_steps.get(app.active_story_step)?;
@@ -709,6 +718,12 @@ pub fn render_presentation_hud(app: &mut BohatDrawApp, ctx: &egui::Context) {
         app.presenting = false;
         app.story_autoplay = false;
         app.story_cam_target = None;
+        if app.collab.connected {
+            app.collab.send(&rustflow_collab_protocol::ClientMsg::PresentStep {
+                active: false,
+                step_index: 0,
+            });
+        }
         return;
     }
     if go_next {
@@ -957,5 +972,70 @@ pub fn render_presentation_hud(app: &mut BohatDrawApp, ctx: &egui::Context) {
         app.presenting = false;
         app.story_autoplay = false;
         app.story_cam_target = None;
+        if app.collab.connected {
+            app.collab.send(&rustflow_collab_protocol::ClientMsg::PresentStep {
+                active: false,
+                step_index: 0,
+            });
+        }
+    }
+}
+
+/// Floating pill shown to collaborators when another user in the room is presenting.
+pub fn render_follow_presenter_pill(app: &mut BohatDrawApp, ctx: &egui::Context) {
+    let Some((_, presenter_name, step_idx)) = app.collab.active_presenter.clone() else {
+        return;
+    };
+    let mut toggle_follow = false;
+    let mut snap_now = false;
+    egui::Area::new(egui::Id::new("follow_presenter_pill"))
+        .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 52.0))
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(Color32::from_rgba_unmultiplied(15, 23, 42, 230))
+                .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(59, 130, 246, 150)))
+                .corner_radius(14.0)
+                .inner_margin(Margin::symmetric(12, 5))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let lbl = if app.collab.follow_presenter {
+                            format!("Following {presenter_name} (Step {})", step_idx + 1)
+                        } else {
+                            format!("{presenter_name} is presenting (Step {})", step_idx + 1)
+                        };
+                        ui.label(RichText::new(lbl).size(11.5).strong().color(Color32::WHITE));
+                        let btn_txt = if app.collab.follow_presenter {
+                            "Unfollow"
+                        } else {
+                            "Follow"
+                        };
+                        if ui
+                            .small_button(
+                                RichText::new(btn_txt)
+                                    .size(11.0)
+                                    .strong()
+                                    .color(Color32::from_rgb(147, 197, 253)),
+                            )
+                            .clicked()
+                        {
+                            toggle_follow = true;
+                            if !app.collab.follow_presenter {
+                                snap_now = true;
+                            }
+                        }
+                    });
+                });
+        });
+    if toggle_follow {
+        app.collab.follow_presenter = !app.collab.follow_presenter;
+    }
+    if snap_now {
+        let sz = Vec2::new(
+            app.bridge.viewport.screen_width.max(400.0),
+            app.bridge.viewport.screen_height.max(300.0),
+        );
+        apply_story_step(app, step_idx, sz);
     }
 }

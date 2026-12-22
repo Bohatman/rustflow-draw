@@ -1366,6 +1366,21 @@ pub(super) fn draw_node(
                     stroke_zoom,
                 );
             }
+            // Draw in-progress remote strokes from collaborators live
+            for ((_, nid), rsk) in &app.collab.remote_sketch_strokes {
+                if *nid == node.id {
+                    draw_sketch_stroke_2d(
+                        &clipped,
+                        fit_screen,
+                        &rsk.points,
+                        &rsk.pressures,
+                        rustflow_core::ColorRgba::new(rsk.color[0], rsk.color[1], rsk.color[2], rsk.color[3]),
+                        rsk.width,
+                        pen_style_from_label(&rsk.pen_style),
+                        stroke_zoom,
+                    );
+                }
+            }
             // Draw in-progress stroke live
             if is_active_pad {
                 if let Some(active_pts) = &app.active_sketch_stroke {
@@ -2173,6 +2188,20 @@ pub(super) fn render_sketch_pad_fullscreen_overlay(
             fs_zoom,
         );
     }
+    for ((_, nid), rsk) in &app.collab.remote_sketch_strokes {
+        if *nid == node.id {
+            draw_sketch_stroke_2d(
+                &clipped,
+                fit_screen,
+                &rsk.points,
+                &rsk.pressures,
+                rustflow_core::ColorRgba::new(rsk.color[0], rsk.color[1], rsk.color[2], rsk.color[3]),
+                rsk.width,
+                pen_style_from_label(&rsk.pen_style),
+                fs_zoom,
+            );
+        }
+    }
     if let Some(active_pts) = &app.active_sketch_stroke {
         let active_p = app.active_sketch_pressures.as_deref().unwrap_or(&[]);
         draw_sketch_stroke_2d(
@@ -2185,6 +2214,18 @@ pub(super) fn render_sketch_pad_fullscreen_overlay(
             app.sketch_pen_style,
             fs_zoom,
         );
+    }
+}
+
+fn pen_style_from_label(s: &str) -> rustflow_core::PenStyle {
+    match s {
+        "Marker" => rustflow_core::PenStyle::Marker,
+        "Highlight" => rustflow_core::PenStyle::Highlighter,
+        "Callig" => rustflow_core::PenStyle::Calligraphy,
+        "Dashed" => rustflow_core::PenStyle::Dashed,
+        "Dotted" => rustflow_core::PenStyle::Dotted,
+        "Pencil" => rustflow_core::PenStyle::Pencil,
+        _ => rustflow_core::PenStyle::Ballpoint,
     }
 }
 

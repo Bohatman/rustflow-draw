@@ -808,7 +808,10 @@ async fn handle_socket(
                     }
                     continue;
                 }
-                if text.len() > 4096 && !text.contains("\"snapshot\"") {
+                if text.len() > 4096
+                    && !text.contains("\"snapshot\"")
+                    && !(text.len() <= 65_536 && text.contains("\"sketch_live\""))
+                {
                     continue;
                 }
                 if let Ok(parsed) = serde_json::from_str::<ClientMsg>(&text) {
@@ -1138,6 +1141,34 @@ async fn handle_client_msg(
                     r.broadcast(&ServerMsg::DuelTick { duel: snap }, None);
                 }
             }
+        }
+        ClientMsg::PresentStep { active, step_index } => {
+            let r = room.read().await;
+            let presenter_name = r
+                .clients
+                .get(client_id)
+                .map(|c| c.info.name.clone())
+                .unwrap_or_else(|| "Presenter".to_string());
+            r.broadcast(
+                &ServerMsg::PresentStep {
+                    sender_id: client_id.to_string(),
+                    presenter_name,
+                    active,
+                    step_index,
+                },
+                Some(client_id),
+            );
+        }
+        ClientMsg::SketchLive { node_id, stroke } => {
+            let r = room.read().await;
+            r.broadcast(
+                &ServerMsg::SketchLive {
+                    sender_id: client_id.to_string(),
+                    node_id,
+                    stroke,
+                },
+                Some(client_id),
+            );
         }
     }
 }
