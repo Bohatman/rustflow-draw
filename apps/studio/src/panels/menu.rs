@@ -164,7 +164,7 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                                 ui.close_menu();
                             }
                             if ui.button("Paste (Ctrl+V)").clicked() {
-                                app.paste_clipboard();
+                                app.paste_clipboard_with_text(None);
                                 ui.close_menu();
                             }
                             if ui.button("Duplicate (Ctrl+D)").clicked() {
@@ -513,8 +513,8 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                 if icon_button(ui, ToolIcon::Copy, None, "Copy (Ctrl+C)", true, false).clicked() {
                     app.copy_selection(ui.ctx());
                 }
-                if icon_button(ui, ToolIcon::Paste, None, "Paste (Ctrl+V)", !app.clipboard_nodes.is_empty(), false).clicked() {
-                    app.paste_clipboard();
+                if icon_button(ui, ToolIcon::Paste, None, "Paste (Ctrl+V)", true, false).clicked() {
+                    app.paste_clipboard_with_text(None);
                 }
                 if icon_button(ui, ToolIcon::Duplicate, None, "Duplicate (Ctrl+D)", true, false).clicked() {
                     app.duplicate_selection();
@@ -1590,7 +1590,7 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                                         close_now = true;
                                                     }
                                                     if flat_row(ui, MobileMenuIcon::NewDoc, "Paste", false, false, None) {
-                                                        app.paste_clipboard();
+                                                        app.paste_clipboard_with_text(None);
                                                         close_now = true;
                                                     }
                                                     if flat_row(ui, MobileMenuIcon::Pages, "Duplicate", false, false, None) {

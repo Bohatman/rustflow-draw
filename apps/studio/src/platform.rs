@@ -1000,3 +1000,47 @@ pub fn start_utf8_font_fetch() {}
 pub fn take_loaded_utf8_fonts() -> Vec<(String, Vec<u8>)> {
     Vec::new()
 }
+
+/// Drains pending browser `copy`, `cut`, and `paste` events captured by `index.html`.
+/// Needed on Web/WASM because `eframe` ignores `paste` events when the OS clipboard holds an
+/// `image/png` (no `text/plain` payload).
+#[cfg(target_arch = "wasm32")]
+pub fn take_browser_clipboard_action() -> (bool, bool, Option<String>) {
+    let Some(win) = web_sys::window() else {
+        return (false, false, None);
+    };
+    let copy_key = wasm_bindgen::JsValue::from_str("__bohatPendingCopy");
+    let cut_key = wasm_bindgen::JsValue::from_str("__bohatPendingCut");
+    let paste_key = wasm_bindgen::JsValue::from_str("__bohatPendingPaste");
+
+    let do_copy = js_sys::Reflect::get(&win, &copy_key)
+        .ok()
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if do_copy {
+        let _ = js_sys::Reflect::set(&win, &copy_key, &wasm_bindgen::JsValue::FALSE);
+    }
+
+    let do_cut = js_sys::Reflect::get(&win, &cut_key)
+        .ok()
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if do_cut {
+        let _ = js_sys::Reflect::set(&win, &cut_key, &wasm_bindgen::JsValue::FALSE);
+    }
+
+    let paste_val = js_sys::Reflect::get(&win, &paste_key).ok();
+    let pasted = match paste_val {
+        Some(v) if !v.is_null() && !v.is_undefined() => {
+            let _ = js_sys::Reflect::set(&win, &paste_key, &wasm_bindgen::JsValue::NULL);
+            Some(v.as_string().unwrap_or_default())
+        }
+        _ => None,
+    };
+    (do_copy, do_cut, pasted)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn take_browser_clipboard_action() -> (bool, bool, Option<String>) {
+    (false, false, None)
+}

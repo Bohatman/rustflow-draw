@@ -213,6 +213,33 @@
           e.preventDefault();
         }
       }, true);
+
+      // Reliable browser Copy / Cut / Paste bridge for WASM canvas
+      // (eframe drops browser `paste` events when the OS clipboard holds image/png with empty text/plain)
+      window.__bohatPendingCopy = false;
+      window.__bohatPendingCut = false;
+      window.__bohatPendingPaste = null;
+      function isNativeTextTarget(t) {
+        if (!t) return false;
+        var tag = (t.tagName || '').toUpperCase();
+        return tag === 'INPUT' || tag === 'TEXTAREA' || t.isContentEditable;
+      }
+      window.addEventListener('copy', function(e) {
+        if (isNativeTextTarget(e.target)) return;
+        window.__bohatPendingCopy = true;
+      }, true);
+      window.addEventListener('cut', function(e) {
+        if (isNativeTextTarget(e.target)) return;
+        window.__bohatPendingCut = true;
+      }, true);
+      window.addEventListener('paste', function(e) {
+        if (isNativeTextTarget(e.target)) return;
+        var txt = '';
+        try {
+          if (e.clipboardData) txt = e.clipboardData.getData('text/plain') || '';
+        } catch (_) {}
+        window.__bohatPendingPaste = txt;
+      }, true);
       window.addEventListener('beforeunload', function(e) {
         if (window.__bohatDirty) {
           e.preventDefault();

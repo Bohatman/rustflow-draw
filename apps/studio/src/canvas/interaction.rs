@@ -2496,8 +2496,8 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
             ui.separator();
         }
 
-        if !app.clipboard_nodes.is_empty() && ui.button("Paste").clicked() {
-            app.paste_clipboard();
+        if ui.button("Paste").clicked() {
+            app.paste_clipboard_with_text(None);
             ui.close_menu();
         }
         if ui.button("Copy as 2x PNG").clicked() {

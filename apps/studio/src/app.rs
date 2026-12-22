@@ -1045,12 +1045,13 @@ impl BohatDrawApp {
     }
 
     pub fn paste_clipboard_with_text(&mut self, pasted_text: Option<&str>) {
+        let non_empty_pasted = pasted_text.filter(|s| !s.is_empty());
         let local_fallback = if self.clipboard_nodes.is_empty() {
             platform::load_local_clipboard()
         } else {
             None
         };
-        let raw_opt = pasted_text.or(local_fallback.as_deref());
+        let raw_opt = non_empty_pasted.or(local_fallback.as_deref());
         if let Some(raw) = raw_opt {
             if let Some(json) = raw.strip_prefix("BOHAT_CLIP_V1:") {
                 if let Ok((nodes, edges)) = serde_json::from_str::<(Vec<Node>, Vec<Edge>)>(json) {
@@ -2879,7 +2880,9 @@ impl BohatDrawApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.wants_keyboard_input()
+        let (js_copy, js_cut, js_paste) = platform::take_browser_clipboard_action();
+        if self.bridge.document.active_page().kind == rustflow_core::PageKind::Document
+            || ctx.wants_keyboard_input()
             || self.editing_node.is_some()
             || self.editing_edge.is_some()
         {
@@ -2969,6 +2972,11 @@ impl BohatDrawApp {
         });
 
         // Execute actions AFTER ctx.input() releases the egui::Context RwLock (prevents deadlock on ctx.copy_text).
+        let do_copy = do_copy || js_copy;
+        let do_cut = do_cut || js_cut;
+        let pasted_text = pasted_text.or(js_paste);
+        let do_paste = do_paste || pasted_text.is_some();
+
         if do_delete {
             self.delete_selection();
         }
