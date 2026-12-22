@@ -1896,6 +1896,11 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
             });
         });
 
+    // Skip the diagram-only bottom dock when reading/editing a Confluence Document page
+    if app.bridge.document.active_page().kind == rustflow_core::PageKind::Document {
+        return;
+    }
+
     // 2. Thumb-friendly Bottom Action Dock (5-6 evenly spaced buttons, zero scrolling)
     let has_sel = !app.bridge.selection.selected_nodes.is_empty()
         || !app.bridge.selection.selected_edges.is_empty();
