@@ -435,10 +435,12 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                     let plus_id = egui::Id::new("doc_plus_menu_idx");
                                     let req_focus_id = egui::Id::new("doc_request_focus_idx");
                                     let pending_conv_id = egui::Id::new("doc_pending_convert");
+                                    let tbl_cell_id = egui::Id::new("doc_active_table_cell");
                                     let mut focused_idx = ui.data(|d| d.get_temp::<Option<usize>>(focus_id).flatten());
                                     let mut plus_menu_idx = ui.data(|d| d.get_temp::<Option<usize>>(plus_id).flatten());
                                     let req_focus_idx = ui.data(|d| d.get_temp::<Option<usize>>(req_focus_id).flatten());
                                     let mut pending_convert = ui.data(|d| d.get_temp::<Option<(usize, DocBlock)>>(pending_conv_id).flatten());
+                                    let mut active_tbl_cell = ui.data(|d| d.get_temp::<Option<(usize, bool, usize, usize)>>(tbl_cell_id).flatten());
                                     if req_focus_idx.is_some() {
                                         ui.data_mut(|d| d.insert_temp::<Option<usize>>(req_focus_id, None));
                                     }
@@ -573,33 +575,37 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                     .fill(Color32::from_rgb(254, 243, 199))
                                                     .stroke(Stroke::new(1.0_f32, Color32::from_rgb(245, 158, 11)))
                                                     .corner_radius(6.0)
-                                                    .inner_margin(Margin::symmetric(10, 6))
+                                                    .inner_margin(Margin::symmetric(10, 7))
                                                     .show(ui, |ui| {
-                                                        ui.horizontal_wrapped(|ui| {
+                                                        ui.vertical(|ui| {
+                                                            ui.spacing_mut().item_spacing.y = 6.0;
                                                             ui.label(
                                                                 RichText::new("Change block type? Current content may be lost.")
                                                                     .size(11.5)
                                                                     .strong()
                                                                     .color(Color32::from_rgb(120, 53, 15)),
                                                             );
-                                                            if ui
-                                                                .add(
-                                                                    egui::Button::new(
-                                                                        RichText::new("Change")
-                                                                            .size(11.0)
-                                                                            .strong()
-                                                                            .color(Color32::WHITE),
+                                                            ui.horizontal(|ui| {
+                                                                ui.spacing_mut().item_spacing.x = 8.0;
+                                                                if ui
+                                                                    .add(
+                                                                        egui::Button::new(
+                                                                            RichText::new("Change")
+                                                                                .size(11.0)
+                                                                                .strong()
+                                                                                .color(Color32::WHITE),
+                                                                        )
+                                                                        .fill(Color32::from_rgb(217, 119, 6))
+                                                                        .corner_radius(4.0),
                                                                     )
-                                                                    .fill(Color32::from_rgb(217, 119, 6))
-                                                                    .corner_radius(4.0),
-                                                                )
-                                                                .clicked()
-                                                            {
-                                                                confirmed = true;
-                                                            }
-                                                            if ui.small_button("Cancel").clicked() {
-                                                                cancelled = true;
-                                                            }
+                                                                    .clicked()
+                                                                {
+                                                                    confirmed = true;
+                                                                }
+                                                                if ui.small_button("Cancel").clicked() {
+                                                                    cancelled = true;
+                                                                }
+                                                            });
                                                         });
                                                     });
                                                 ui.add_space(4.0);
@@ -699,7 +705,11 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                             .frame(false)
                                                             .desired_rows(1)
                                                             .desired_width(ui.available_width().max(120.0))
-                                                            .hint_text("Tell your story... (type # for heading, > for callout, / for blocks)");
+                                                            .hint_text(if is_compact {
+                                                                "Write something, or type / ..."
+                                                            } else {
+                                                                "Write something... (type # for heading, > for callout, / for blocks)"
+                                                            });
                                                         let resp = ui.add(te);
                                                         if req_focus_idx == Some(idx) {
                                                             resp.request_focus();
@@ -1054,9 +1064,9 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                             });
                                                     });
                                             }
-                                            DocBlock::Table { headers, rows } => {
+                                            DocBlock::Table { headers, rows, cell_styles } => {
                                                 if headers.is_empty() {
-                                                    *headers = vec!["Column 1".into(), "Column 2".into()];
+                                                    *headers = vec![String::new(); 3];
                                                 }
                                                 let col_count = headers.len().max(1);
                                                 let hdr_bg = if is_dark {
@@ -1069,6 +1079,22 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                 } else {
                                                     Color32::WHITE
                                                 };
+                                                // Active cell key for this table (defaults to header col 0 when editing)
+                                                let active_key: Option<String> = match active_tbl_cell {
+                                                    Some((b_idx, true, _, ci)) if b_idx == idx && ci < col_count => {
+                                                        Some(format!("h:{ci}"))
+                                                    }
+                                                    Some((b_idx, false, ri, ci)) if b_idx == idx && ri < rows.len() && ci < col_count => {
+                                                        Some(format!("r:{ri}:{ci}"))
+                                                    }
+                                                    _ => None,
+                                                };
+                                                let cur_style = active_key
+                                                    .as_ref()
+                                                    .and_then(|k| cell_styles.get(k))
+                                                    .cloned()
+                                                    .unwrap_or_default();
+
                                                 egui::Frame::new()
                                                     .fill(cell_bg)
                                                     .stroke(Stroke::new(1.0_f32, border))
@@ -1076,8 +1102,8 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                     .inner_margin(Margin::same(6))
                                                     .show(ui, |ui| {
                                                         if !is_preview {
-                                                            ui.horizontal(|ui| {
-                                                                ui.spacing_mut().item_spacing.x = 4.0;
+                                                            ui.horizontal_wrapped(|ui| {
+                                                                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
                                                                 if doc_icon_btn(ui, DocToolIcon::AddRow, "Add Row", false, Color32::TRANSPARENT, text_muted) {
                                                                     rows.push(vec![String::new(); col_count]);
                                                                     doc_changed = true;
@@ -1085,8 +1111,7 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                 if headers.len() < 8
                                                                     && doc_icon_btn(ui, DocToolIcon::AddCol, "Add Column", false, Color32::TRANSPARENT, text_muted)
                                                                 {
-                                                                    let n = headers.len() + 1;
-                                                                    headers.push(format!("Col {n}"));
+                                                                    headers.push(String::new());
                                                                     for r in rows.iter_mut() {
                                                                         r.push(String::new());
                                                                     }
@@ -1095,55 +1120,186 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                 if rows.len() > 1
                                                                     && doc_icon_btn(ui, DocToolIcon::DelRow, "Remove Last Row", false, Color32::TRANSPARENT, Color32::from_rgb(220, 38, 38))
                                                                 {
+                                                                    let dead_r = rows.len() - 1;
                                                                     rows.pop();
+                                                                    cell_styles.retain(|k, _| !k.starts_with(&format!("r:{dead_r}:")));
                                                                     doc_changed = true;
                                                                 }
                                                                 if headers.len() > 1
                                                                     && doc_icon_btn(ui, DocToolIcon::DelCol, "Remove Last Column", false, Color32::TRANSPARENT, Color32::from_rgb(220, 38, 38))
                                                                 {
+                                                                    let dead_c = headers.len() - 1;
                                                                     headers.pop();
                                                                     for r in rows.iter_mut() {
                                                                         r.pop();
                                                                     }
+                                                                    cell_styles.retain(|k, _| !k.ends_with(&format!(":{dead_c}")));
                                                                     doc_changed = true;
                                                                 }
+
+                                                                ui.separator();
+
+                                                                // Cell text style toggles (B / I / U)
+                                                                let target_key = active_key.clone().unwrap_or_else(|| "h:0".to_string());
+                                                                let style_toggle = |ui: &mut egui::Ui, label: &str, active: bool, tip: &str| -> bool {
+                                                                    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(22.0), egui::Sense::click());
+                                                                    if active {
+                                                                        ui.painter().rect_filled(rect, 4.0, brand_blue);
+                                                                    } else if resp.hovered() {
+                                                                        ui.painter().rect_filled(rect, 4.0, Color32::from_rgba_unmultiplied(148, 163, 184, 48));
+                                                                    }
+                                                                    let fg = if active { Color32::WHITE } else { text_primary };
+                                                                    ui.painter().text(
+                                                                        rect.center(),
+                                                                        Align2::CENTER_CENTER,
+                                                                        label,
+                                                                        FontId::proportional(11.5),
+                                                                        fg,
+                                                                    );
+                                                                    resp.on_hover_text(tip).clicked()
+                                                                };
+                                                                if style_toggle(ui, "B", cur_style.bold, "Bold cell text") {
+                                                                    let entry = cell_styles.entry(target_key.clone()).or_default();
+                                                                    entry.bold = !entry.bold;
+                                                                    doc_changed = true;
+                                                                }
+                                                                if style_toggle(ui, "I", cur_style.italic, "Italic cell text") {
+                                                                    let entry = cell_styles.entry(target_key.clone()).or_default();
+                                                                    entry.italic = !entry.italic;
+                                                                    doc_changed = true;
+                                                                }
+                                                                if style_toggle(ui, "U", cur_style.underline, "Underline cell text") {
+                                                                    let entry = cell_styles.entry(target_key.clone()).or_default();
+                                                                    entry.underline = !entry.underline;
+                                                                    doc_changed = true;
+                                                                }
+
+                                                                ui.separator();
+
+                                                                // Cell background color swatches
+                                                                let bg_swatches: [(Option<[u8; 3]>, &str); 7] = [
+                                                                    (None, "Default cell background"),
+                                                                    (Some([219, 234, 254]), "Soft Blue background"),
+                                                                    (Some([220, 252, 231]), "Soft Green background"),
+                                                                    (Some([254, 243, 199]), "Soft Yellow background"),
+                                                                    (Some([254, 226, 226]), "Soft Red background"),
+                                                                    (Some([237, 233, 254]), "Soft Purple background"),
+                                                                    (Some([226, 232, 240]), "Soft Gray background"),
+                                                                ];
+                                                                for (sw, tip) in bg_swatches {
+                                                                    let selected = cur_style.bg == sw;
+                                                                    let (sr, sresp) = ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::click());
+                                                                    let fill = sw
+                                                                        .map(|[r, g, b]| Color32::from_rgb(r, g, b))
+                                                                        .unwrap_or(cell_bg);
+                                                                    ui.painter().circle_filled(sr.center(), 6.5, fill);
+                                                                    ui.painter().circle_stroke(
+                                                                        sr.center(),
+                                                                        6.5,
+                                                                        Stroke::new(if selected { 1.8_f32 } else { 1.0_f32 }, if selected { brand_blue } else { border }),
+                                                                    );
+                                                                    if sw.is_none() {
+                                                                        ui.painter().line_segment(
+                                                                            [Pos2::new(sr.min.x + 4.0, sr.max.y - 4.0), Pos2::new(sr.max.x - 4.0, sr.min.y + 4.0)],
+                                                                            Stroke::new(1.1_f32, Color32::from_rgb(220, 38, 38)),
+                                                                        );
+                                                                    }
+                                                                    if sresp.on_hover_text(tip).clicked() {
+                                                                        let entry = cell_styles.entry(target_key.clone()).or_default();
+                                                                        entry.bg = sw;
+                                                                        doc_changed = true;
+                                                                    }
+                                                                }
+
+                                                                ui.separator();
+
+                                                                // Cell text color menu
+                                                                let txt_col_preview = cur_style
+                                                                    .text_color
+                                                                    .map(|[r, g, b]| Color32::from_rgb(r, g, b))
+                                                                    .unwrap_or(text_primary);
+                                                                ui.menu_button(
+                                                                    RichText::new("A").size(11.5).strong().color(txt_col_preview),
+                                                                    |ui| {
+                                                                        let txt_swatches: [(Option<[u8; 3]>, &str); 7] = [
+                                                                            (None, "Default"),
+                                                                            (Some([15, 23, 42]), "Dark Slate"),
+                                                                            (Some([29, 78, 216]), "Blue"),
+                                                                            (Some([21, 128, 61]), "Green"),
+                                                                            (Some([180, 83, 9]), "Amber"),
+                                                                            (Some([185, 28, 28]), "Red"),
+                                                                            (Some([109, 40, 217]), "Purple"),
+                                                                        ];
+                                                                        for (tc, name) in txt_swatches {
+                                                                            let c = tc
+                                                                                .map(|[r, g, b]| Color32::from_rgb(r, g, b))
+                                                                                .unwrap_or(text_primary);
+                                                                            if ui.button(RichText::new(name).color(c).strong()).clicked() {
+                                                                                let entry = cell_styles.entry(target_key.clone()).or_default();
+                                                                                entry.text_color = tc;
+                                                                                doc_changed = true;
+                                                                                ui.close_menu();
+                                                                            }
+                                                                        }
+                                                                    },
+                                                                );
                                                             });
                                                             ui.add_space(4.0);
                                                         }
                                                         let avail = ui.available_width().max(200.0);
-                                                        let col_w = ((avail - 12.0) / col_count as f32).clamp(90.0, 240.0);
+                                                        let col_w = ((avail - 10.0 - col_count as f32 * 14.0) / col_count as f32).clamp(72.0, 240.0);
                                                         egui::ScrollArea::horizontal()
                                                             .id_salt(("doc_tbl_scroll", active_pid, idx))
                                                             .show(ui, |ui| {
                                                                 egui::Grid::new(("doc_tbl_grid", active_pid, idx))
-                                                                    .striped(true)
+                                                                    .striped(false)
                                                                     .spacing(Vec2::new(1.0, 1.0))
                                                                     .show(ui, |ui| {
                                                                         for (ci, h) in headers.iter_mut().enumerate() {
+                                                                            let ckey = format!("h:{ci}");
+                                                                            let cstyle = cell_styles.get(&ckey).cloned().unwrap_or_default();
+                                                                            let is_active_cell = !is_preview && active_tbl_cell == Some((idx, true, 0, ci));
+                                                                            let fill = cstyle
+                                                                                .bg
+                                                                                .map(|[r, g, b]| Color32::from_rgb(r, g, b))
+                                                                                .unwrap_or(hdr_bg);
+                                                                            let fg = cstyle
+                                                                                .text_color
+                                                                                .map(|[r, g, b]| Color32::from_rgb(r, g, b))
+                                                                                .unwrap_or_else(|| if cstyle.bg.is_some() { Color32::from_rgb(23, 43, 77) } else { text_primary });
+                                                                            let stroke = if is_active_cell {
+                                                                                Stroke::new(1.4_f32, brand_blue)
+                                                                            } else {
+                                                                                Stroke::new(0.6_f32, border)
+                                                                            };
                                                                             egui::Frame::new()
-                                                                                .fill(hdr_bg)
-                                                                                .stroke(Stroke::new(0.6_f32, border))
+                                                                                .fill(fill)
+                                                                                .stroke(stroke)
                                                                                 .inner_margin(Margin::symmetric(6, 5))
                                                                                 .show(ui, |ui| {
                                                                                     ui.set_min_width(col_w);
                                                                                     if is_preview {
-                                                                                        ui.label(
-                                                                                            RichText::new(h.as_str())
-                                                                                                .size(12.0)
-                                                                                                .strong()
-                                                                                                .color(text_primary),
-                                                                                        );
+                                                                                        let mut rt = RichText::new(h.as_str()).size(12.0).color(fg).strong();
+                                                                                        if cstyle.italic { rt = rt.italics(); }
+                                                                                        if cstyle.underline { rt = rt.underline(); }
+                                                                                        ui.label(rt);
                                                                                     } else {
+                                                                                        let st_copy = cstyle.clone();
+                                                                                        let mut layouter = |ui: &egui::Ui, buf: &str, wrap_width: f32| {
+                                                                                            let job = table_cell_layout_job(buf, fg, true || st_copy.bold, st_copy.italic, st_copy.underline, wrap_width);
+                                                                                            ui.fonts(|f| f.layout_job(job))
+                                                                                        };
                                                                                         let resp = ui.add(
                                                                                             egui::TextEdit::singleline(h)
                                                                                                 .id_salt(("doc_th", active_pid, idx, ci))
                                                                                                 .frame(false)
-                                                                                                .font(FontId::proportional(12.0))
-                                                                                                .desired_width(col_w - 8.0)
-                                                                                                .hint_text("Header"),
+                                                                                                .desired_width(col_w - 4.0)
+                                                                                                .hint_text("Header")
+                                                                                                .layouter(&mut layouter),
                                                                                         );
-                                                                                        if resp.gained_focus() || resp.has_focus() {
+                                                                                        if resp.gained_focus() || resp.has_focus() || resp.clicked() {
                                                                                             focused_idx = Some(idx);
+                                                                                            active_tbl_cell = Some((idx, true, 0, ci));
                                                                                         }
                                                                                         if resp.changed() {
                                                                                             doc_changed = true;
@@ -1157,29 +1313,51 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                                 row.resize(col_count, String::new());
                                                                             }
                                                                             for (ci, cell) in row.iter_mut().take(col_count).enumerate() {
+                                                                                let ckey = format!("r:{ri}:{ci}");
+                                                                                let cstyle = cell_styles.get(&ckey).cloned().unwrap_or_default();
+                                                                                let is_active_cell = !is_preview && active_tbl_cell == Some((idx, false, ri, ci));
+                                                                                let fill = cstyle
+                                                                                    .bg
+                                                                                    .map(|[r, g, b]| Color32::from_rgb(r, g, b))
+                                                                                    .unwrap_or(cell_bg);
+                                                                                let fg = cstyle
+                                                                                    .text_color
+                                                                                    .map(|[r, g, b]| Color32::from_rgb(r, g, b))
+                                                                                    .unwrap_or_else(|| if cstyle.bg.is_some() { Color32::from_rgb(23, 43, 77) } else { text_primary });
+                                                                                let stroke = if is_active_cell {
+                                                                                    Stroke::new(1.4_f32, brand_blue)
+                                                                                } else {
+                                                                                    Stroke::new(0.6_f32, border)
+                                                                                };
                                                                                 egui::Frame::new()
-                                                                                    .fill(cell_bg)
-                                                                                    .stroke(Stroke::new(0.6_f32, border))
+                                                                                    .fill(fill)
+                                                                                    .stroke(stroke)
                                                                                     .inner_margin(Margin::symmetric(6, 5))
                                                                                     .show(ui, |ui| {
                                                                                         ui.set_min_width(col_w);
                                                                                         if is_preview {
-                                                                                            ui.label(
-                                                                                                RichText::new(cell.as_str())
-                                                                                                    .size(12.0)
-                                                                                                    .color(text_primary),
-                                                                                            );
+                                                                                            let mut rt = RichText::new(cell.as_str()).size(12.0).color(fg);
+                                                                                            if cstyle.bold { rt = rt.strong(); }
+                                                                                            if cstyle.italic { rt = rt.italics(); }
+                                                                                            if cstyle.underline { rt = rt.underline(); }
+                                                                                            ui.label(rt);
                                                                                         } else {
+                                                                                            let st_copy = cstyle.clone();
+                                                                                            let mut layouter = |ui: &egui::Ui, buf: &str, wrap_width: f32| {
+                                                                                                let job = table_cell_layout_job(buf, fg, st_copy.bold, st_copy.italic, st_copy.underline, wrap_width);
+                                                                                                ui.fonts(|f| f.layout_job(job))
+                                                                                            };
                                                                                             let resp = ui.add(
                                                                                                 egui::TextEdit::singleline(cell)
                                                                                                     .id_salt(("doc_td", active_pid, idx, ri, ci))
                                                                                                     .frame(false)
-                                                                                                    .font(FontId::proportional(12.0))
-                                                                                                    .desired_width(col_w - 8.0)
-                                                                                                    .hint_text("..."),
+                                                                                                    .desired_width(col_w - 4.0)
+                                                                                                    .hint_text("")
+                                                                                                    .layouter(&mut layouter),
                                                                                             );
-                                                                                            if resp.gained_focus() || resp.has_focus() {
+                                                                                            if resp.gained_focus() || resp.has_focus() || resp.clicked() {
                                                                                                 focused_idx = Some(idx);
+                                                                                                active_tbl_cell = Some((idx, false, ri, ci));
                                                                                             }
                                                                                             if resp.changed() {
                                                                                                 doc_changed = true;
@@ -1471,6 +1649,7 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                     ui.data_mut(|d| d.insert_temp::<Option<usize>>(focus_id, focused_idx));
                                     ui.data_mut(|d| d.insert_temp::<Option<usize>>(plus_id, plus_menu_idx));
                                     ui.data_mut(|d| d.insert_temp::<Option<(usize, DocBlock)>>(pending_conv_id, pending_convert));
+                                    ui.data_mut(|d| d.insert_temp::<Option<(usize, bool, usize, usize)>>(tbl_cell_id, active_tbl_cell));
 
                                     // Bottom Visual Icon Insert Bar (Edit mode)
                                     if !is_preview {
@@ -1625,7 +1804,7 @@ fn doc_to_markdown(doc: &DocContent, diagram_pages: &[(PageId, String, usize, us
             DocBlock::Code { language, code } => {
                 out.push_str(&format!("```{}\n{}\n```\n\n", language.trim(), code));
             }
-            DocBlock::Table { headers, rows } => {
+            DocBlock::Table { headers, rows, .. } => {
                 if !headers.is_empty() {
                     out.push_str("| ");
                     out.push_str(&headers.join(" | "));
@@ -1835,16 +2014,34 @@ fn render_embedded_scene_preview(
 
 fn starter_table() -> DocBlock {
     DocBlock::Table {
-        headers: vec![
-            "Service".to_string(),
-            "Owner".to_string(),
-            "SLA".to_string(),
-        ],
-        rows: vec![
-            vec!["API Gateway".into(), "Platform".into(), "99.99%".into()],
-            vec!["Worker Pool".into(), "Core".into(), "99.95%".into()],
-        ],
+        headers: vec![String::new(); 3],
+        rows: vec![vec![String::new(); 3], vec![String::new(); 3]],
+        cell_styles: std::collections::BTreeMap::new(),
     }
+}
+
+fn table_cell_layout_job(
+    text: &str,
+    color: Color32,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    wrap_width: f32,
+) -> egui::text::LayoutJob {
+    use egui::text::{LayoutJob, TextFormat};
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = wrap_width.max(40.0);
+    let mut fmt = TextFormat {
+        font_id: FontId::proportional(if bold { 12.6 } else { 12.0 }),
+        color,
+        italics: italic,
+        ..Default::default()
+    };
+    if underline {
+        fmt.underline = Stroke::new(1.0_f32, color);
+    }
+    job.append(text, 0.0, fmt);
+    job
 }
 
 fn conversion_may_lose_data(old: &DocBlock, new: &DocBlock) -> bool {
@@ -1866,8 +2063,9 @@ fn conversion_may_lose_data(old: &DocBlock, new: &DocBlock) -> bool {
             items.len() > 1 || items.iter().any(|(_, t)| !t.trim().is_empty())
         }
         DocBlock::Code { code, .. } => !code.trim().is_empty(),
-        DocBlock::Table { rows, .. } => {
-            rows.iter().any(|r| r.iter().any(|c| !c.trim().is_empty()))
+        DocBlock::Table { headers, rows, .. } => {
+            headers.iter().any(|h| !h.trim().is_empty())
+                || rows.iter().any(|r| r.iter().any(|c| !c.trim().is_empty()))
         }
         DocBlock::DiagramRef { .. } => true,
         DocBlock::Divider => false,

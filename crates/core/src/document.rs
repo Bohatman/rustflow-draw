@@ -79,6 +79,22 @@ impl DocCalloutKind {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TableCellStyle {
+    /// Optional cell background color as `[r, g, b]`.
+    #[serde(default)]
+    pub bg: Option<[u8; 3]>,
+    /// Optional text color as `[r, g, b]`.
+    #[serde(default)]
+    pub text_color: Option<[u8; 3]>,
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default)]
+    pub italic: bool,
+    #[serde(default)]
+    pub underline: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DocBlock {
@@ -110,6 +126,9 @@ pub enum DocBlock {
         headers: Vec<String>,
         #[serde(default)]
         rows: Vec<Vec<String>>,
+        /// Per-cell styles keyed by `"h:<col>"` for headers and `"r:<row>:<col>"` for body cells.
+        #[serde(default)]
+        cell_styles: std::collections::BTreeMap<String, TableCellStyle>,
     },
     Divider,
     /// Live interactive reference to a Diagram page/tab in this same workbook.

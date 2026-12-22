@@ -14,7 +14,7 @@ pub use command::{Command, CommandHistory};
 pub use crdt::{CrdtOp, CrdtReplica, HlcTimestamp, ThemeTokens};
 pub use document::{
     CanvasBackgroundMeta, DocBlock, DocCalloutKind, DocContent, DocStatus, Document,
-    MinimapNodeBox, MinimapSnapshot, Page, PageKind,
+    MinimapNodeBox, MinimapSnapshot, Page, PageKind, TableCellStyle,
 };
 pub use math3d::{Camera3D, ProjectionMode, Vec3};
 pub use plugin::{
