@@ -79,13 +79,13 @@ pub(super) fn hit_test_port(app: &BohatDrawApp, canvas_rect: EguiRect, screen_po
         return None;
     }
     let hit_r_3d = if is_touch_ui { 20.0_f32 } else { 10.5_f32 };
-    let hit_r_2d = if is_touch_ui { 18.0_f32 } else { 9.0_f32 };
+    let hit_r_2d = if is_touch_ui { 16.0_f32 } else { 8.0_f32 };
     let reveal_margin = if is_touch_ui {
-        20.0_f32
+        30.0_f32
     } else if app.connecting_from.is_some() {
-        16.0_f32
+        26.0_f32
     } else {
-        14.0_f32
+        24.0_f32
     };
 
     let direct_nid = if is_3d {
@@ -792,8 +792,8 @@ pub(super) fn handle_canvas_input(
                     pos.y - canvas_rect.min.y,
                 );
             }
-        } else if scroll_delta.y.abs() > 0.1 {
-            if modifiers.ctrl || modifiers.command {
+        } else if scroll_delta.x.abs() > 0.1 || scroll_delta.y.abs() > 0.1 {
+            if (modifiers.ctrl || modifiers.command) && scroll_delta.y.abs() > 0.1 {
                 if let Some(pos) = pointer_pos {
                     let factor = (1.0 + scroll_delta.y * 0.0025).clamp(0.8, 1.25);
                     let base = app
@@ -807,7 +807,12 @@ pub(super) fn handle_canvas_input(
                         pos.y - canvas_rect.min.y,
                     ));
                 }
+            } else if modifiers.shift && scroll_delta.x.abs() < 0.1 && scroll_delta.y.abs() > 0.1 {
+                // Shift + vertical wheel pans horizontally
+                app.target_zoom = None;
+                pan_canvas_delta(app, Vec2::new(scroll_delta.y, 0.0));
             } else {
+                // Supports horizontal thumb wheels (e.g. Logitech MX Master 4), trackpads & vertical scroll
                 app.target_zoom = None;
                 pan_canvas_delta(app, scroll_delta);
             }
@@ -1497,6 +1502,105 @@ pub(super) fn handle_canvas_input(
                     y0 = cy - half_h;
                     y1 = cy + half_h;
                 }
+
+                // Smart Resize Auto-Snap: snap moving edges AND match width/height of parallel sibling symbols
+                app.active_guides.clear();
+                app.active_symmetry_guides.clear();
+                if !modifiers.alt {
+                    let thresh = (6.0 / app.bridge.viewport.zoom).clamp(3.0, 10.0);
+                    let moves_left = matches!(handle, ResizeHandle::W | ResizeHandle::NW | ResizeHandle::SW);
+                    let moves_right = matches!(handle, ResizeHandle::E | ResizeHandle::NE | ResizeHandle::SE);
+                    let moves_top = matches!(handle, ResizeHandle::N | ResizeHandle::NW | ResizeHandle::NE);
+                    let moves_bottom = matches!(handle, ResizeHandle::S | ResizeHandle::SW | ResizeHandle::SE);
+                    let self_is_section = app
+                        .bridge
+                        .scene
+                        .get_node(rid)
+                        .is_some_and(|n| n.is_section || matches!(n.shape, ShapeKind::Section));
+
+                    // 1. Edge alignment snap (x0/x1 against sibling left/right, y0/y1 against sibling top/bottom)
+                    let mut best_x_edge: Option<(f32, f32, f32, f32)> = None; // (dist, target_x, gy0, gy1)
+                    let mut best_y_edge: Option<(f32, f32, f32, f32)> = None; // (dist, target_y, gx0, gx1)
+                    // 2. Same-size (parallel width / height) match snap
+                    let mut best_w_match: Option<(f32, f32, Rect)> = None; // (dist, target_w, other_bounds)
+                    let mut best_h_match: Option<(f32, f32, Rect)> = None; // (dist, target_h, other_bounds)
+
+                    let cur_w = (x1 - x0).max(min_w);
+                    let cur_h = (y1 - y0).max(min_h);
+
+                    for other in app.bridge.scene.nodes() {
+                        if !other.visible || other.id == rid {
+                            continue;
+                        }
+                        let other_is_section =
+                            other.is_section || matches!(other.shape, ShapeKind::Section);
+                        if other_is_section != self_is_section {
+                            continue;
+                        }
+                        let ob = other.bounds;
+                        if moves_left || moves_right {
+                            let moving_x = if moves_right { x1 } else { x0 };
+                            for &cand_x in &[ob.x, ob.right()] {
+                                let d = (moving_x - cand_x).abs();
+                                if d <= thresh && best_x_edge.is_none_or(|(bd, ..)| d < bd) {
+                                    best_x_edge = Some((d, cand_x, y0.min(ob.y), y1.max(ob.bottom())));
+                                }
+                            }
+                            let dw = (cur_w - ob.width).abs();
+                            if dw <= thresh && best_w_match.is_none_or(|(bd, ..)| dw < bd) {
+                                best_w_match = Some((dw, ob.width, ob));
+                            }
+                        }
+                        if moves_top || moves_bottom {
+                            let moving_y = if moves_bottom { y1 } else { y0 };
+                            for &cand_y in &[ob.y, ob.bottom()] {
+                                let d = (moving_y - cand_y).abs();
+                                if d <= thresh && best_y_edge.is_none_or(|(bd, ..)| d < bd) {
+                                    best_y_edge = Some((d, cand_y, x0.min(ob.x), x1.max(ob.right())));
+                                }
+                            }
+                            let dh = (cur_h - ob.height).abs();
+                            if dh <= thresh && best_h_match.is_none_or(|(bd, ..)| dh < bd) {
+                                best_h_match = Some((dh, ob.height, ob));
+                            }
+                        }
+                    }
+
+                    if let Some((_, tx, _gy0, _gy1)) = best_x_edge {
+                        if moves_right {
+                            x1 = tx.max(x0 + min_w);
+                        } else if moves_left {
+                            x0 = tx.min(x1 - min_w);
+                        }
+                        app.active_guides.push((true, tx, false));
+                    } else if let Some((_, tw, ob)) = best_w_match {
+                        if moves_right {
+                            x1 = x0 + tw.max(min_w);
+                        } else if moves_left {
+                            x0 = x1 - tw.max(min_w);
+                        }
+                        app.active_guides.push((true, if moves_right { x1 } else { x0 }, true));
+                        app.active_guides.push((true, ob.right(), true));
+                    }
+
+                    if let Some((_, ty, _gx0, _gx1)) = best_y_edge {
+                        if moves_bottom {
+                            y1 = ty.max(y0 + min_h);
+                        } else if moves_top {
+                            y0 = ty.min(y1 - min_h);
+                        }
+                        app.active_guides.push((false, ty, false));
+                    } else if let Some((_, th, ob)) = best_h_match {
+                        if moves_bottom {
+                            y1 = y0 + th.max(min_h);
+                        } else if moves_top {
+                            y0 = y1 - th.max(min_h);
+                        }
+                        app.active_guides.push((false, if moves_bottom { y1 } else { y0 }, true));
+                        app.active_guides.push((false, ob.bottom(), true));
+                    }
+                }
+
                 let nb = Rect::new(x0, y0, (x1 - x0).max(min_w), (y1 - y0).max(min_h));
                 app.bridge.scene.resize_node(rid, nb, modifiers.shift);
                 if let Some(nm) = app.bridge.scene.get_node_mut(rid) {
@@ -2569,7 +2673,8 @@ fn hit_test_resize_handle(
                 {
                     continue;
                 }
-                if hpos.distance(pos) <= 9.0 {
+                let hit_r = if canvas_rect.width() <= 900.0 { 8.5_f32 } else { 6.5_f32 };
+                if hpos.distance(pos) <= hit_r {
                     return Some((sid, kind, n.bounds));
                 }
             }

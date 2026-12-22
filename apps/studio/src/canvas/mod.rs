@@ -96,7 +96,8 @@ pub(super) fn port_handle_screen_pos(
     port: &rustflow_core::Port,
 ) -> (Pos2, Pos2) {
     let edge_s = world_to_screen(canvas_rect, app, port.world_position(draw_bounds));
-    let offset = if canvas_rect.width() <= 900.0 { 14.0_f32 } else { 9.0_f32 };
+    // Place outward connect port handles well clear of the +3px selection border & resize handles
+    let offset = if canvas_rect.width() <= 900.0 { 24.0_f32 } else { 18.0_f32 };
     let handle_s = match port.side {
         PortSide::Top => Pos2::new(edge_s.x, edge_s.y - offset),
         PortSide::Right => Pos2::new(edge_s.x + offset, edge_s.y),

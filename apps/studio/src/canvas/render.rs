@@ -1785,11 +1785,11 @@ pub(super) fn draw_node(
             || matches!(node.shape, ShapeKind::Section | ShapeKind::IsoPlatform);
         let single_selected = is_selected && app.bridge.selection.selected_nodes.len() == 1;
         let reveal_margin = if is_touch_ui {
-            20.0_f32
+            30.0_f32
         } else if app.connecting_from.is_some() {
-            16.0_f32
+            26.0_f32
         } else {
-            14.0_f32
+            24.0_f32
         };
         let near_pointer = !is_bg_container
             && pointer_pos.is_some_and(|p| srect.expand(reveal_margin).contains(p))
