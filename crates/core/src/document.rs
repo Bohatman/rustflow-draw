@@ -14,6 +14,10 @@ fn default_embed_height() -> f32 {
     260.0
 }
 
+fn default_pov_zoom() -> f32 {
+    1.0
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum PageKind {
     #[default]
@@ -138,6 +142,15 @@ pub enum DocBlock {
         caption: String,
         #[serde(default = "default_embed_height")]
         height: f32,
+        /// Optional Section or Node ID to auto-frame (focus POV) in this embedded view.
+        #[serde(default)]
+        focus_node_id: Option<NodeId>,
+        /// Extra zoom multiplier relative to fit/focus view (`1.0` = auto-fit, up to `4.0`).
+        #[serde(default = "default_pov_zoom")]
+        pov_zoom: f32,
+        /// World-space pan offset `[dx, dy]` from the fit/focus center.
+        #[serde(default)]
+        pov_pan: [f32; 2],
     },
 }
 

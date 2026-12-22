@@ -175,6 +175,9 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                 page_id: *did,
                                                 caption: format!("Live reference: {dname}"),
                                                 height: 280.0,
+                                                focus_node_id: None,
+                                                pov_zoom: 1.0,
+                                                pov_pan: [0.0, 0.0],
                                             });
                                             doc_changed = true;
                                             ui.close_menu();
@@ -826,6 +829,9 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                                 page_id: *first_did,
                                                                                 caption: format!("Live reference: {first_name}"),
                                                                                 height: 280.0,
+                                                                                focus_node_id: None,
+                                                                                pov_zoom: 1.0,
+                                                                                pov_pan: [0.0, 0.0],
                                                                             }, true));
                                                                         }
                                                                     }
@@ -1434,6 +1440,9 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                 page_id,
                                                 caption,
                                                 height,
+                                                focus_node_id,
+                                                pov_zoom,
+                                                pov_pan,
                                             } => {
                                                 let target_page = app
                                                     .bridge
@@ -1486,6 +1495,9 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                             )
                                                                             .changed()
                                                                         {
+                                                                            *focus_node_id = None;
+                                                                            *pov_zoom = 1.0;
+                                                                            *pov_pan = [0.0, 0.0];
                                                                             doc_changed = true;
                                                                         }
                                                                     }
@@ -1554,22 +1566,126 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                 },
                                                             );
                                                         });
+
+                                                        // POV Camera Focus & Zoom Toolbar (Edit mode)
+                                                        if !is_preview {
+                                                            if let Some(ref sc) = target_scene {
+                                                                ui.add_space(4.0);
+                                                                ui.horizontal_wrapped(|ui| {
+                                                                    ui.spacing_mut().item_spacing = Vec2::new(5.0, 4.0);
+                                                                    ui.label(
+                                                                        RichText::new("POV:")
+                                                                            .size(11.0)
+                                                                            .strong()
+                                                                            .color(text_muted),
+                                                                    );
+                                                                    let focus_lbl = focus_node_id
+                                                                        .and_then(|fid| sc.get_node(fid))
+                                                                        .map(|n| {
+                                                                            let t = if n.title.trim().is_empty() {
+                                                                                format!("Node #{}", n.id)
+                                                                            } else {
+                                                                                n.title.trim().to_string()
+                                                                            };
+                                                                            if n.is_section || matches!(n.shape, ShapeKind::Section) {
+                                                                                format!("[Section] {t}")
+                                                                            } else {
+                                                                                t
+                                                                            }
+                                                                        })
+                                                                        .unwrap_or_else(|| "Full Diagram".to_string());
+                                                                    egui::ComboBox::from_id_salt(("doc_diag_pov", active_pid, idx))
+                                                                        .selected_text(focus_lbl)
+                                                                        .width(150.0)
+                                                                        .show_ui(ui, |ui| {
+                                                                            if ui.selectable_value(focus_node_id, None, "Full Diagram").changed() {
+                                                                                *pov_zoom = 1.0;
+                                                                                *pov_pan = [0.0, 0.0];
+                                                                                doc_changed = true;
+                                                                            }
+                                                                            // Sections first, then foreground symbols
+                                                                            for n in sc.nodes().iter().filter(|n| n.visible && (n.is_section || matches!(n.shape, ShapeKind::Section))) {
+                                                                                let lbl = format!("[Section] {}", if n.title.trim().is_empty() { format!("#{}", n.id) } else { n.title.trim().to_string() });
+                                                                                if ui.selectable_value(focus_node_id, Some(n.id), lbl).changed() {
+                                                                                    *pov_zoom = 1.0;
+                                                                                    *pov_pan = [0.0, 0.0];
+                                                                                    doc_changed = true;
+                                                                                }
+                                                                            }
+                                                                            for n in sc.nodes().iter().filter(|n| n.visible && !(n.is_section || matches!(n.shape, ShapeKind::Section))) {
+                                                                                let lbl = if n.title.trim().is_empty() { format!("Node #{}", n.id) } else { n.title.trim().to_string() };
+                                                                                if ui.selectable_value(focus_node_id, Some(n.id), lbl).changed() {
+                                                                                    *pov_zoom = 1.0;
+                                                                                    *pov_pan = [0.0, 0.0];
+                                                                                    doc_changed = true;
+                                                                                }
+                                                                            }
+                                                                        });
+
+                                                                    if ui.small_button("-").on_hover_text("Zoom out POV").clicked() {
+                                                                        *pov_zoom = (*pov_zoom / 1.25).clamp(0.4, 4.0);
+                                                                        doc_changed = true;
+                                                                    }
+                                                                    ui.label(
+                                                                        RichText::new(format!("{:.0}%", (*pov_zoom).clamp(0.4, 4.0) * 100.0))
+                                                                            .size(11.0)
+                                                                            .color(text_primary),
+                                                                    );
+                                                                    if ui.small_button("+").on_hover_text("Zoom in POV").clicked() {
+                                                                        *pov_zoom = (*pov_zoom * 1.25).clamp(0.4, 4.0);
+                                                                        doc_changed = true;
+                                                                    }
+                                                                    let is_custom_pov = focus_node_id.is_some()
+                                                                        || (*pov_zoom - 1.0).abs() > 0.02
+                                                                        || pov_pan[0].abs() > 0.5
+                                                                        || pov_pan[1].abs() > 0.5;
+                                                                    if is_custom_pov
+                                                                        && ui.small_button("Reset").on_hover_text("Reset POV to Full Diagram").clicked()
+                                                                    {
+                                                                        *focus_node_id = None;
+                                                                        *pov_zoom = 1.0;
+                                                                        *pov_pan = [0.0, 0.0];
+                                                                        doc_changed = true;
+                                                                    }
+                                                                    ui.label(
+                                                                        RichText::new("Drag preview to pan")
+                                                                            .size(10.0)
+                                                                            .color(text_muted),
+                                                                    );
+                                                                });
+                                                            }
+                                                        }
                                                         ui.add_space(6.0);
 
-                                                        // Live Vector Diagram Preview Canvas
+                                                        // Live Vector Diagram Preview Canvas (interactive pan in edit mode, double-click to open)
                                                         let preview_h = height.clamp(160.0, 480.0);
                                                         let preview_w = ui.available_width().max(180.0);
                                                         let (prect, presp) = ui.allocate_exact_size(
                                                             Vec2::new(preview_w, preview_h),
-                                                            egui::Sense::click(),
+                                                            if is_preview { egui::Sense::click() } else { egui::Sense::click_and_drag() },
                                                         );
                                                         if let Some(ref sc) = target_scene {
-                                                            render_embedded_scene_preview(
+                                                            let eff_scale = render_embedded_scene_preview(
                                                                 ui.painter(),
                                                                 prect,
                                                                 sc,
                                                                 is_dark,
+                                                                *focus_node_id,
+                                                                *pov_zoom,
+                                                                *pov_pan,
                                                             );
+                                                            if !is_preview && presp.dragged() {
+                                                                let delta = presp.drag_delta();
+                                                                if delta.length_sq() > 0.0 && eff_scale > 0.01 {
+                                                                    pov_pan[0] += delta.x / eff_scale;
+                                                                    pov_pan[1] += delta.y / eff_scale;
+                                                                    focused_idx = Some(idx);
+                                                                    doc_changed = true;
+                                                                }
+                                                            }
+                                                            if presp.clicked() {
+                                                                focused_idx = Some(idx);
+                                                            }
                                                             if presp.double_clicked() {
                                                                 switch_to_page = Some(*page_id);
                                                             }
@@ -1764,6 +1880,9 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                         page_id: *first_did,
                                                         caption: format!("Live reference: {first_name}"),
                                                         height: 280.0,
+                                                        focus_node_id: None,
+                                                        pov_zoom: 1.0,
+                                                        pov_pan: [0.0, 0.0],
                                                     });
                                                     doc_changed = true;
                                                 }
@@ -1897,13 +2016,18 @@ fn doc_to_markdown(doc: &DocContent, diagram_pages: &[(PageId, String, usize, us
     out
 }
 
-/// Live vector preview renderer for an embedded Diagram tab inside a Confluence Doc page.
+/// Live vector preview renderer for an embedded Diagram tab inside a Doc page.
+/// Supports optional POV focus on a Section/Node, zoom multiplier, and world-space pan offset.
+/// Returns the effective world-to-screen scale factor.
 fn render_embedded_scene_preview(
     painter: &egui::Painter,
     rect: EguiRect,
     scene: &SceneGraph,
     is_dark: bool,
-) {
+    focus_node_id: Option<rustflow_core::NodeId>,
+    pov_zoom: f32,
+    pov_pan: [f32; 2],
+) -> f32 {
     let bg = if is_dark {
         Color32::from_rgb(18, 22, 31)
     } else {
@@ -1926,27 +2050,44 @@ fn render_embedded_scene_preview(
             FontId::proportional(12.0),
             Color32::from_rgb(148, 163, 184),
         );
-        return;
+        return 1.0;
     }
 
-    let mut min_x = f32::INFINITY;
-    let mut min_y = f32::INFINITY;
-    let mut max_x = f32::NEG_INFINITY;
-    let mut max_y = f32::NEG_INFINITY;
-    for n in &nodes {
-        min_x = min_x.min(n.bounds.x);
-        min_y = min_y.min(n.bounds.y);
-        max_x = max_x.max(n.bounds.right());
-        max_y = max_y.max(n.bounds.bottom());
-    }
+    let (min_x, min_y, max_x, max_y) = if let Some(fnode) = focus_node_id.and_then(|fid| scene.get_node(fid)) {
+        // Focus POV around the chosen Section or Node (with comfortable breathing room)
+        let extra = if fnode.is_section || matches!(fnode.shape, ShapeKind::Section) {
+            24.0_f32
+        } else {
+            64.0_f32
+        };
+        (
+            fnode.bounds.x - extra,
+            fnode.bounds.y - extra,
+            fnode.bounds.right() + extra,
+            fnode.bounds.bottom() + extra,
+        )
+    } else {
+        let mut x0 = f32::INFINITY;
+        let mut y0 = f32::INFINITY;
+        let mut x1 = f32::NEG_INFINITY;
+        let mut y1 = f32::NEG_INFINITY;
+        for n in &nodes {
+            x0 = x0.min(n.bounds.x);
+            y0 = y0.min(n.bounds.y);
+            x1 = x1.max(n.bounds.right());
+            y1 = y1.max(n.bounds.bottom());
+        }
+        (x0, y0, x1, y1)
+    };
     let world_w = (max_x - min_x).max(40.0);
     let world_h = (max_y - min_y).max(40.0);
     let pad = 18.0_f32;
-    let scale = ((rect.width() - pad * 2.0) / world_w)
+    let base_scale = ((rect.width() - pad * 2.0) / world_w)
         .min((rect.height() - pad * 2.0) / world_h)
-        .clamp(0.05, 1.5);
-    let ox = rect.center().x - (min_x + world_w * 0.5) * scale;
-    let oy = rect.center().y - (min_y + world_h * 0.5) * scale;
+        .clamp(0.05, 2.0);
+    let scale = (base_scale * pov_zoom.clamp(0.4, 4.0)).clamp(0.05, 5.0);
+    let ox = rect.center().x - (min_x + world_w * 0.5 - pov_pan[0]) * scale;
+    let oy = rect.center().y - (min_y + world_h * 0.5 - pov_pan[1]) * scale;
     let to_s = |x: f32, y: f32| Pos2::new(ox + x * scale, oy + y * scale);
 
     let clipped = painter.with_clip_rect(rect.shrink(2.0));
@@ -2068,6 +2209,7 @@ fn render_embedded_scene_preview(
             );
         }
     }
+    scale
 }
 
 fn starter_table() -> DocBlock {
