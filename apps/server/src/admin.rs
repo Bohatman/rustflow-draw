@@ -338,7 +338,7 @@ pub async fn admin_page(State(state): State<Arc<AppState>>, headers: HeaderMap) 
                  <body style='font-family:system-ui,sans-serif;padding:32px;max-width:520px;margin:auto'>\
                  <h2>403 — Admin Access Required</h2>\
                  <p>Your account does not have administrator privileges for this server.</p>\
-                 <p><a href='/'>Return to Bohat Draw.io</a></p>\
+                 <p><a href='/'>Return to Bohat Draw</a></p>\
                  </body></html>",
             ),
         )

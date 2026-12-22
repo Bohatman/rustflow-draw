@@ -53,7 +53,7 @@ fn main() {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Bohat Draw.io — 100% Rust")
+            .with_title("Bohat Draw — 100% Rust")
             .with_inner_size([1360.0, 840.0])
             .with_min_inner_size([640.0, 480.0]),
         vsync: false,
@@ -62,7 +62,7 @@ fn main() {
     };
 
     if let Err(err) = eframe::run_native(
-        "Bohat Draw.io",
+        "Bohat Draw",
         options,
         Box::new(|cc| Ok(Box::new(BohatDrawApp::new(cc)))),
     ) {

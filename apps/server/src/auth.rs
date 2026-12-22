@@ -473,7 +473,7 @@ pub async fn google_login(
                 "<html><body style='font-family:sans-serif;padding:24px'>\
                  <h2>Google Sign-In Not Configured Yet</h2>\
                  <p>Set <code>GOOGLE_CLIENT_ID</code>, <code>GOOGLE_CLIENT_SECRET</code>, and <code>PUBLIC_BASE_URL</code> in <code>.env</code> and restart <code>bohat-drawio</code>.</p>\
-                 <p><a href='/'>Return to Bohat Draw.io (Guest Mode)</a></p>\
+                 <p><a href='/'>Return to Bohat Draw (Guest Mode)</a></p>\
                  </body></html>",
             ),
         )
@@ -577,7 +577,7 @@ pub async fn google_callback(
         let mut resp = (
             StatusCode::BAD_REQUEST,
             Html(format!(
-                "<html><body style='font-family:sans-serif;padding:24px'><h2>Google Sign-In Cancelled</h2><p>{safe_err}</p><p><a href='/'>Return to Bohat Draw.io</a></p></body></html>"
+                "<html><body style='font-family:sans-serif;padding:24px'><h2>Google Sign-In Cancelled</h2><p>{safe_err}</p><p><a href='/'>Return to Bohat Draw</a></p></body></html>"
             )),
         )
             .into_response();
@@ -614,7 +614,7 @@ pub async fn google_callback(
                 "<html><body style='font-family:sans-serif;padding:24px'>\
                  <h2>Sign-In Session Verification Failed</h2>\
                  <p>Your browser sign-in verification cookie was missing or mismatched. Please start Google Sign-In again.</p>\
-                 <p><a href='/'>Return to Bohat Draw.io</a></p>\
+                 <p><a href='/'>Return to Bohat Draw</a></p>\
                  </body></html>",
             ),
         )

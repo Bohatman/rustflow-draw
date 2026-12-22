@@ -300,7 +300,7 @@ impl InventoryState {
                             }
                             if let Some(tok) = valid_token {
                                 push_event(&events, InventoryEvent::NativeTokenReceived(tok));
-                                let html = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nConnection: close\r\n\r\n<html><body style='font-family:sans-serif;padding:28px'><h2>Signed in to Bohat Draw.io!</h2><p>You can close this tab and return to the desktop app.</p></body></html>";
+                                let html = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nConnection: close\r\n\r\n<html><body style='font-family:sans-serif;padding:28px'><h2>Signed in to Bohat Draw!</h2><p>You can close this tab and return to the desktop app.</p></body></html>";
                                 let _ = stream.write_all(html.as_bytes());
                                 ctx.request_repaint();
                                 break;

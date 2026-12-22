@@ -93,7 +93,7 @@ pub fn render_collab_and_duel_modals(app: &mut BohatDrawApp, ctx: &egui::Context
                     }
                     if ui
                         .button("Copy Embed")
-                        .on_hover_text("Copy responsive <iframe> embed code for Notion, Confluence, or blogs")
+                        .on_hover_text("Copy responsive <iframe> embed code for docs, wikis, or blogs")
                         .clicked()
                     {
                         let room = crate::platform::sanitize_room_id(app.collab_room_input.trim());
@@ -295,7 +295,7 @@ pub fn render_extra_modals(app: &mut BohatDrawApp, ctx: &egui::Context) {
 
     if app.show_welcome {
         let mut open = app.show_welcome;
-        egui::Window::new("Welcome to Bohat Draw.io (100% Rust)")
+        egui::Window::new("Welcome to Bohat Draw (100% Rust)")
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .open(&mut open)
             .resizable(false)
@@ -1263,7 +1263,7 @@ pub fn render_extra_modals(app: &mut BohatDrawApp, ctx: &egui::Context) {
     if app.show_guide_tour {
         let steps: [(&str, &str, &str); 6] = [
             (
-                "1. Welcome to Bohat Draw.io",
+                "1. Welcome to Bohat Draw",
                 "You start on a clean, blank canvas ready for architecture, cloud, or flowchart diagrams.\n\nUse the bottom tabs to add or switch between pages, or load a sample template anytime from File or Help.",
                 "Tip: Press Ctrl+K anytime to open the Command Palette.",
             ),
@@ -1299,7 +1299,7 @@ pub fn render_extra_modals(app: &mut BohatDrawApp, ctx: &egui::Context) {
         let mut open = app.show_guide_tour;
         let mut close_now = false;
         let tour_w = (ctx.screen_rect().width() - 28.0).clamp(276.0, 430.0);
-        egui::Window::new("Bohat Draw.io — Guided Tour")
+        egui::Window::new("Bohat Draw — Guided Tour")
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .collapsible(false)
             .resizable(false)

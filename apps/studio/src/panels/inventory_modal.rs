@@ -1397,7 +1397,7 @@ pub fn render_inventory_modals(app: &mut BohatDrawApp, ctx: &egui::Context) {
                     {
                         confirm_current = true;
                     }
-                    if ui.button("Reset Default (Bohat Draw.io)").clicked() {
+                    if ui.button("Reset Default (Bohat Draw)").clicked() {
                         reset_default = true;
                     }
                 });

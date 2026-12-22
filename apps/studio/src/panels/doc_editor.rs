@@ -1787,7 +1787,7 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
     if export_md {
         let md = doc_to_markdown(&doc, &diagram_pages);
         ui.ctx().copy_text(md);
-        app.set_status("Copied Confluence document as Markdown");
+        app.set_status("Copied document as Markdown");
     }
     if add_new_doc {
         let idx = app.bridge.document.pages().len() + 1;

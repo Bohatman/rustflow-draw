@@ -1689,7 +1689,7 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                                     if flat_row(
                                                         ui,
                                                         MobileMenuIcon::NewDoc,
-                                                        "+ Add Doc Page (Confluence)",
+                                                        "+ Add Doc Page",
                                                         false,
                                                         false,
                                                         Some(Color32::from_rgb(0, 82, 204)),
@@ -2187,7 +2187,7 @@ pub fn render_bottom_bar(app: &mut BohatDrawApp, ctx: &egui::Context) {
                     )
                 };
                 if add_doc_resp
-                    .on_hover_text("Add Confluence-style Document Page with live diagram links")
+                    .on_hover_text("Add Document Page with live diagram links")
                     .clicked()
                 {
                     let next_num = app.bridge.document.pages().len() + 1;
