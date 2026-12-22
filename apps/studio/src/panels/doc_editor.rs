@@ -1780,6 +1780,10 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         });
 
     if doc_changed {
+        let trimmed_title = doc.title.trim().to_string();
+        if !trimmed_title.is_empty() {
+            app.bridge.document.rename_page(active_pid, trimmed_title);
+        }
         app.bridge.document.active_page_mut().doc = doc.clone();
         app.mark_dirty();
         app.broadcast_scene_snapshot();

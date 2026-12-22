@@ -1669,21 +1669,105 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                                         .iter()
                                                         .map(|p| (p.id, p.name.clone(), p.kind))
                                                         .collect();
+                                                    let page_count = pages.len();
                                                     for (pid, pname, pkind) in pages {
                                                         let lbl = if pkind == rustflow_core::PageKind::Document {
                                                             format!("[Doc] {pname}")
                                                         } else {
-                                                            pname
+                                                            pname.clone()
                                                         };
                                                         let ic = if pkind == rustflow_core::PageKind::Document {
                                                             MobileMenuIcon::NewDoc
                                                         } else {
                                                             MobileMenuIcon::Pages
                                                         };
-                                                        if flat_row(ui, ic, &lbl, false, pid == active_id, None) {
-                                                            app.bridge.switch_page(pid);
-                                                            close_now = true;
-                                                        }
+                                                        let is_cur = pid == active_id;
+                                                        ui.horizontal(|ui| {
+                                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                                            let action_w = if page_count > 1 { 56.0 } else { 28.0 };
+                                                            let row_w = (ui.available_width() - action_w).max(120.0);
+                                                            let (rect, resp) = ui.allocate_exact_size(
+                                                                Vec2::new(row_w, 34.0),
+                                                                egui::Sense::click(),
+                                                            );
+                                                            let active_bg = if is_dark {
+                                                                Color32::from_rgb(38, 52, 78)
+                                                            } else {
+                                                                Color32::from_rgb(239, 246, 255)
+                                                            };
+                                                            if is_cur || resp.hovered() {
+                                                                ui.painter().rect_filled(
+                                                                    rect,
+                                                                    7.0,
+                                                                    if is_cur { active_bg } else { hover_bg },
+                                                                );
+                                                            }
+                                                            let icon_rect = egui::Rect::from_center_size(
+                                                                egui::pos2(rect.min.x + 18.0, rect.center().y),
+                                                                Vec2::splat(16.0),
+                                                            );
+                                                            draw_mobile_menu_icon(
+                                                                ui.painter(),
+                                                                icon_rect,
+                                                                ic,
+                                                                if is_cur { Color32::from_rgb(37, 99, 235) } else { icon_col },
+                                                            );
+                                                            ui.painter().text(
+                                                                egui::pos2(rect.min.x + 34.0, rect.center().y),
+                                                                Align2::LEFT_CENTER,
+                                                                &lbl,
+                                                                FontId::proportional(13.0),
+                                                                if is_cur { Color32::from_rgb(37, 99, 235) } else { text_col },
+                                                            );
+                                                            if resp.clicked() {
+                                                                app.bridge.switch_page(pid);
+                                                                close_now = true;
+                                                            }
+
+                                                            // Touch-friendly Rename (pencil) button
+                                                            let (er, eresp) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::click());
+                                                            if eresp.hovered() {
+                                                                ui.painter().rect_filled(er, 6.0, hover_bg);
+                                                            }
+                                                            let pr = er.shrink(6.0);
+                                                            let pp = |fx: f32, fy: f32| egui::pos2(pr.min.x + pr.width() * fx, pr.min.y + pr.height() * fy);
+                                                            let ps = Stroke::new(1.4_f32, icon_col);
+                                                            ui.painter().add(egui::Shape::line(
+                                                                vec![pp(0.14, 0.86), pp(0.22, 0.60), pp(0.70, 0.12), pp(0.88, 0.30), pp(0.40, 0.78), pp(0.14, 0.86)],
+                                                                ps,
+                                                            ));
+                                                            if eresp.on_hover_text("Rename page").clicked() {
+                                                                app.renaming_page = Some((pid, pname.clone()));
+                                                                close_now = true;
+                                                            }
+
+                                                            // Touch-friendly Delete (trash) button when > 1 page
+                                                            if page_count > 1 {
+                                                                let (dr, dresp) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::click());
+                                                                if dresp.hovered() {
+                                                                    ui.painter().rect_filled(dr, 6.0, hover_bg);
+                                                                }
+                                                                let tr = dr.shrink(6.0);
+                                                                let tp = |fx: f32, fy: f32| egui::pos2(tr.min.x + tr.width() * fx, tr.min.y + tr.height() * fy);
+                                                                let ts = Stroke::new(1.4_f32, Color32::from_rgb(220, 38, 38));
+                                                                ui.painter().line_segment([tp(0.14, 0.26), tp(0.86, 0.26)], ts);
+                                                                ui.painter().line_segment([tp(0.36, 0.12), tp(0.64, 0.12)], ts);
+                                                                ui.painter().rect_stroke(
+                                                                    egui::Rect::from_min_max(tp(0.22, 0.26), tp(0.78, 0.88)),
+                                                                    1.2,
+                                                                    ts,
+                                                                    egui::StrokeKind::Inside,
+                                                                );
+                                                                if dresp.on_hover_text("Delete page").clicked() {
+                                                                    app.bridge.sync_active_page_to_document();
+                                                                    if app.bridge.document.remove_page(pid) {
+                                                                        app.bridge.load_active_page_from_document();
+                                                                        app.mark_dirty();
+                                                                        app.broadcast_scene_snapshot();
+                                                                    }
+                                                                }
+                                                            }
+                                                        });
                                                     }
                                                     draw_divider(ui);
                                                     if flat_row(
@@ -2021,7 +2105,64 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
         });
 }
 
+fn render_rename_page_modal(app: &mut BohatDrawApp, ctx: &egui::Context) {
+    if let Some((rpid, mut draft_name)) = app.renaming_page.clone() {
+        let mut done = false;
+        let mut cancel = false;
+        egui::Window::new("Rename Page")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_min_width(240.0);
+                let ed = ui.add(
+                    egui::TextEdit::singleline(&mut draft_name)
+                        .desired_width(230.0)
+                        .hint_text("Page name..."),
+                );
+                if ed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    done = true;
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Save").strong().color(Color32::WHITE))
+                                .fill(Color32::from_rgb(37, 99, 235))
+                                .corner_radius(5.0),
+                        )
+                        .clicked()
+                    {
+                        done = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if done {
+            let clean = draft_name.trim();
+            if !clean.is_empty() {
+                app.bridge.document.rename_page(rpid, clean.to_string());
+                if let Some(page) = app.bridge.document.pages_mut().iter_mut().find(|p| p.id == rpid) {
+                    if page.kind == rustflow_core::PageKind::Document {
+                        page.doc.title = clean.to_string();
+                    }
+                }
+                app.mark_dirty();
+                app.broadcast_scene_snapshot();
+            }
+            app.renaming_page = None;
+        } else if cancel {
+            app.renaming_page = None;
+        } else {
+            app.renaming_page = Some((rpid, draft_name));
+        }
+    }
+}
+
 pub fn render_bottom_bar(app: &mut BohatDrawApp, ctx: &egui::Context) {
+    render_rename_page_modal(app, ctx);
     let screen_w = ctx.screen_rect().width();
     let is_phone = screen_w <= 640.0;
     if is_phone && app.bridge.document.pages().len() <= 1 {
@@ -2087,7 +2228,9 @@ pub fn render_bottom_bar(app: &mut BohatDrawApp, ctx: &egui::Context) {
                     } else {
                         ui.selectable_label(selected, &tab_label)
                     };
-                    if resp.clicked() && !selected {
+                    if resp.double_clicked() {
+                        app.renaming_page = Some((pid, pname.clone()));
+                    } else if resp.clicked() && !selected {
                         app.bridge.switch_page(pid);
                     }
                     let page_count = app.bridge.document.pages().len();
@@ -2123,40 +2266,6 @@ pub fn render_bottom_bar(app: &mut BohatDrawApp, ctx: &egui::Context) {
                             ui.close_menu();
                         }
                     });
-                }
-                if let Some((rpid, mut draft_name)) = app.renaming_page.clone() {
-                    let mut done = false;
-                    let mut cancel = false;
-                    egui::Window::new("Rename Page")
-                        .collapsible(false)
-                        .resizable(false)
-                        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-                        .show(ctx, |ui| {
-                            let ed = ui.text_edit_singleline(&mut draft_name);
-                            if ed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                                done = true;
-                            }
-                            ui.horizontal(|ui| {
-                                if ui.button("Save").clicked() {
-                                    done = true;
-                                }
-                                if ui.button("Cancel").clicked() {
-                                    cancel = true;
-                                }
-                            });
-                        });
-                    if done {
-                        let clean = draft_name.trim();
-                        if !clean.is_empty() {
-                            app.bridge.document.rename_page(rpid, clean.to_string());
-                            app.mark_dirty();
-                        }
-                        app.renaming_page = None;
-                    } else if cancel {
-                        app.renaming_page = None;
-                    } else {
-                        app.renaming_page = Some((rpid, draft_name));
-                    }
                 }
                 let add_resp = if is_phone {
                     ui.add_sized([28.0, 24.0], egui::Button::new(RichText::new("+").strong()))
