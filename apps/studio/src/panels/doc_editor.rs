@@ -844,16 +844,19 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                     .inner_margin(Margin::symmetric(12, 10))
                                                     .show(ui, |ui| {
                                                         ui.horizontal(|ui| {
-                                                            let badge = egui::Button::new(
-                                                                RichText::new(tone.label().to_uppercase())
-                                                                    .size(9.5)
-                                                                    .strong()
-                                                                    .color(Color32::WHITE),
-                                                            )
-                                                            .fill(accent)
-                                                            .corner_radius(4.0);
-                                                            if ui.add(badge).clicked() && !is_preview {
+                                                            ui.spacing_mut().item_spacing.x = 8.0;
+                                                            let (icon_rect, icon_resp) = ui.allocate_exact_size(
+                                                                Vec2::splat(22.0),
+                                                                if is_preview { egui::Sense::hover() } else { egui::Sense::click() },
+                                                            );
+                                                            paint_callout_tone_icon(ui.painter(), icon_rect, *tone, accent);
+                                                            if !is_preview
+                                                                && icon_resp
+                                                                    .on_hover_text(format!("{} — click to switch callout type", tone.label()))
+                                                                    .clicked()
+                                                            {
                                                                 *tone = tone.next();
+                                                                focused_idx = Some(idx);
                                                                 doc_changed = true;
                                                             }
                                                             if is_preview {
@@ -863,16 +866,20 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                         .strong()
                                                                         .color(cfg),
                                                                 );
-                                                            } else if ui
-                                                                .add(
+                                                            } else {
+                                                                let tresp = ui.add(
                                                                     egui::TextEdit::singleline(title)
+                                                                        .id_salt(("doc_callout_title", active_pid, idx))
                                                                         .frame(false)
                                                                         .desired_width(f32::INFINITY)
                                                                         .hint_text("Callout title"),
-                                                                )
-                                                                .changed()
-                                                            {
-                                                                doc_changed = true;
+                                                                );
+                                                                if tresp.gained_focus() || tresp.has_focus() {
+                                                                    focused_idx = Some(idx);
+                                                                }
+                                                                if tresp.changed() {
+                                                                    doc_changed = true;
+                                                                }
                                                             }
                                                         });
                                                         ui.add_space(4.0);
@@ -882,17 +889,21 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                     .size(13.0)
                                                                     .color(cfg),
                                                             );
-                                                        } else if ui
-                                                            .add(
+                                                        } else {
+                                                            let bresp = ui.add(
                                                                 egui::TextEdit::multiline(text)
+                                                                    .id_salt(("doc_callout_body", active_pid, idx))
                                                                     .frame(false)
                                                                     .desired_rows(2)
                                                                     .desired_width(f32::INFINITY)
                                                                     .hint_text("Callout details..."),
-                                                            )
-                                                            .changed()
-                                                        {
-                                                            doc_changed = true;
+                                                            );
+                                                            if bresp.gained_focus() || bresp.has_focus() {
+                                                                focused_idx = Some(idx);
+                                                            }
+                                                            if bresp.changed() {
+                                                                doc_changed = true;
+                                                            }
                                                         }
                                                     });
                                             }
@@ -2002,25 +2013,92 @@ fn doc_icon_btn(
             painter.line_segment([p(0.18, 0.50), p(0.82, 0.50)], s);
         }
         DocToolIcon::AddRow => {
-            painter.rect_stroke(EguiRect::from_min_max(p(0.10, 0.14), p(0.90, 0.48)), 1.5, s, egui::StrokeKind::Inside);
-            painter.line_segment([p(0.50, 0.58), p(0.50, 0.90)], s);
-            painter.line_segment([p(0.34, 0.74), p(0.66, 0.74)], s);
+            let cell_stroke = Stroke::new(1.2_f32, fg);
+            painter.rect_stroke(EguiRect::from_min_max(p(0.06, 0.10), p(0.94, 0.48)), 0.8, cell_stroke, egui::StrokeKind::Inside);
+            painter.line_segment([p(0.36, 0.10), p(0.36, 0.48)], cell_stroke);
+            painter.line_segment([p(0.64, 0.10), p(0.64, 0.48)], cell_stroke);
+            painter.line_segment([p(0.50, 0.60), p(0.50, 0.94)], Stroke::new(1.6_f32, fg));
+            painter.line_segment([p(0.33, 0.77), p(0.67, 0.77)], Stroke::new(1.6_f32, fg));
         }
         DocToolIcon::AddCol => {
-            painter.rect_stroke(EguiRect::from_min_max(p(0.10, 0.14), p(0.46, 0.86)), 1.5, s, egui::StrokeKind::Inside);
-            painter.line_segment([p(0.72, 0.34), p(0.72, 0.66)], s);
-            painter.line_segment([p(0.56, 0.50), p(0.88, 0.50)], s);
+            let cell_stroke = Stroke::new(1.2_f32, fg);
+            painter.rect_stroke(EguiRect::from_min_max(p(0.08, 0.06), p(0.46, 0.94)), 0.8, cell_stroke, egui::StrokeKind::Inside);
+            painter.line_segment([p(0.08, 0.36), p(0.46, 0.36)], cell_stroke);
+            painter.line_segment([p(0.08, 0.64), p(0.46, 0.64)], cell_stroke);
+            painter.line_segment([p(0.76, 0.33), p(0.76, 0.67)], Stroke::new(1.6_f32, fg));
+            painter.line_segment([p(0.59, 0.50), p(0.93, 0.50)], Stroke::new(1.6_f32, fg));
         }
         DocToolIcon::DelRow => {
-            painter.rect_stroke(EguiRect::from_min_max(p(0.10, 0.14), p(0.90, 0.48)), 1.5, s, egui::StrokeKind::Inside);
-            painter.line_segment([p(0.32, 0.74), p(0.68, 0.74)], Stroke::new(1.8_f32, fg));
+            let cell_stroke = Stroke::new(1.2_f32, fg);
+            painter.rect_stroke(EguiRect::from_min_max(p(0.06, 0.10), p(0.94, 0.48)), 0.8, cell_stroke, egui::StrokeKind::Inside);
+            painter.line_segment([p(0.36, 0.10), p(0.36, 0.48)], cell_stroke);
+            painter.line_segment([p(0.64, 0.10), p(0.64, 0.48)], cell_stroke);
+            painter.line_segment([p(0.32, 0.77), p(0.68, 0.77)], Stroke::new(1.8_f32, fg));
         }
         DocToolIcon::DelCol => {
-            painter.rect_stroke(EguiRect::from_min_max(p(0.10, 0.14), p(0.46, 0.86)), 1.5, s, egui::StrokeKind::Inside);
-            painter.line_segment([p(0.56, 0.50), p(0.88, 0.50)], Stroke::new(1.8_f32, fg));
+            let cell_stroke = Stroke::new(1.2_f32, fg);
+            painter.rect_stroke(EguiRect::from_min_max(p(0.08, 0.06), p(0.46, 0.94)), 0.8, cell_stroke, egui::StrokeKind::Inside);
+            painter.line_segment([p(0.08, 0.36), p(0.46, 0.36)], cell_stroke);
+            painter.line_segment([p(0.08, 0.64), p(0.46, 0.64)], cell_stroke);
+            painter.line_segment([p(0.58, 0.50), p(0.92, 0.50)], Stroke::new(1.8_f32, fg));
         }
     }
     resp.on_hover_text(tooltip).clicked()
+}
+
+/// Paints a crisp vector tone icon for Confluence-style Callout / Note blocks.
+fn paint_callout_tone_icon(
+    painter: &egui::Painter,
+    rect: EguiRect,
+    tone: DocCalloutKind,
+    accent: Color32,
+) {
+    let c = rect.center();
+    let rad = (rect.width().min(rect.height()) * 0.48).max(8.0);
+    let fg = Color32::WHITE;
+    match tone {
+        DocCalloutKind::Info => {
+            painter.circle_filled(c, rad, accent);
+            painter.circle_filled(Pos2::new(c.x, c.y - rad * 0.36), 1.35, fg);
+            painter.line_segment(
+                [Pos2::new(c.x, c.y - rad * 0.05), Pos2::new(c.x, c.y + rad * 0.44)],
+                Stroke::new(1.8_f32, fg),
+            );
+        }
+        DocCalloutKind::Note => {
+            painter.rect_filled(rect.shrink(1.0), 5.0, accent);
+            let r = rect.shrink(5.5);
+            let w = r.width();
+            let h = r.height();
+            let p = |fx: f32, fy: f32| Pos2::new(r.min.x + w * fx, r.min.y + h * fy);
+            let s = Stroke::new(1.4_f32, fg);
+            painter.line_segment([p(0.10, 0.22), p(0.90, 0.22)], s);
+            painter.line_segment([p(0.10, 0.52), p(0.90, 0.52)], s);
+            painter.line_segment([p(0.10, 0.82), p(0.62, 0.82)], s);
+        }
+        DocCalloutKind::Warning => {
+            let tri = vec![
+                Pos2::new(c.x, c.y - rad * 0.95),
+                Pos2::new(c.x + rad * 0.98, c.y + rad * 0.82),
+                Pos2::new(c.x - rad * 0.98, c.y + rad * 0.82),
+            ];
+            painter.add(egui::Shape::convex_polygon(tri, accent, Stroke::NONE));
+            painter.line_segment(
+                [Pos2::new(c.x, c.y - rad * 0.32), Pos2::new(c.x, c.y + rad * 0.18)],
+                Stroke::new(1.8_f32, fg),
+            );
+            painter.circle_filled(Pos2::new(c.x, c.y + rad * 0.48), 1.25, fg);
+        }
+        DocCalloutKind::Success => {
+            painter.circle_filled(c, rad, accent);
+            let pts = vec![
+                Pos2::new(c.x - rad * 0.42, c.y + rad * 0.02),
+                Pos2::new(c.x - rad * 0.10, c.y + rad * 0.36),
+                Pos2::new(c.x + rad * 0.44, c.y - rad * 0.30),
+            ];
+            painter.add(egui::Shape::line(pts, Stroke::new(1.9_f32, fg)));
+        }
+    }
 }
 
 /// Token-based syntax highlighter returning an `egui::text::LayoutJob` for code blocks.
