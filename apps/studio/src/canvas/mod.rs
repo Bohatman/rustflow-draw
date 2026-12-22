@@ -641,20 +641,43 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
     }
 
     if let Some(edit_id) = app.editing_node {
-        if let Some((bounds, supports_body, title_pos, font_size, text_col)) = app
+        if let Some((bounds, shape, supports_body, title_pos, font_size, text_col)) = app
             .bridge
             .scene
             .get_node(edit_id)
             .map(|n| {
                 let srect = rect_to_screen(canvas_rect, app, n.bounds);
+                let zoom = app.bridge.viewport.zoom;
                 let (tpos, fsz) = if is_3d {
                     render3d::node_title_screen_pos_3d(canvas_rect, app, n)
-                        .unwrap_or_else(|| node_title_screen_pos(srect, n, app.bridge.viewport.zoom))
+                        .unwrap_or_else(|| node_title_screen_pos(srect, n, zoom))
+                } else if matches!(n.shape, ShapeKind::Section) {
+                    let header_h = (24.0 * zoom).clamp(4.0, 96.0);
+                    let fsz = (n.text_style.font_size.max(10.0) * zoom).clamp(2.5, 96.0);
+                    (
+                        Pos2::new(srect.min.x + (10.0 * zoom).clamp(2.0, 24.0), srect.min.y + header_h * 0.5),
+                        fsz,
+                    )
+                } else if matches!(n.shape, ShapeKind::FolderTree) {
+                    let header_h = (24.0 * zoom).clamp(4.0, 96.0);
+                    let fsz = (12.0 * zoom).clamp(2.5, 96.0);
+                    (
+                        Pos2::new(srect.min.x + (8.0 * zoom).clamp(2.0, 20.0), srect.min.y + header_h * 0.5),
+                        fsz,
+                    )
+                } else if matches!(n.shape, ShapeKind::SketchPad) {
+                    let hdr_h = (26.0 * zoom).clamp(10.0, 42.0);
+                    let fsz = (11.5 * zoom).clamp(3.0, 42.0);
+                    (
+                        Pos2::new(srect.min.x + (10.0 * zoom).clamp(3.0, 18.0), srect.min.y + hdr_h * 0.5),
+                        fsz,
+                    )
                 } else {
-                    node_title_screen_pos(srect, n, app.bridge.viewport.zoom)
+                    node_title_screen_pos(srect, n, zoom)
                 };
                 (
                     n.bounds,
+                    n.shape.clone(),
                     node_supports_body(&n.shape),
                     tpos,
                     fsz,
@@ -740,9 +763,22 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                     });
             } else {
                 // Direct in-place frameless title editing right on top of the symbol text
-                let editor_w = (srect.width() + 36.0).clamp(110.0, 320.0);
+                let left_aligned_header = !is_3d
+                    && matches!(
+                        shape,
+                        ShapeKind::Section | ShapeKind::FolderTree | ShapeKind::SketchPad
+                    );
+                let editor_w = if left_aligned_header {
+                    (srect.width() - 20.0).clamp(110.0, 420.0)
+                } else {
+                    (srect.width() + 36.0).clamp(110.0, 320.0)
+                };
                 let line_h = (font_size * 1.45).max(18.0);
-                let px = title_pos.x - editor_w * 0.5;
+                let px = if left_aligned_header {
+                    title_pos.x
+                } else {
+                    title_pos.x - editor_w * 0.5
+                };
                 let py = title_pos.y - line_h * 0.5;
                 egui::Area::new(egui::Id::new("inline_node_editor_direct"))
                     .order(egui::Order::Foreground)
@@ -761,18 +797,24 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                 egui::TextEdit::singleline(&mut node.title)
                                     .frame(false)
                                     .margin(egui::Margin::ZERO)
-                                    .horizontal_align(egui::Align::Center)
+                                    .horizontal_align(if left_aligned_header {
+                                        egui::Align::LEFT
+                                    } else {
+                                        egui::Align::Center
+                                    })
                                     .font(egui::FontId::proportional(font_size))
                                     .text_color(text_col),
                             );
                             // Subtle underline directly beneath the edited text (no floating box)
                             let ul_y = resp.rect.max.y + 1.0;
-                            let ul_half = (resp.rect.width() * 0.38).clamp(24.0, 90.0);
+                            let (ul_x0, ul_x1) = if left_aligned_header {
+                                (resp.rect.min.x, (resp.rect.min.x + 140.0).min(resp.rect.max.x))
+                            } else {
+                                let ul_half = (resp.rect.width() * 0.38).clamp(24.0, 90.0);
+                                (resp.rect.center().x - ul_half, resp.rect.center().x + ul_half)
+                            };
                             ui.painter().line_segment(
-                                [
-                                    Pos2::new(resp.rect.center().x - ul_half, ul_y),
-                                    Pos2::new(resp.rect.center().x + ul_half, ul_y),
-                                ],
+                                [Pos2::new(ul_x0, ul_y), Pos2::new(ul_x1, ul_y)],
                                 Stroke::new(
                                     1.2_f32,
                                     Color32::from_rgba_unmultiplied(59, 130, 246, 175),

@@ -952,7 +952,8 @@ pub(super) fn draw_node(
             );
             draw_rect_border(painter, srect, corner, stroke, node.style.border_style, dash_offset);
             let title_sz = (node.text_style.font_size.max(10.0) * zoom).clamp(2.5, 96.0);
-            if title_sz >= 3.0 {
+            let editing_this = app.editing_node == Some(node.id) && !app.editing_focus_body;
+            if title_sz >= 3.0 && !editing_this {
                 painter.text(
                     Pos2::new(srect.min.x + (10.0 * zoom).clamp(2.0, 24.0), srect.min.y + header_h * 0.5),
                     Align2::LEFT_CENTER,
@@ -970,7 +971,8 @@ pub(super) fn draw_node(
             painter.rect_filled(header_rect, CornerRadius::same(4), Color32::from_rgb(218, 224, 236));
             draw_rect_border(painter, srect, corner, stroke, node.style.border_style, dash_offset);
             let title_sz = (12.0 * zoom).clamp(2.5, 96.0);
-            if title_sz >= 3.0 {
+            let editing_this = app.editing_node == Some(node.id) && !app.editing_focus_body;
+            if title_sz >= 3.0 && !editing_this {
                 painter.text(
                     Pos2::new(srect.min.x + (8.0 * zoom).clamp(2.0, 20.0), srect.min.y + header_h * 0.5),
                     Align2::LEFT_CENTER,
