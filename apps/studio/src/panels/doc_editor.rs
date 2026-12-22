@@ -126,33 +126,35 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
 
-                    // Edit / Preview toggle
-                    let mode_btn = egui::Button::new(
-                        RichText::new(if is_preview { "Edit Page" } else { "Publish View" })
-                            .size(11.5)
-                            .strong()
-                            .color(Color32::WHITE),
-                    )
-                    .fill(brand_blue)
-                    .corner_radius(5.0);
-                    if ui.add(mode_btn).clicked() {
+                    // Edit / Publish View vector icon button
+                    if doc_icon_btn(
+                        ui,
+                        if is_preview { DocToolIcon::Edit } else { DocToolIcon::Eye },
+                        if is_preview { "Edit Page" } else { "Publish View" },
+                        true,
+                        brand_blue,
+                        Color32::WHITE,
+                    ) {
                         is_preview = !is_preview;
                         ui.data_mut(|d| d.insert_temp::<bool>(preview_id, is_preview));
                     }
 
-                    // Export Markdown
-                    if ui
-                        .button(RichText::new("Copy MD").size(11.5))
-                        .on_hover_text("Copy Confluence document as Markdown")
-                        .clicked()
-                    {
+                    // Copy Markdown vector icon button
+                    if doc_icon_btn(
+                        ui,
+                        DocToolIcon::Copy,
+                        "Copy Document as Markdown",
+                        false,
+                        Color32::TRANSPARENT,
+                        text_muted,
+                    ) {
                         export_md = true;
                     }
 
                     // 1-Click Insert Diagram Reference dropdown
                     if !is_preview {
                         ui.menu_button(
-                            RichText::new("+ Link Diagram")
+                            RichText::new("+ Diagram")
                                 .size(11.5)
                                 .strong()
                                 .color(Color32::from_rgb(15, 118, 110)),
@@ -483,37 +485,26 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                 .show(ui, |ui| {
                                                     ui.horizontal_wrapped(|ui| {
                                                         ui.spacing_mut().item_spacing = Vec2::new(3.0, 2.0);
-                                                        let fmt_btn = |ui: &mut egui::Ui, lbl: &str, active: bool| -> bool {
-                                                            ui.add(
-                                                                egui::Button::new(
-                                                                    RichText::new(lbl)
-                                                                        .size(11.0)
-                                                                        .strong()
-                                                                        .color(if active {
-                                                                            Color32::from_rgb(96, 165, 250)
-                                                                        } else {
-                                                                            Color32::from_rgb(241, 245, 249)
-                                                                        }),
-                                                                )
-                                                                .fill(if active {
-                                                                    Color32::from_rgb(39, 39, 42)
-                                                                } else {
-                                                                    Color32::TRANSPARENT
-                                                                })
-                                                                .corner_radius(4.0),
+                                                        let fmt_icon = |ui: &mut egui::Ui, ic: DocToolIcon, tip: &str, active: bool| -> bool {
+                                                            doc_icon_btn(
+                                                                ui,
+                                                                ic,
+                                                                tip,
+                                                                active,
+                                                                if active { Color32::from_rgb(39, 39, 42) } else { Color32::TRANSPARENT },
+                                                                if active { Color32::from_rgb(96, 165, 250) } else { Color32::from_rgb(241, 245, 249) },
                                                             )
-                                                            .clicked()
                                                         };
-                                                        if fmt_btn(ui, "T", cur_is_p) && !cur_is_p {
+                                                        if fmt_icon(ui, DocToolIcon::Text, "Paragraph", cur_is_p) && !cur_is_p {
                                                             convert_block = Some((idx, DocBlock::Paragraph { text: cur_text.clone() }));
                                                         }
-                                                        if fmt_btn(ui, "H1", cur_is_h1) && !cur_is_h1 {
+                                                        if fmt_icon(ui, DocToolIcon::H1, "Heading 1", cur_is_h1) && !cur_is_h1 {
                                                             convert_block = Some((idx, DocBlock::Heading { level: 1, text: cur_text.clone() }));
                                                         }
-                                                        if fmt_btn(ui, "H2", cur_is_h2) && !cur_is_h2 {
+                                                        if fmt_icon(ui, DocToolIcon::H2, "Heading 2", cur_is_h2) && !cur_is_h2 {
                                                             convert_block = Some((idx, DocBlock::Heading { level: 2, text: cur_text.clone() }));
                                                         }
-                                                        if fmt_btn(ui, "Quote", cur_is_call) && !cur_is_call {
+                                                        if fmt_icon(ui, DocToolIcon::Callout, "Callout / Quote", cur_is_call) && !cur_is_call {
                                                             convert_block = Some((
                                                                 idx,
                                                                 DocBlock::Callout {
@@ -523,7 +514,7 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                 },
                                                             ));
                                                         }
-                                                        if fmt_btn(ui, "List", cur_is_list) && !cur_is_list {
+                                                        if fmt_icon(ui, DocToolIcon::Checklist, "Checklist", cur_is_list) && !cur_is_list {
                                                             convert_block = Some((
                                                                 idx,
                                                                 DocBlock::Checklist {
@@ -531,7 +522,7 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                 },
                                                             ));
                                                         }
-                                                        if fmt_btn(ui, "Code", cur_is_code) && !cur_is_code {
+                                                        if fmt_icon(ui, DocToolIcon::Code, "Code Block", cur_is_code) && !cur_is_code {
                                                             convert_block = Some((
                                                                 idx,
                                                                 DocBlock::Code {
@@ -540,25 +531,26 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                 },
                                                             ));
                                                         }
+                                                        let cur_is_tbl = matches!(doc.blocks[idx], DocBlock::Table { .. });
+                                                        if fmt_icon(ui, DocToolIcon::Table, "Table", cur_is_tbl) && !cur_is_tbl {
+                                                            convert_block = Some((idx, starter_table()));
+                                                        }
                                                         ui.separator();
-                                                        if idx > 0 && fmt_btn(ui, "^", false) {
+                                                        if idx > 0 && fmt_icon(ui, DocToolIcon::ArrowUp, "Move Up", false) {
                                                             move_up = Some(idx);
                                                         }
-                                                        if idx + 1 < block_count && fmt_btn(ui, "v", false) {
+                                                        if idx + 1 < block_count && fmt_icon(ui, DocToolIcon::ArrowDown, "Move Down", false) {
                                                             move_down = Some(idx);
                                                         }
                                                         if block_count > 1
-                                                            && ui
-                                                                .add(
-                                                                    egui::Button::new(
-                                                                        RichText::new("x")
-                                                                            .size(11.0)
-                                                                            .strong()
-                                                                            .color(Color32::from_rgb(248, 113, 113)),
-                                                                    )
-                                                                    .fill(Color32::TRANSPARENT),
-                                                                )
-                                                                .clicked()
+                                                            && doc_icon_btn(
+                                                                ui,
+                                                                DocToolIcon::Trash,
+                                                                "Delete Block",
+                                                                false,
+                                                                Color32::TRANSPARENT,
+                                                                Color32::from_rgb(248, 113, 113),
+                                                            )
                                                         {
                                                             delete_idx = Some(idx);
                                                         }
@@ -697,6 +689,8 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                         code: String::new(),
                                                                     },
                                                                 ));
+                                                            } else if text.trim() == "|table" {
+                                                                convert_block = Some((idx, starter_table()));
                                                             } else if text.trim() == "---" {
                                                                 convert_block = Some((idx, DocBlock::Divider));
                                                                 insert_after = Some((idx, DocBlock::Paragraph { text: String::new() }));
@@ -725,47 +719,45 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                 ui.horizontal_wrapped(|ui| {
                                                                     ui.spacing_mut().item_spacing = Vec2::new(5.0, 4.0);
                                                                     let mut picked: Option<(DocBlock, bool)> = None;
-                                                                    if ui.small_button("H1").clicked() {
+                                                                    if doc_icon_btn(ui, DocToolIcon::H1, "Heading 1", false, Color32::TRANSPARENT, text_primary) {
                                                                         picked = Some((DocBlock::Heading { level: 1, text: String::new() }, false));
                                                                     }
-                                                                    if ui.small_button("H2").clicked() {
+                                                                    if doc_icon_btn(ui, DocToolIcon::H2, "Heading 2", false, Color32::TRANSPARENT, text_primary) {
                                                                         picked = Some((DocBlock::Heading { level: 2, text: String::new() }, false));
                                                                     }
-                                                                    if ui.small_button("Callout").clicked() {
+                                                                    if doc_icon_btn(ui, DocToolIcon::Callout, "Callout / Quote", false, Color32::TRANSPARENT, text_primary) {
                                                                         picked = Some((DocBlock::Callout {
                                                                             tone: DocCalloutKind::Info,
                                                                             title: "Note".to_string(),
                                                                             text: String::new(),
                                                                         }, false));
                                                                     }
-                                                                    if ui.small_button("Checklist").clicked() {
+                                                                    if doc_icon_btn(ui, DocToolIcon::Checklist, "Checklist", false, Color32::TRANSPARENT, text_primary) {
                                                                         picked = Some((DocBlock::Checklist {
                                                                             items: vec![(false, String::new())],
                                                                         }, false));
                                                                     }
-                                                                    if ui.small_button("Code").clicked() {
+                                                                    if doc_icon_btn(ui, DocToolIcon::Code, "Code Block", false, Color32::TRANSPARENT, text_primary) {
                                                                         picked = Some((DocBlock::Code {
                                                                             language: "yaml".to_string(),
                                                                             code: String::new(),
                                                                         }, false));
                                                                     }
-                                                                    if ui.small_button("Divider").clicked() {
+                                                                    if doc_icon_btn(ui, DocToolIcon::Table, "Table", false, Color32::TRANSPARENT, text_primary) {
+                                                                        picked = Some((starter_table(), false));
+                                                                    }
+                                                                    if doc_icon_btn(ui, DocToolIcon::Divider, "Divider", false, Color32::TRANSPARENT, text_primary) {
                                                                         picked = Some((DocBlock::Divider, true));
                                                                     }
                                                                     if let Some((first_did, first_name, _, _)) = diagram_pages.first() {
-                                                                        if ui
-                                                                            .add(
-                                                                                egui::Button::new(
-                                                                                    RichText::new("Live Diagram")
-                                                                                        .size(11.0)
-                                                                                        .strong()
-                                                                                        .color(Color32::WHITE),
-                                                                                )
-                                                                                .fill(Color32::from_rgb(15, 118, 110))
-                                                                                .corner_radius(5.0),
-                                                                            )
-                                                                            .clicked()
-                                                                        {
+                                                                        if doc_icon_btn(
+                                                                            ui,
+                                                                            DocToolIcon::Diagram,
+                                                                            "Embed Live Diagram",
+                                                                            true,
+                                                                            Color32::from_rgb(15, 118, 110),
+                                                                            Color32::WHITE,
+                                                                        ) {
                                                                             picked = Some((DocBlock::DiagramRef {
                                                                                 page_id: *first_did,
                                                                                 caption: format!("Live reference: {first_name}"),
@@ -899,56 +891,235 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                 }
                                             }
                                             DocBlock::Code { language, code } => {
-                                                let code_bg = if is_dark {
-                                                    Color32::from_rgb(15, 23, 42)
+                                                let code_bg = Color32::from_rgb(15, 23, 42);
+                                                let code_hdr = Color32::from_rgb(30, 41, 59);
+                                                let code_bd = Color32::from_rgb(51, 65, 85);
+                                                egui::Frame::new()
+                                                    .fill(code_bg)
+                                                    .stroke(Stroke::new(1.0_f32, code_bd))
+                                                    .corner_radius(8.0)
+                                                    .inner_margin(Margin::same(0))
+                                                    .show(ui, |ui| {
+                                                        // Dark terminal header strip with language picker + Copy icon
+                                                        egui::Frame::new()
+                                                            .fill(code_hdr)
+                                                            .corner_radius(CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 })
+                                                            .inner_margin(Margin::symmetric(10, 5))
+                                                            .show(ui, |ui| {
+                                                                ui.horizontal(|ui| {
+                                                                    // Subtle macOS-style dots
+                                                                    for col in [
+                                                                        Color32::from_rgb(248, 113, 113),
+                                                                        Color32::from_rgb(251, 191, 36),
+                                                                        Color32::from_rgb(52, 211, 153),
+                                                                    ] {
+                                                                        let (dr, _) = ui.allocate_exact_size(Vec2::splat(9.0), egui::Sense::hover());
+                                                                        ui.painter().circle_filled(dr.center(), 3.8, col);
+                                                                    }
+                                                                    ui.add_space(4.0);
+                                                                    if is_preview {
+                                                                        ui.label(
+                                                                            RichText::new(language.to_uppercase())
+                                                                                .monospace()
+                                                                                .size(10.5)
+                                                                                .strong()
+                                                                                .color(Color32::from_rgb(148, 163, 184)),
+                                                                        );
+                                                                    } else {
+                                                                        egui::ComboBox::from_id_salt(("doc_code_lang", active_pid, idx))
+                                                                            .selected_text(
+                                                                                RichText::new(language.as_str())
+                                                                                    .monospace()
+                                                                                    .size(11.0)
+                                                                                    .color(Color32::from_rgb(226, 232, 240)),
+                                                                            )
+                                                                            .width(86.0)
+                                                                            .show_ui(ui, |ui| {
+                                                                                for lang in ["yaml", "json", "rust", "sql", "typescript", "python", "bash", "hcl"] {
+                                                                                    if ui.selectable_value(language, lang.to_string(), lang).changed() {
+                                                                                        doc_changed = true;
+                                                                                    }
+                                                                                }
+                                                                            });
+                                                                    }
+                                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                                        if doc_icon_btn(
+                                                                            ui,
+                                                                            DocToolIcon::Copy,
+                                                                            "Copy code",
+                                                                            false,
+                                                                            Color32::TRANSPARENT,
+                                                                            Color32::from_rgb(148, 163, 184),
+                                                                        ) {
+                                                                            ui.ctx().copy_text(code.clone());
+                                                                        }
+                                                                    });
+                                                                });
+                                                            });
+
+                                                        // Syntax-highlighted code body
+                                                        egui::Frame::new()
+                                                            .fill(code_bg)
+                                                            .inner_margin(Margin::symmetric(12, 10))
+                                                            .show(ui, |ui| {
+                                                                let lang_clone = language.clone();
+                                                                if is_preview {
+                                                                    let job = highlight_code_layout_job(code, &lang_clone, ui.available_width().max(180.0));
+                                                                    ui.label(job);
+                                                                } else {
+                                                                    let mut layouter = |ui: &egui::Ui, buf: &str, wrap_width: f32| {
+                                                                        let job = highlight_code_layout_job(buf, &lang_clone, wrap_width);
+                                                                        ui.fonts(|f| f.layout_job(job))
+                                                                    };
+                                                                    let resp = ui.add(
+                                                                        egui::TextEdit::multiline(code)
+                                                                            .id_salt(("doc_blk_code", active_pid, idx))
+                                                                            .frame(false)
+                                                                            .desired_rows(4)
+                                                                            .desired_width(f32::INFINITY)
+                                                                            .layouter(&mut layouter),
+                                                                    );
+                                                                    if resp.gained_focus() || resp.has_focus() {
+                                                                        focused_idx = Some(idx);
+                                                                    }
+                                                                    if resp.changed() {
+                                                                        doc_changed = true;
+                                                                    }
+                                                                }
+                                                            });
+                                                    });
+                                            }
+                                            DocBlock::Table { headers, rows } => {
+                                                if headers.is_empty() {
+                                                    *headers = vec!["Column 1".into(), "Column 2".into()];
+                                                }
+                                                let col_count = headers.len().max(1);
+                                                let hdr_bg = if is_dark {
+                                                    Color32::from_rgb(36, 43, 58)
                                                 } else {
                                                     Color32::from_rgb(241, 245, 249)
                                                 };
+                                                let cell_bg = if is_dark {
+                                                    Color32::from_rgb(24, 29, 40)
+                                                } else {
+                                                    Color32::WHITE
+                                                };
                                                 egui::Frame::new()
-                                                    .fill(code_bg)
+                                                    .fill(cell_bg)
                                                     .stroke(Stroke::new(1.0_f32, border))
                                                     .corner_radius(6.0)
-                                                    .inner_margin(Margin::same(10))
+                                                    .inner_margin(Margin::same(6))
                                                     .show(ui, |ui| {
-                                                        ui.horizontal(|ui| {
-                                                            if is_preview {
-                                                                ui.label(
-                                                                    RichText::new(language.to_uppercase())
-                                                                        .monospace()
-                                                                        .size(10.0)
-                                                                        .color(text_muted),
-                                                                );
-                                                            } else {
-                                                                ui.label(RichText::new("Lang:").size(10.5).color(text_muted));
-                                                                if ui
-                                                                    .add(
-                                                                        egui::TextEdit::singleline(language)
-                                                                            .desired_width(72.0),
-                                                                    )
-                                                                    .changed()
-                                                                {
+                                                        if !is_preview {
+                                                            ui.horizontal(|ui| {
+                                                                ui.spacing_mut().item_spacing.x = 4.0;
+                                                                if ui.small_button("+ Row").clicked() {
+                                                                    rows.push(vec![String::new(); col_count]);
                                                                     doc_changed = true;
                                                                 }
-                                                            }
-                                                        });
-                                                        if is_preview {
-                                                            ui.label(
-                                                                RichText::new(code.as_str())
-                                                                    .monospace()
-                                                                    .size(12.0)
-                                                                    .color(text_primary),
-                                                            );
-                                                        } else if ui
-                                                            .add(
-                                                                egui::TextEdit::multiline(code)
-                                                                    .code_editor()
-                                                                    .desired_rows(4)
-                                                                    .desired_width(f32::INFINITY),
-                                                            )
-                                                            .changed()
-                                                        {
-                                                            doc_changed = true;
+                                                                if ui.small_button("+ Col").clicked() && headers.len() < 8 {
+                                                                    let n = headers.len() + 1;
+                                                                    headers.push(format!("Col {n}"));
+                                                                    for r in rows.iter_mut() {
+                                                                        r.push(String::new());
+                                                                    }
+                                                                    doc_changed = true;
+                                                                }
+                                                                if rows.len() > 1 && ui.small_button("- Row").clicked() {
+                                                                    rows.pop();
+                                                                    doc_changed = true;
+                                                                }
+                                                                if headers.len() > 1 && ui.small_button("- Col").clicked() {
+                                                                    headers.pop();
+                                                                    for r in rows.iter_mut() {
+                                                                        r.pop();
+                                                                    }
+                                                                    doc_changed = true;
+                                                                }
+                                                            });
+                                                            ui.add_space(4.0);
                                                         }
+                                                        let avail = ui.available_width().max(200.0);
+                                                        let col_w = ((avail - 12.0) / col_count as f32).clamp(90.0, 240.0);
+                                                        egui::ScrollArea::horizontal()
+                                                            .id_salt(("doc_tbl_scroll", active_pid, idx))
+                                                            .show(ui, |ui| {
+                                                                egui::Grid::new(("doc_tbl_grid", active_pid, idx))
+                                                                    .striped(true)
+                                                                    .spacing(Vec2::new(1.0, 1.0))
+                                                                    .show(ui, |ui| {
+                                                                        for (ci, h) in headers.iter_mut().enumerate() {
+                                                                            egui::Frame::new()
+                                                                                .fill(hdr_bg)
+                                                                                .stroke(Stroke::new(0.6_f32, border))
+                                                                                .inner_margin(Margin::symmetric(6, 5))
+                                                                                .show(ui, |ui| {
+                                                                                    ui.set_min_width(col_w);
+                                                                                    if is_preview {
+                                                                                        ui.label(
+                                                                                            RichText::new(h.as_str())
+                                                                                                .size(12.0)
+                                                                                                .strong()
+                                                                                                .color(text_primary),
+                                                                                        );
+                                                                                    } else {
+                                                                                        let resp = ui.add(
+                                                                                            egui::TextEdit::singleline(h)
+                                                                                                .id_salt(("doc_th", active_pid, idx, ci))
+                                                                                                .frame(false)
+                                                                                                .font(FontId::proportional(12.0))
+                                                                                                .desired_width(col_w - 8.0)
+                                                                                                .hint_text("Header"),
+                                                                                        );
+                                                                                        if resp.gained_focus() || resp.has_focus() {
+                                                                                            focused_idx = Some(idx);
+                                                                                        }
+                                                                                        if resp.changed() {
+                                                                                            doc_changed = true;
+                                                                                        }
+                                                                                    }
+                                                                                });
+                                                                        }
+                                                                        ui.end_row();
+                                                                        for (ri, row) in rows.iter_mut().enumerate() {
+                                                                            if row.len() < col_count {
+                                                                                row.resize(col_count, String::new());
+                                                                            }
+                                                                            for (ci, cell) in row.iter_mut().take(col_count).enumerate() {
+                                                                                egui::Frame::new()
+                                                                                    .fill(cell_bg)
+                                                                                    .stroke(Stroke::new(0.6_f32, border))
+                                                                                    .inner_margin(Margin::symmetric(6, 5))
+                                                                                    .show(ui, |ui| {
+                                                                                        ui.set_min_width(col_w);
+                                                                                        if is_preview {
+                                                                                            ui.label(
+                                                                                                RichText::new(cell.as_str())
+                                                                                                    .size(12.0)
+                                                                                                    .color(text_primary),
+                                                                                            );
+                                                                                        } else {
+                                                                                            let resp = ui.add(
+                                                                                                egui::TextEdit::singleline(cell)
+                                                                                                    .id_salt(("doc_td", active_pid, idx, ri, ci))
+                                                                                                    .frame(false)
+                                                                                                    .font(FontId::proportional(12.0))
+                                                                                                    .desired_width(col_w - 8.0)
+                                                                                                    .hint_text("..."),
+                                                                                            );
+                                                                                            if resp.gained_focus() || resp.has_focus() {
+                                                                                                focused_idx = Some(idx);
+                                                                                            }
+                                                                                            if resp.changed() {
+                                                                                                doc_changed = true;
+                                                                                            }
+                                                                                        }
+                                                                                    });
+                                                                            }
+                                                                            ui.end_row();
+                                                                        }
+                                                                    });
+                                                            });
                                                     });
                                             }
                                             DocBlock::Divider => {
@@ -1174,78 +1345,61 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                     ui.data_mut(|d| d.insert_temp::<Option<usize>>(focus_id, focused_idx));
                                     ui.data_mut(|d| d.insert_temp::<Option<usize>>(plus_id, plus_menu_idx));
 
-                                    // Bottom Confluence "+ Insert Block" Bar (Edit mode)
+                                    // Bottom Visual Icon Insert Bar (Edit mode)
                                     if !is_preview {
-                                        ui.add_space(8.0);
+                                        ui.add_space(10.0);
                                         ui.separator();
-                                        ui.add_space(8.0);
+                                        ui.add_space(6.0);
                                         ui.horizontal_wrapped(|ui| {
                                             ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                                            ui.label(
-                                                RichText::new("Insert:")
-                                                    .size(11.5)
-                                                    .strong()
-                                                    .color(text_muted),
-                                            );
-                                            if ui.small_button("+ H1").clicked() {
-                                                doc.blocks.push(DocBlock::Heading {
-                                                    level: 1,
-                                                    text: "New Section".to_string(),
-                                                });
+                                            if doc_icon_btn(ui, DocToolIcon::H1, "Add Heading 1", false, Color32::TRANSPARENT, text_muted) {
+                                                doc.blocks.push(DocBlock::Heading { level: 1, text: String::new() });
                                                 doc_changed = true;
                                             }
-                                            if ui.small_button("+ H2").clicked() {
-                                                doc.blocks.push(DocBlock::Heading {
-                                                    level: 2,
-                                                    text: "Subsection".to_string(),
-                                                });
+                                            if doc_icon_btn(ui, DocToolIcon::H2, "Add Heading 2", false, Color32::TRANSPARENT, text_muted) {
+                                                doc.blocks.push(DocBlock::Heading { level: 2, text: String::new() });
                                                 doc_changed = true;
                                             }
-                                            if ui.small_button("+ Paragraph").clicked() {
-                                                doc.blocks.push(DocBlock::Paragraph {
+                                            if doc_icon_btn(ui, DocToolIcon::Text, "Add Paragraph", false, Color32::TRANSPARENT, text_muted) {
+                                                doc.blocks.push(DocBlock::Paragraph { text: String::new() });
+                                                doc_changed = true;
+                                            }
+                                            if doc_icon_btn(ui, DocToolIcon::Callout, "Add Callout", false, Color32::TRANSPARENT, text_muted) {
+                                                doc.blocks.push(DocBlock::Callout {
+                                                    tone: DocCalloutKind::Info,
+                                                    title: "Note".to_string(),
                                                     text: String::new(),
                                                 });
                                                 doc_changed = true;
                                             }
-                                            if ui.small_button("+ Callout").clicked() {
-                                                doc.blocks.push(DocBlock::Callout {
-                                                    tone: DocCalloutKind::Info,
-                                                    title: "Note".to_string(),
-                                                    text: "Important architectural detail.".to_string(),
-                                                });
+                                            if doc_icon_btn(ui, DocToolIcon::Checklist, "Add Checklist", false, Color32::TRANSPARENT, text_muted) {
+                                                doc.blocks.push(DocBlock::Checklist { items: vec![(false, String::new())] });
                                                 doc_changed = true;
                                             }
-                                            if ui.small_button("+ Checklist").clicked() {
-                                                doc.blocks.push(DocBlock::Checklist {
-                                                    items: vec![(false, "Action item".to_string())],
-                                                });
-                                                doc_changed = true;
-                                            }
-                                            if ui.small_button("+ Code").clicked() {
+                                            if doc_icon_btn(ui, DocToolIcon::Code, "Add Code Block", false, Color32::TRANSPARENT, text_muted) {
                                                 doc.blocks.push(DocBlock::Code {
                                                     language: "yaml".to_string(),
                                                     code: "service: api-gateway\nreplicas: 3".to_string(),
                                                 });
                                                 doc_changed = true;
                                             }
-                                            if ui.small_button("+ Divider").clicked() {
+                                            if doc_icon_btn(ui, DocToolIcon::Table, "Add Table", false, Color32::TRANSPARENT, text_muted) {
+                                                doc.blocks.push(starter_table());
+                                                doc_changed = true;
+                                            }
+                                            if doc_icon_btn(ui, DocToolIcon::Divider, "Add Divider", false, Color32::TRANSPARENT, text_muted) {
                                                 doc.blocks.push(DocBlock::Divider);
                                                 doc_changed = true;
                                             }
                                             if let Some((first_did, first_name, _, _)) = diagram_pages.first() {
-                                                if ui
-                                                    .add(
-                                                        egui::Button::new(
-                                                            RichText::new("+ Diagram Ref")
-                                                                .size(11.0)
-                                                                .strong()
-                                                                .color(Color32::WHITE),
-                                                        )
-                                                        .fill(Color32::from_rgb(15, 118, 110))
-                                                        .corner_radius(5.0),
-                                                    )
-                                                    .clicked()
-                                                {
+                                                if doc_icon_btn(
+                                                    ui,
+                                                    DocToolIcon::Diagram,
+                                                    "Embed Live Diagram",
+                                                    true,
+                                                    Color32::from_rgb(15, 118, 110),
+                                                    Color32::WHITE,
+                                                ) {
                                                     doc.blocks.push(DocBlock::DiagramRef {
                                                         page_id: *first_did,
                                                         caption: format!("Live reference: {first_name}"),
@@ -1343,6 +1497,21 @@ fn doc_to_markdown(doc: &DocContent, diagram_pages: &[(PageId, String, usize, us
             }
             DocBlock::Code { language, code } => {
                 out.push_str(&format!("```{}\n{}\n```\n\n", language.trim(), code));
+            }
+            DocBlock::Table { headers, rows } => {
+                if !headers.is_empty() {
+                    out.push_str("| ");
+                    out.push_str(&headers.join(" | "));
+                    out.push_str(" |\n| ");
+                    out.push_str(&headers.iter().map(|_| "---").collect::<Vec<_>>().join(" | "));
+                    out.push_str(" |\n");
+                    for r in rows {
+                        out.push_str("| ");
+                        out.push_str(&r.join(" | "));
+                        out.push_str(" |\n");
+                    }
+                    out.push('\n');
+                }
             }
             DocBlock::Divider => {
                 out.push_str("---\n\n");
@@ -1534,5 +1703,303 @@ fn render_embedded_scene_preview(
                 Color32::WHITE,
             );
         }
+    }
+}
+
+fn starter_table() -> DocBlock {
+    DocBlock::Table {
+        headers: vec![
+            "Service".to_string(),
+            "Owner".to_string(),
+            "SLA".to_string(),
+        ],
+        rows: vec![
+            vec!["API Gateway".into(), "Platform".into(), "99.99%".into()],
+            vec!["Worker Pool".into(), "Core".into(), "99.95%".into()],
+        ],
+    }
+}
+
+#[derive(Clone, Copy)]
+enum DocToolIcon {
+    Text,
+    H1,
+    H2,
+    Callout,
+    Checklist,
+    Code,
+    Table,
+    Divider,
+    Diagram,
+    ArrowUp,
+    ArrowDown,
+    Trash,
+    Copy,
+    Eye,
+    Edit,
+}
+
+fn doc_icon_btn(
+    ui: &mut egui::Ui,
+    icon: DocToolIcon,
+    tooltip: &str,
+    filled: bool,
+    bg: Color32,
+    fg: Color32,
+) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::click());
+    if filled {
+        ui.painter().rect_filled(rect, 5.0, bg);
+    } else if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(148, 163, 184, 48));
+    }
+    let r = rect.shrink(5.0);
+    let w = r.width();
+    let h = r.height();
+    let p = |fx: f32, fy: f32| Pos2::new(r.min.x + w * fx, r.min.y + h * fy);
+    let s = Stroke::new(1.4_f32, fg);
+    let painter = ui.painter();
+    match icon {
+        DocToolIcon::Text => {
+            painter.line_segment([p(0.16, 0.20), p(0.84, 0.20)], s);
+            painter.line_segment([p(0.50, 0.20), p(0.50, 0.84)], s);
+            painter.line_segment([p(0.34, 0.84), p(0.66, 0.84)], s);
+        }
+        DocToolIcon::H1 => {
+            painter.line_segment([p(0.10, 0.20), p(0.10, 0.82)], s);
+            painter.line_segment([p(0.50, 0.20), p(0.50, 0.82)], s);
+            painter.line_segment([p(0.10, 0.50), p(0.50, 0.50)], s);
+            painter.line_segment([p(0.76, 0.36), p(0.76, 0.82)], s);
+            painter.line_segment([p(0.66, 0.44), p(0.76, 0.36)], s);
+        }
+        DocToolIcon::H2 => {
+            painter.line_segment([p(0.08, 0.20), p(0.08, 0.82)], s);
+            painter.line_segment([p(0.46, 0.20), p(0.46, 0.82)], s);
+            painter.line_segment([p(0.08, 0.50), p(0.46, 0.50)], s);
+            let pts = vec![p(0.62, 0.44), p(0.76, 0.36), p(0.88, 0.46), p(0.62, 0.82), p(0.90, 0.82)];
+            painter.add(egui::Shape::line(pts, s));
+        }
+        DocToolIcon::Callout => {
+            painter.rect_stroke(
+                EguiRect::from_min_max(p(0.12, 0.16), p(0.88, 0.84)),
+                2.5,
+                s,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment([p(0.28, 0.16), p(0.28, 0.84)], Stroke::new(2.2_f32, fg));
+            painter.line_segment([p(0.42, 0.40), p(0.76, 0.40)], s);
+            painter.line_segment([p(0.42, 0.62), p(0.68, 0.62)], s);
+        }
+        DocToolIcon::Checklist => {
+            painter.rect_stroke(EguiRect::from_min_max(p(0.10, 0.16), p(0.36, 0.42)), 1.5, s, egui::StrokeKind::Inside);
+            painter.line_segment([p(0.48, 0.29), p(0.90, 0.29)], s);
+            painter.rect_stroke(EguiRect::from_min_max(p(0.10, 0.58), p(0.36, 0.84)), 1.5, s, egui::StrokeKind::Inside);
+            painter.line_segment([p(0.48, 0.71), p(0.90, 0.71)], s);
+        }
+        DocToolIcon::Code => {
+            painter.line_segment([p(0.34, 0.26), p(0.12, 0.50)], s);
+            painter.line_segment([p(0.12, 0.50), p(0.34, 0.74)], s);
+            painter.line_segment([p(0.66, 0.26), p(0.88, 0.50)], s);
+            painter.line_segment([p(0.88, 0.50), p(0.66, 0.74)], s);
+            painter.line_segment([p(0.56, 0.20), p(0.44, 0.80)], s);
+        }
+        DocToolIcon::Table => {
+            painter.rect_stroke(EguiRect::from_min_max(p(0.10, 0.16), p(0.90, 0.84)), 2.0, s, egui::StrokeKind::Inside);
+            painter.line_segment([p(0.10, 0.40), p(0.90, 0.40)], s);
+            painter.line_segment([p(0.10, 0.62), p(0.90, 0.62)], s);
+            painter.line_segment([p(0.44, 0.16), p(0.44, 0.84)], s);
+        }
+        DocToolIcon::Divider => {
+            painter.line_segment([p(0.10, 0.50), p(0.90, 0.50)], Stroke::new(1.8_f32, fg));
+        }
+        DocToolIcon::Diagram => {
+            painter.rect_stroke(EguiRect::from_min_max(p(0.08, 0.14), p(0.42, 0.46)), 1.5, s, egui::StrokeKind::Inside);
+            painter.rect_stroke(EguiRect::from_min_max(p(0.58, 0.54), p(0.92, 0.86)), 1.5, s, egui::StrokeKind::Inside);
+            painter.line_segment([p(0.42, 0.30), p(0.75, 0.30)], s);
+            painter.line_segment([p(0.75, 0.30), p(0.75, 0.54)], s);
+        }
+        DocToolIcon::ArrowUp => {
+            painter.line_segment([p(0.50, 0.18), p(0.50, 0.82)], s);
+            painter.line_segment([p(0.24, 0.44), p(0.50, 0.18)], s);
+            painter.line_segment([p(0.76, 0.44), p(0.50, 0.18)], s);
+        }
+        DocToolIcon::ArrowDown => {
+            painter.line_segment([p(0.50, 0.18), p(0.50, 0.82)], s);
+            painter.line_segment([p(0.24, 0.56), p(0.50, 0.82)], s);
+            painter.line_segment([p(0.76, 0.56), p(0.50, 0.82)], s);
+        }
+        DocToolIcon::Trash => {
+            painter.line_segment([p(0.16, 0.26), p(0.84, 0.26)], s);
+            painter.line_segment([p(0.38, 0.14), p(0.62, 0.14)], s);
+            painter.rect_stroke(EguiRect::from_min_max(p(0.24, 0.26), p(0.76, 0.86)), 1.5, s, egui::StrokeKind::Inside);
+        }
+        DocToolIcon::Copy => {
+            painter.rect_stroke(EguiRect::from_min_max(p(0.14, 0.14), p(0.64, 0.66)), 1.5, s, egui::StrokeKind::Inside);
+            painter.rect_stroke(EguiRect::from_min_max(p(0.36, 0.34), p(0.86, 0.86)), 1.5, s, egui::StrokeKind::Inside);
+        }
+        DocToolIcon::Eye => {
+            let top = vec![p(0.08, 0.50), p(0.30, 0.26), p(0.50, 0.22), p(0.70, 0.26), p(0.92, 0.50)];
+            let bot = vec![p(0.08, 0.50), p(0.30, 0.74), p(0.50, 0.78), p(0.70, 0.74), p(0.92, 0.50)];
+            painter.add(egui::Shape::line(top, s));
+            painter.add(egui::Shape::line(bot, s));
+            painter.circle_filled(r.center(), 2.2, fg);
+        }
+        DocToolIcon::Edit => {
+            let pts = vec![p(0.16, 0.84), p(0.22, 0.62), p(0.70, 0.14), p(0.86, 0.30), p(0.38, 0.78), p(0.16, 0.84)];
+            painter.add(egui::Shape::line(pts, s));
+        }
+    }
+    resp.on_hover_text(tooltip).clicked()
+}
+
+/// Token-based syntax highlighter returning an `egui::text::LayoutJob` for code blocks.
+fn highlight_code_layout_job(code: &str, language: &str, wrap_width: f32) -> egui::text::LayoutJob {
+    use egui::text::{LayoutJob, TextFormat};
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = wrap_width.max(120.0);
+
+    let font = FontId::monospace(12.5);
+    let fmt = |color: Color32| TextFormat {
+        font_id: font.clone(),
+        color,
+        ..Default::default()
+    };
+
+    let c_plain = Color32::from_rgb(226, 232, 240);
+    let c_kw = Color32::from_rgb(192, 132, 252);
+    let c_str = Color32::from_rgb(52, 211, 153);
+    let c_num = Color32::from_rgb(251, 191, 36);
+    let c_key = Color32::from_rgb(56, 189, 248);
+    let c_type = Color32::from_rgb(34, 211, 238);
+    let c_cmt = Color32::from_rgb(100, 116, 139);
+    let c_punct = Color32::from_rgb(148, 163, 184);
+
+    let lang = language.trim().to_ascii_lowercase();
+    let is_yaml = lang == "yaml" || lang == "yml";
+    let is_sql = lang == "sql";
+
+    for (line_idx, line) in code.split('\n').enumerate() {
+        if line_idx > 0 {
+            job.append("\n", 0.0, fmt(c_plain));
+        }
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("//")
+            || trimmed.starts_with('#')
+            || (is_sql && trimmed.starts_with("--"))
+        {
+            job.append(line, 0.0, fmt(c_cmt));
+            continue;
+        }
+
+        // YAML `key: value` fast-path
+        if is_yaml {
+            if let Some(colon) = line.find(':') {
+                let left = &line[..colon];
+                if !left.trim().is_empty() && !left.contains('"') && !left.contains('\'') {
+                    job.append(left, 0.0, fmt(c_key));
+                    job.append(":", 0.0, fmt(c_punct));
+                    highlight_code_tokens(&line[colon + 1..], &mut job, &fmt, c_plain, c_kw, c_str, c_num, c_type, c_cmt, c_punct);
+                    continue;
+                }
+            }
+        }
+        highlight_code_tokens(line, &mut job, &fmt, c_plain, c_kw, c_str, c_num, c_type, c_cmt, c_punct);
+    }
+    job
+}
+
+#[allow(clippy::too_many_arguments)]
+fn highlight_code_tokens<F>(
+    line: &str,
+    job: &mut egui::text::LayoutJob,
+    fmt: &F,
+    c_plain: Color32,
+    c_kw: Color32,
+    c_str: Color32,
+    c_num: Color32,
+    c_type: Color32,
+    c_cmt: Color32,
+    c_punct: Color32,
+) where
+    F: Fn(Color32) -> egui::text::TextFormat,
+{
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let ch = line[i..].chars().next().unwrap();
+        // Inline comment
+        if line[i..].starts_with("//") || line[i..].starts_with('#') {
+            job.append(&line[i..], 0.0, fmt(c_cmt));
+            break;
+        }
+        // Quoted string
+        if ch == '"' || ch == '\'' {
+            let quote = ch;
+            let start = i;
+            i += ch.len_utf8();
+            while i < bytes.len() {
+                let c2 = line[i..].chars().next().unwrap();
+                i += c2.len_utf8();
+                if c2 == '\\' && i < bytes.len() {
+                    let esc = line[i..].chars().next().unwrap();
+                    i += esc.len_utf8();
+                } else if c2 == quote {
+                    break;
+                }
+            }
+            job.append(&line[start..i], 0.0, fmt(c_str));
+            continue;
+        }
+        // Number
+        if ch.is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() {
+                let b = bytes[i];
+                if b.is_ascii_alphanumeric() || b == b'.' || b == b'_' {
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            job.append(&line[start..i], 0.0, fmt(c_num));
+            continue;
+        }
+        // Identifier / keyword / type
+        if ch.is_ascii_alphabetic() || ch == '_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'-') {
+                i += 1;
+            }
+            let word = &line[start..i];
+            let upper = word.to_ascii_uppercase();
+            let is_kw = matches!(
+                word,
+                "fn" | "pub" | "struct" | "enum" | "impl" | "let" | "mut" | "const" | "async"
+                    | "await" | "return" | "if" | "else" | "for" | "while" | "match" | "use"
+                    | "mod" | "true" | "false" | "null" | "None" | "Some" | "Ok" | "Err"
+                    | "function" | "export" | "import" | "from" | "class" | "def" | "resource"
+                    | "module" | "variable" | "output" | "provider" | "service" | "kind"
+            ) || matches!(
+                upper.as_str(),
+                "SELECT" | "FROM" | "WHERE" | "JOIN" | "LEFT" | "INNER" | "ON" | "GROUP"
+                    | "ORDER" | "BY" | "INSERT" | "INTO" | "VALUES" | "UPDATE" | "SET"
+                    | "CREATE" | "TABLE" | "INDEX" | "PRIMARY" | "KEY" | "NOT" | "NULL" | "AND" | "OR"
+            );
+            let col = if is_kw {
+                c_kw
+            } else if word.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+                c_type
+            } else {
+                c_plain
+            };
+            job.append(word, 0.0, fmt(col));
+            continue;
+        }
+        // Punctuation vs whitespace
+        let start = i;
+        i += ch.len_utf8();
+        let col = if ch.is_ascii_punctuation() { c_punct } else { c_plain };
+        job.append(&line[start..i], 0.0, fmt(col));
     }
 }

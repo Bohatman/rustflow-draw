@@ -105,6 +105,12 @@ pub enum DocBlock {
         language: String,
         code: String,
     },
+    Table {
+        #[serde(default)]
+        headers: Vec<String>,
+        #[serde(default)]
+        rows: Vec<Vec<String>>,
+    },
     Divider,
     /// Live interactive reference to a Diagram page/tab in this same workbook.
     DiagramRef {
