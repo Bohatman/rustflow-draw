@@ -3025,10 +3025,13 @@ impl BohatDrawApp {
         });
 
         // Execute actions AFTER ctx.input() releases the egui::Context RwLock (prevents deadlock on ctx.copy_text).
+        let now_t = ctx.input(|i| i.time);
+        let clip_dedup_id = egui::Id::new("bohat_last_clip_paste_t");
+        let last_paste_t = ctx.data(|d| d.get_temp::<f64>(clip_dedup_id).unwrap_or(-10.0));
         let do_copy = do_copy || js_copy;
         let do_cut = do_cut || js_cut;
         let pasted_text = pasted_text.or(js_paste);
-        let do_paste = do_paste || pasted_text.is_some();
+        let do_paste = (do_paste || pasted_text.is_some()) && (now_t - last_paste_t > 0.12);
 
         if do_delete {
             self.delete_selection();
@@ -3047,6 +3050,7 @@ impl BohatDrawApp {
             self.delete_selection();
         }
         if do_paste {
+            ctx.data_mut(|d| d.insert_temp::<f64>(clip_dedup_id, now_t));
             self.paste_clipboard_with_text(pasted_text.as_deref());
         }
         if do_save {
