@@ -164,6 +164,31 @@ impl LinkedFlowState {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NodeLoadState {
+    pub incoming_tps: f32,
+    pub handled_tps: f32,
+    pub redirected_tps: f32,
+    pub effective_capacity: f32,
+    pub overloaded: bool,
+    pub warning: bool,
+    pub speed_multiplier: f32,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EdgeLoadState {
+    pub tps: f32,
+    pub is_redirect: bool,
+    pub overloaded: bool,
+    pub speed_multiplier: f32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CapacitySimState {
+    pub nodes: HashMap<NodeId, NodeLoadState>,
+    pub edges: HashMap<EdgeId, EdgeLoadState>,
+}
+
 pub struct BohatDrawApp {
     pub bridge: EngineBridge,
     pub theme_mode: ThemeMode,
@@ -236,6 +261,7 @@ pub struct BohatDrawApp {
     pub default_edge_arrow: EdgeArrowStyle,
     pub default_edge_anim: u8,
     pub linked_flow: LinkedFlowState,
+    pub capacity_sim: CapacitySimState,
     pub is_dirty: bool,
     pub last_edit_at: f64,
     pub last_local_autosave_at: f64,
@@ -746,6 +772,7 @@ impl BohatDrawApp {
             default_edge_arrow: EdgeArrowStyle::OneWay,
             default_edge_anim: 0,
             linked_flow: LinkedFlowState::default(),
+            capacity_sim: CapacitySimState::default(),
             is_dirty: false,
             last_edit_at: 0.0,
             last_local_autosave_at: 0.0,
@@ -1232,6 +1259,258 @@ impl BohatDrawApp {
 
     pub fn has_any_linked_flow(&self) -> bool {
         self.bridge.scene.nodes().iter().any(|n| n.visible && n.flow_rule.enabled)
+    }
+
+    pub fn has_any_capacity_sim(&self) -> bool {
+        self.bridge.scene.nodes().iter().any(|n| {
+            n.visible && (n.flow_rule.emit_tps > 0.0 || n.flow_rule.capacity_tps > 0.0)
+        })
+    }
+
+    /// Computes live TPS load, automatic overflow redirect to sibling/downstream nodes,
+    /// overload warnings, and backpressure slowdown (`speed_multiplier < 1.0`).
+    pub fn recompute_capacity_sim(&mut self) {
+        self.capacity_sim.nodes.clear();
+        self.capacity_sim.edges.clear();
+        if !self.has_any_capacity_sim() {
+            return;
+        }
+
+        // Build adjacency + effective capacities (capacity_tps * instance_count)
+        let mut cap_map: HashMap<NodeId, f32> = HashMap::new();
+        let mut emit_map: HashMap<NodeId, f32> = HashMap::new();
+        let mut redirect_map: HashMap<NodeId, bool> = HashMap::new();
+        let mut outgoing: HashMap<NodeId, Vec<(EdgeId, NodeId)>> = HashMap::new();
+        let mut incoming_edges: HashMap<NodeId, Vec<EdgeId>> = HashMap::new();
+
+        for n in self.bridge.scene.nodes() {
+            if !n.visible {
+                continue;
+            }
+            let mult = n.instance_count.max(1) as f32;
+            let eff_cap = if n.flow_rule.capacity_tps > 0.0 {
+                n.flow_rule.capacity_tps * mult
+            } else {
+                0.0
+            };
+            cap_map.insert(n.id, eff_cap);
+            if n.flow_rule.emit_tps > 0.0 {
+                emit_map.insert(n.id, n.flow_rule.emit_tps);
+            }
+            redirect_map.insert(n.id, n.flow_rule.redirect_overflow);
+        }
+
+        for e in self.bridge.scene.edges() {
+            if cap_map.contains_key(&e.source_node) && cap_map.contains_key(&e.target_node) && e.source_node != e.target_node {
+                outgoing.entry(e.source_node).or_default().push((e.id, e.target_node));
+                incoming_edges.entry(e.target_node).or_default().push(e.id);
+            }
+        }
+
+        // Track incoming TPS, handled TPS, redirected TPS, and per-edge TPS
+        let mut node_in: HashMap<NodeId, f32> = HashMap::new();
+        let mut node_handled: HashMap<NodeId, f32> = HashMap::new();
+        let mut node_redir: HashMap<NodeId, f32> = HashMap::new();
+        let mut edge_tps: HashMap<EdgeId, f32> = HashMap::new();
+        let mut edge_redir: HashMap<EdgeId, bool> = HashMap::new();
+
+        // BFS/wave propagation from traffic sources (up to 12 hops, cycle-safe)
+        let mut frontier: HashMap<NodeId, f32> = HashMap::new();
+        for (&nid, &tps) in &emit_map {
+            *frontier.entry(nid).or_insert(0.0) += tps;
+        }
+
+        for _hop in 0..12 {
+            if frontier.is_empty() {
+                break;
+            }
+            let mut next_frontier: HashMap<NodeId, f32> = HashMap::new();
+            let mut keys: Vec<NodeId> = frontier.keys().copied().collect();
+            keys.sort_unstable();
+
+            for src in keys {
+                let flow_tps = frontier[&src];
+                if flow_tps <= 0.01 {
+                    continue;
+                }
+                let is_pure_source = emit_map.contains_key(&src) && !node_in.contains_key(&src);
+                let src_cap = cap_map.get(&src).copied().unwrap_or(0.0);
+                let src_can_redir = redirect_map.get(&src).copied().unwrap_or(true);
+                let outs = outgoing.get(&src).cloned().unwrap_or_default();
+
+                // Determine how much traffic this node forwards downstream
+                let forward_tps = if is_pure_source {
+                    flow_tps
+                } else {
+                    let already_handled = node_handled.get(&src).copied().unwrap_or(0.0);
+                    if src_cap > 0.0 {
+                        let spare = (src_cap - already_handled).max(0.0);
+                        let absorbed = flow_tps.min(spare);
+                        *node_handled.entry(src).or_insert(0.0) += absorbed;
+                        let excess = (flow_tps - absorbed).max(0.0);
+                        if excess > 0.01 && src_can_redir && !outs.is_empty() {
+                            // Spillover redirect: send excess to downstream node(s)
+                            *node_redir.entry(src).or_insert(0.0) += excess;
+                            excess
+                        } else {
+                            // No redirect target: node absorbs the overload (triggers warning + slowdown)
+                            *node_handled.entry(src).or_insert(0.0) += excess;
+                            // If this node also has downstream edges, forward only what it can handle
+                            if !outs.is_empty() && !src_can_redir {
+                                absorbed
+                            } else {
+                                0.0
+                            }
+                        }
+                    } else {
+                        // Unlimited pass-through node (e.g. Load Balancer / Router): forwards all traffic
+                        *node_handled.entry(src).or_insert(0.0) += flow_tps;
+                        flow_tps
+                    }
+                };
+
+                if forward_tps <= 0.01 || outs.is_empty() {
+                    continue;
+                }
+
+                // Capacity-aware distribution across outgoing edges:
+                // 1) Fill each target up to its spare capacity first (auto-redirect overflow to siblings!)
+                let mut remaining = forward_tps;
+                let mut allocs: Vec<(EdgeId, NodeId, f32, bool)> = Vec::with_capacity(outs.len());
+                let mut any_finite_cap = false;
+
+                for &(eid, dst) in &outs {
+                    let dst_cap = cap_map.get(&dst).copied().unwrap_or(0.0);
+                    if dst_cap > 0.0 {
+                        any_finite_cap = true;
+                    }
+                    allocs.push((eid, dst, 0.0, false));
+                }
+
+                if any_finite_cap && outs.len() > 1 {
+                    // Fill targets sequentially up to their remaining spare capacity so overflow redirects to sibling nodes
+                    for (idx, &(_, dst)) in outs.iter().enumerate() {
+                        if remaining <= 0.01 {
+                            break;
+                        }
+                        let dst_cap = cap_map.get(&dst).copied().unwrap_or(0.0);
+                        let dst_used = node_in.get(&dst).copied().unwrap_or(0.0);
+                        let spare = if dst_cap > 0.0 {
+                            (dst_cap - dst_used).max(0.0)
+                        } else {
+                            remaining
+                        };
+                        let take = remaining.min(spare);
+                        if take > 0.01 {
+                            allocs[idx].2 += take;
+                            if idx > 0 {
+                                allocs[idx].3 = true; // redirected overflow to secondary sibling!
+                            }
+                            remaining -= take;
+                        }
+                    }
+                    // Any leftover excess that NO sibling can handle spills across all targets -> overload & slowdown!
+                    if remaining > 0.01 {
+                        let share = remaining / outs.len() as f32;
+                        for a in &mut allocs {
+                            a.2 += share;
+                        }
+                    }
+                } else {
+                    let share = remaining / outs.len() as f32;
+                    for a in &mut allocs {
+                        a.2 = share;
+                        if !is_pure_source && src_cap > 0.0 {
+                            a.3 = true;
+                        }
+                    }
+                }
+
+                for (eid, dst, amt, is_r) in allocs {
+                    if amt <= 0.01 {
+                        continue;
+                    }
+                    *edge_tps.entry(eid).or_insert(0.0) += amt;
+                    if is_r {
+                        edge_redir.insert(eid, true);
+                    }
+                    *node_in.entry(dst).or_insert(0.0) += amt;
+                    *next_frontier.entry(dst).or_insert(0.0) += amt;
+                }
+            }
+            frontier = next_frontier;
+        }
+
+        // Compute per-node overload, warning, and slowdown speed_multiplier
+        for (&nid, &eff_cap) in &cap_map {
+            let inc = node_in.get(&nid).copied().unwrap_or(0.0);
+            let redir = node_redir.get(&nid).copied().unwrap_or(0.0);
+            let handled = node_handled.get(&nid).copied().unwrap_or(0.0);
+            let effective_load = (inc - redir).max(0.0);
+            let overloaded = eff_cap > 0.0 && effective_load > eff_cap + 0.05;
+            let warning = overloaded || (eff_cap > 0.0 && effective_load >= eff_cap * 0.85);
+            let speed_multiplier = if overloaded && effective_load > 0.01 {
+                (eff_cap / effective_load).clamp(0.18, 1.0)
+            } else {
+                1.0
+            };
+            self.capacity_sim.nodes.insert(
+                nid,
+                NodeLoadState {
+                    incoming_tps: inc,
+                    handled_tps: handled,
+                    redirected_tps: redir,
+                    effective_capacity: eff_cap,
+                    overloaded,
+                    warning,
+                    speed_multiplier,
+                },
+            );
+        }
+
+        // Propagate downstream backpressure slowdown to edges feeding overloaded nodes
+        for e in self.bridge.scene.edges() {
+            let tps = edge_tps.get(&e.id).copied().unwrap_or(0.0);
+            if tps <= 0.01 {
+                continue;
+            }
+            let dst_state = self.capacity_sim.nodes.get(&e.target_node).copied().unwrap_or_default();
+            let src_state = self.capacity_sim.nodes.get(&e.source_node).copied().unwrap_or_default();
+            let speed_mul = dst_state.speed_multiplier.min(src_state.speed_multiplier).clamp(0.18, 1.0);
+            let overloaded = dst_state.overloaded || speed_mul < 0.99;
+            self.capacity_sim.edges.insert(
+                e.id,
+                EdgeLoadState {
+                    tps,
+                    is_redirect: edge_redir.get(&e.id).copied().unwrap_or(false),
+                    overloaded,
+                    speed_multiplier: speed_mul,
+                },
+            );
+            // If a redirected downstream node is overloaded, also slow down the upstream node that redirected to it
+            if dst_state.overloaded {
+                if let Some(st) = self.capacity_sim.nodes.get_mut(&e.source_node) {
+                    if st.redirected_tps > 0.01 {
+                        st.speed_multiplier = st.speed_multiplier.min(dst_state.speed_multiplier);
+                        st.warning = true;
+                        st.overloaded = true;
+                    }
+                }
+            }
+        }
+        // Refresh incoming edge slowdown for any upstream node that received backpressure
+        for (nid, eids) in incoming_edges {
+            if let Some(nst) = self.capacity_sim.nodes.get(&nid).copied() {
+                if nst.overloaded {
+                    for eid in eids {
+                        if let Some(est) = self.capacity_sim.edges.get_mut(&eid) {
+                            est.speed_multiplier = est.speed_multiplier.min(nst.speed_multiplier);
+                            est.overloaded = true;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     pub fn edge_is_flow_controlled(&self, edge: &Edge) -> bool {

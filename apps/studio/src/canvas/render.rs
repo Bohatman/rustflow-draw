@@ -1699,6 +1699,100 @@ pub(super) fn draw_node(
         }
     }
 
+    // Live Capacity & TPS Load Simulation visuals (warning glow, redirect badge, slowdown indicator)
+    if let Some(load) = app.capacity_sim.nodes.get(&node.id).copied() {
+        let emit_tps = node.flow_rule.emit_tps;
+        let show_badge = emit_tps > 0.1 || load.effective_capacity > 0.1 || load.incoming_tps > 0.1;
+        if load.overloaded {
+            let pulse = 0.55 + 0.45 * (now_sec * 5.2).sin().abs();
+            let glow_col = Color32::from_rgba_unmultiplied(239, 68, 68, (185.0 * pulse) as u8);
+            painter.rect_stroke(
+                srect.expand(4.0),
+                CornerRadius::same(corner as u8 + 3),
+                Stroke::new((2.6 * app.bridge.viewport.zoom.sqrt()).clamp(2.0, 4.0), glow_col),
+                egui::StrokeKind::Outside,
+            );
+        } else if load.warning {
+            let pulse = 0.5 + 0.5 * (now_sec * 3.5).sin().abs();
+            let glow_col = Color32::from_rgba_unmultiplied(245, 158, 11, (165.0 * pulse) as u8);
+            painter.rect_stroke(
+                srect.expand(3.5),
+                CornerRadius::same(corner as u8 + 2),
+                Stroke::new((2.2 * app.bridge.viewport.zoom.sqrt()).clamp(1.6, 3.4), glow_col),
+                egui::StrokeKind::Outside,
+            );
+        }
+        if show_badge {
+            let (badge_text, bg_col, border_col) = if emit_tps > 0.1 && load.effective_capacity <= 0.1 {
+                (
+                    format!("{:.0} TPS ->", emit_tps),
+                    Color32::from_rgba_unmultiplied(29, 78, 216, 236),
+                    Color32::from_rgb(147, 197, 253),
+                )
+            } else if load.overloaded {
+                let effective_in = (load.incoming_tps - load.redirected_tps).max(load.incoming_tps);
+                (
+                    format!(
+                        "{:.0}/{:.0} TPS ! {:.1}x",
+                        effective_in, load.effective_capacity, load.speed_multiplier
+                    ),
+                    Color32::from_rgba_unmultiplied(185, 28, 28, 242),
+                    Color32::from_rgb(252, 165, 165),
+                )
+            } else if load.redirected_tps > 0.1 {
+                (
+                    format!(
+                        "{:.0}/{:.0} (+{:.0}->)",
+                        (load.incoming_tps - load.redirected_tps).max(0.0),
+                        load.effective_capacity,
+                        load.redirected_tps
+                    ),
+                    Color32::from_rgba_unmultiplied(180, 83, 9, 238),
+                    Color32::from_rgb(252, 211, 77),
+                )
+            } else if load.effective_capacity > 0.1 {
+                (
+                    format!("{:.0}/{:.0} TPS", load.incoming_tps, load.effective_capacity),
+                    if load.warning {
+                        Color32::from_rgba_unmultiplied(180, 83, 9, 236)
+                    } else {
+                        Color32::from_rgba_unmultiplied(6, 95, 70, 236)
+                    },
+                    if load.warning {
+                        Color32::from_rgb(251, 191, 36)
+                    } else {
+                        Color32::from_rgb(52, 211, 153)
+                    },
+                )
+            } else {
+                (
+                    format!("{:.0} TPS", load.incoming_tps),
+                    Color32::from_rgba_unmultiplied(30, 64, 175, 232),
+                    Color32::from_rgb(147, 197, 253),
+                )
+            };
+            let galley = painter.layout_no_wrap(
+                badge_text,
+                FontId::proportional((9.5 * app.bridge.viewport.zoom.sqrt()).clamp(8.5, 11.5)),
+                Color32::WHITE,
+            );
+            let pad = Vec2::new(5.5, 2.0);
+            let pill_sz = galley.size() + pad * 2.0;
+            let pill_rect = EguiRect::from_min_size(
+                Pos2::new(srect.min.x - 2.0, srect.max.y - pill_sz.y * 0.55),
+                pill_sz,
+            );
+            painter.rect_filled(pill_rect, CornerRadius::same(6), bg_col);
+            painter.rect_stroke(
+                pill_rect,
+                CornerRadius::same(6),
+                Stroke::new(1.0_f32, border_col),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(pill_rect.min + pad, galley, Color32::WHITE);
+        }
+    }
+
     if node.flow_rule.enabled {
         let rule = node.flow_rule;
         let cur = app.linked_flow.counters.get(&node.id).copied().unwrap_or(0);
@@ -2760,9 +2854,15 @@ pub(super) fn draw_edge(
         .clamp(1.2, 8.0);
     let stroke = Stroke::new(width, color);
 
+    let cap_edge_load = app.capacity_sim.edges.get(&edge.id).copied();
     let h = edge.id.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     let edge_phase = ((h >> 32) as u32 as f32) / (u32::MAX as f32);
-    let speed_factor = 0.86 + (((h & 0xFFFF) as u32 as f32) / 65535.0) * 0.28;
+    let base_speed_factor = 0.86 + (((h & 0xFFFF) as u32 as f32) / 65535.0) * 0.28;
+    // Automatically slow down edge animations when downstream node is overloaded!
+    let speed_factor = base_speed_factor
+        * cap_edge_load
+            .map(|l| l.speed_multiplier.clamp(0.18, 1.0))
+            .unwrap_or(1.0);
 
     let flow_controlled = app.edge_is_flow_controlled(edge);
     if flow_controlled {
@@ -3255,7 +3355,85 @@ pub(super) fn draw_edge(
             }
         }
         EdgeAnimation::None => {
-            draw_stroked_polyline(painter, &screen_pts, stroke, BorderStyle::Solid, 0.0);
+            if let Some(el) = cap_edge_load {
+                let wire_col = if el.overloaded {
+                    Color32::from_rgb(220, 38, 38)
+                } else if el.is_redirect {
+                    Color32::from_rgb(217, 119, 6)
+                } else {
+                    color
+                };
+                draw_stroked_polyline(
+                    painter,
+                    &screen_pts,
+                    Stroke::new(width, wire_col),
+                    if el.is_redirect { BorderStyle::Dashed } else { BorderStyle::Solid },
+                    if el.is_redirect { -now_sec * 36.0 * el.speed_multiplier } else { 0.0 },
+                );
+                // Auto-animated TPS packets that visibly slow down when overloaded!
+                let path_len: f32 = world_pts
+                    .windows(2)
+                    .map(|w| w[0].distance_to(w[1]))
+                    .sum::<f32>()
+                    .max(48.0);
+                let pkt_count = ((el.tps / 25.0).ceil() as u32).clamp(2, 8);
+                let rate = (135.0 * speed_factor / path_len).clamp(0.10, 2.2);
+                let pcol = if el.overloaded {
+                    Color32::from_rgb(239, 68, 68)
+                } else if el.is_redirect {
+                    Color32::from_rgb(245, 158, 11)
+                } else {
+                    Color32::from_rgb(16, 185, 129)
+                };
+                let r = (4.2 * app.bridge.viewport.zoom).clamp(2.8, 7.5);
+                for k in 0..pkt_count {
+                    let t = (now_sec * rate + edge_phase + k as f32 / pkt_count as f32).rem_euclid(1.0);
+                    if let Some(pw) = rustflow_renderer::sample_polyline_at(&world_pts, t) {
+                        let ps = world_to_screen(canvas_rect, app, pw);
+                        painter.circle_filled(
+                            ps,
+                            r * 1.8,
+                            Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), 65),
+                        );
+                        painter.circle_filled(ps, r, pcol);
+                        painter.circle_filled(ps, (r * 0.4).max(1.1), Color32::WHITE);
+                    }
+                }
+            } else {
+                draw_stroked_polyline(painter, &screen_pts, stroke, BorderStyle::Solid, 0.0);
+            }
+        }
+    }
+    // Live TPS pill on edge when capacity simulation is active on this wire
+    if let Some(el) = cap_edge_load {
+        if let Some(mid_w) = rustflow_renderer::sample_polyline_at(&world_pts, 0.5) {
+            let mut mid_s = world_to_screen(canvas_rect, app, mid_w);
+            if !edge.label.trim().is_empty() {
+                mid_s.y += 16.0;
+            }
+            let txt = if el.overloaded {
+                format!("{:.0} TPS ! {:.1}x", el.tps, el.speed_multiplier)
+            } else if el.is_redirect {
+                format!("Redirect {:.0} TPS", el.tps)
+            } else {
+                format!("{:.0} TPS", el.tps)
+            };
+            let bg = if el.overloaded {
+                Color32::from_rgba_unmultiplied(185, 28, 28, 232)
+            } else if el.is_redirect {
+                Color32::from_rgba_unmultiplied(180, 83, 9, 232)
+            } else {
+                Color32::from_rgba_unmultiplied(15, 23, 42, 215)
+            };
+            let galley = painter.layout_no_wrap(
+                txt,
+                FontId::proportional((9.5 * app.bridge.viewport.zoom.sqrt()).clamp(8.0, 11.5)),
+                Color32::WHITE,
+            );
+            let pad = Vec2::new(5.0, 2.0);
+            let pill = EguiRect::from_center_size(mid_s, galley.size() + pad * 2.0);
+            painter.rect_filled(pill, CornerRadius::same(5), bg);
+            painter.galley(pill.min + pad, galley, Color32::WHITE);
         }
     }
     }

@@ -782,6 +782,15 @@ pub struct NodeFlowRule {
     pub sync_speed: bool,
     #[serde(default = "default_flow_speed_mul")]
     pub out_speed_multiplier: f32,
+    /// Traffic emitted by this symbol in requests/sec (TPS). `0.0` = pass-through.
+    #[serde(default)]
+    pub emit_tps: f32,
+    /// Maximum capacity per instance in TPS (`0.0` = unlimited). Multiplied by `node.instance_count`.
+    #[serde(default)]
+    pub capacity_tps: f32,
+    /// When incoming TPS exceeds capacity, redirect excess traffic to another connected node if available.
+    #[serde(default = "default_true")]
+    pub redirect_overflow: bool,
 }
 
 impl Default for NodeFlowRule {
@@ -793,6 +802,9 @@ impl Default for NodeFlowRule {
             dispatch: FlowDispatchMode::Broadcast,
             sync_speed: false,
             out_speed_multiplier: 1.0,
+            emit_tps: 0.0,
+            capacity_tps: 0.0,
+            redirect_overflow: true,
         }
     }
 }

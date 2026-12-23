@@ -178,8 +178,9 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         })
     };
 
+    app.recompute_capacity_sim();
     app.step_linked_flows(now_sec);
-    let mut has_visible_anim = transitioning_3d || app.has_any_linked_flow();
+    let mut has_visible_anim = transitioning_3d || app.has_any_linked_flow() || app.has_any_capacity_sim();
     let mut pending_hits: Vec<PendingHitEffect> = Vec::new();
     for &(dst_nid, eid, effect, col, elapsed) in &app.linked_flow.recent_hits {
         let impact_w = app
