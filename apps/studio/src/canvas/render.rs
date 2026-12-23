@@ -212,6 +212,31 @@ fn ensure_bg_tile_texture(
     app.bg_tile_tex.as_ref().map(|(_, _, h)| h.id())
 }
 
+fn format_compact_load(v: f32) -> String {
+    if !v.is_finite() || v <= 0.0 {
+        return "0".to_string();
+    }
+    if v >= 1_000_000.0 {
+        let m = v / 1_000_000.0;
+        if (m - m.round()).abs() < 0.05 {
+            format!("{:.0}M", m)
+        } else {
+            format!("{:.1}M", m)
+        }
+    } else if v >= 10_000.0 {
+        format!("{:.0}K", v / 1_000.0)
+    } else if v >= 1_000.0 {
+        let k = v / 1_000.0;
+        if (k - k.round()).abs() < 0.05 {
+            format!("{:.0}K", k)
+        } else {
+            format!("{:.1}K", k)
+        }
+    } else {
+        format!("{:.0}", v)
+    }
+}
+
 pub(super) fn draw_canvas_background(
     painter: &Painter,
     canvas_rect: EguiRect,
@@ -1743,7 +1768,7 @@ pub(super) fn draw_node(
                 if emit_tps > 0.1 && load.effective_capacity <= 0.1 {
                     (
                         0u8,
-                        format!("{:.0} {u}", emit_tps),
+                        format!("{} {u}", format_compact_load(emit_tps)),
                         1.0_f32,
                         Color32::from_rgb(96, 165, 250),
                         Color32::from_rgba_unmultiplied(23, 37, 84, 238),
@@ -1754,7 +1779,7 @@ pub(super) fn draw_node(
                     let handled = effective_in.min(load.effective_capacity);
                     (
                         3u8,
-                        format!("{:.0}/{:.0} {u}", handled, load.effective_capacity),
+                        format!("{}/{} {u}", format_compact_load(handled), format_compact_load(load.effective_capacity)),
                         1.0_f32,
                         Color32::from_rgb(248, 113, 113),
                         Color32::from_rgba_unmultiplied(127, 29, 29, 242),
@@ -1764,7 +1789,7 @@ pub(super) fn draw_node(
                     let handled = (load.incoming_tps - load.redirected_tps).max(0.0).min(load.effective_capacity);
                     (
                         2u8,
-                        format!("{:.0}/{:.0} {u}", handled, load.effective_capacity),
+                        format!("{}/{} {u}", format_compact_load(handled), format_compact_load(load.effective_capacity)),
                         1.0_f32,
                         Color32::from_rgb(251, 191, 36),
                         Color32::from_rgba_unmultiplied(120, 53, 15, 240),
@@ -1774,7 +1799,7 @@ pub(super) fn draw_node(
                     let frac = (load.incoming_tps / load.effective_capacity).clamp(0.0, 1.0);
                     (
                         if load.warning { 3u8 } else { 1u8 },
-                        format!("{:.0}/{:.0} {u}", load.incoming_tps, load.effective_capacity),
+                        format!("{}/{} {u}", format_compact_load(load.incoming_tps), format_compact_load(load.effective_capacity)),
                         frac,
                         if load.warning {
                             Color32::from_rgb(251, 191, 36)
@@ -1795,7 +1820,7 @@ pub(super) fn draw_node(
                 } else {
                     (
                         1u8,
-                        format!("{:.0} {u}", load.incoming_tps),
+                        format!("{} {u}", format_compact_load(load.incoming_tps)),
                         0.6_f32,
                         Color32::from_rgb(56, 189, 248),
                         Color32::from_rgba_unmultiplied(15, 23, 42, 232),
@@ -3488,17 +3513,19 @@ pub(super) fn draw_edge(
                     .sum::<f32>()
                     .max(48.0);
                 let r = (4.2 * app.bridge.viewport.zoom).clamp(2.8, 7.5);
+                // Logarithmic packet count & calm bounded velocity so 10 TPS or 1M TPS both animate smoothly
+                let log_pkts = (el.tps.max(1.0).log10().ceil() as u32).clamp(2, 6);
                 if el.overloaded {
-                    let pkt_in = ((el.tps / 25.0).ceil() as u32).clamp(3, 8);
-                    let pkt_out = ((el.tps * el.speed_multiplier / 25.0).ceil() as u32)
+                    let pkt_in = log_pkts.clamp(3, 6);
+                    let pkt_out = ((pkt_in as f32 * el.speed_multiplier).round() as u32)
                         .clamp(1, pkt_in.saturating_sub(1).max(1));
-                    let fast_rate = (170.0 / path_len).clamp(0.28, 2.4);
-                    let slow_rate = (fast_rate * el.speed_multiplier.clamp(0.18, 0.80)).max(0.09);
+                    let fast_rate = (95.0 / path_len).clamp(0.22, 0.85);
+                    let slow_rate = (fast_rate * el.speed_multiplier.clamp(0.22, 0.72)).clamp(0.08, 0.55);
                     let in_col = Color32::from_rgb(56, 189, 248);
                     let out_col = Color32::from_rgb(239, 68, 68);
-                    // 1. Incoming fast dense packets (0.0 -> 0.5)
+                    // 1. Incoming steady packets (0.0 -> 0.5)
                     for k in 0..pkt_in {
-                        let frac = (now_sec * fast_rate * 2.0 + edge_phase + k as f32 / pkt_in as f32).rem_euclid(1.0);
+                        let frac = (now_sec * fast_rate + edge_phase + k as f32 / pkt_in as f32).rem_euclid(1.0);
                         let t = frac * 0.5;
                         if let Some(pw) = rustflow_renderer::sample_polyline_at(&world_pts, t) {
                             let ps = world_to_screen(canvas_rect, app, pw);
@@ -3507,17 +3534,17 @@ pub(super) fn draw_edge(
                             painter.circle_filled(ps, (r * 0.38).max(1.0), Color32::WHITE);
                         }
                     }
-                    // 2. Pulsing choke / throttle ring at midpoint (t = 0.5)
+                    // 2. Gentle pulsing choke / throttle ring at midpoint (t = 0.5)
                     if let Some(mw) = rustflow_renderer::sample_polyline_at(&world_pts, 0.5) {
                         let ms = world_to_screen(canvas_rect, app, mw);
-                        let pulse = 0.7 + 0.3 * (now_sec * 6.0 + edge_phase * 5.0).sin().abs();
+                        let pulse = 0.78 + 0.22 * (now_sec * 3.5 + edge_phase * 5.0).sin().abs();
                         let cr = (r * 1.45 * pulse).max(4.5);
                         painter.circle_filled(ms, cr + 2.5, Color32::from_rgba_unmultiplied(239, 68, 68, 55));
                         painter.circle_stroke(ms, cr, Stroke::new(1.8_f32, Color32::from_rgb(248, 113, 113)));
                     }
                     // 3. Throttled slower, sparser packets (0.5 -> 1.0)
                     for k in 0..pkt_out {
-                        let frac = (now_sec * slow_rate * 2.0 + edge_phase + k as f32 / pkt_out as f32).rem_euclid(1.0);
+                        let frac = (now_sec * slow_rate + edge_phase + k as f32 / pkt_out as f32).rem_euclid(1.0);
                         let t = 0.5 + frac * 0.5;
                         if let Some(pw) = rustflow_renderer::sample_polyline_at(&world_pts, t) {
                             let ps = world_to_screen(canvas_rect, app, pw);
@@ -3528,8 +3555,8 @@ pub(super) fn draw_edge(
                         }
                     }
                 } else {
-                    let pkt_count = ((el.tps / 25.0).ceil() as u32).clamp(2, 8);
-                    let rate = (135.0 * speed_factor / path_len).clamp(0.10, 2.2);
+                    let pkt_count = log_pkts;
+                    let rate = (90.0 * speed_factor / path_len).clamp(0.12, 0.85);
                     let pcol = if el.is_redirect {
                         Color32::from_rgb(245, 158, 11)
                     } else {
@@ -3569,15 +3596,15 @@ pub(super) fn draw_edge(
                 let degraded = (el.tps * el.speed_multiplier).round();
                 (
                     2u8,
-                    format!("{:.0}", el.tps),
-                    Some(format!("{:.0} {eu}", degraded)),
+                    format_compact_load(el.tps),
+                    Some(format!("{} {eu}", format_compact_load(degraded))),
                     Color32::from_rgb(248, 113, 113),
                     Color32::from_rgba_unmultiplied(127, 29, 29, 238),
                 )
             } else if el.is_redirect {
                 (
                     1u8,
-                    format!("{:.0} {eu}", el.tps),
+                    format!("{} {eu}", format_compact_load(el.tps)),
                     None,
                     Color32::from_rgb(251, 191, 36),
                     Color32::from_rgba_unmultiplied(120, 53, 15, 236),
@@ -3585,7 +3612,7 @@ pub(super) fn draw_edge(
             } else {
                 (
                     0u8,
-                    format!("{:.0} {eu}", el.tps),
+                    format!("{} {eu}", format_compact_load(el.tps)),
                     None,
                     Color32::from_rgb(56, 189, 248),
                     Color32::from_rgba_unmultiplied(15, 23, 42, 224),
