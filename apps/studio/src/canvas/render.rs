@@ -3038,7 +3038,8 @@ pub(super) fn draw_edge(
             .map(|l| l.speed_multiplier.clamp(0.18, 1.0))
             .unwrap_or(1.0);
 
-    let flow_controlled = app.edge_is_flow_controlled(edge);
+    let user_anim_override = !matches!(edge.animation, EdgeAnimation::None);
+    let flow_controlled = app.edge_is_flow_controlled(edge) && !user_anim_override;
     if flow_controlled {
         let zoom = app.bridge.viewport.zoom;
         let path_len: f32 = world_pts
@@ -3862,7 +3863,8 @@ pub(super) fn draw_edge(
         }
     }
 
-    let arrow_color = if let Some(el) = cap_edge_load {
+    let arrow_color = if !user_anim_override && cap_edge_load.is_some() {
+        let el = cap_edge_load.unwrap();
         if el.overloaded {
             Color32::from_rgb(220, 38, 38)
         } else if el.is_redirect {
