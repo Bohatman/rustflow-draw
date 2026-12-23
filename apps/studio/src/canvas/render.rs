@@ -1841,10 +1841,36 @@ pub(super) fn draw_node(
                 pad_x + icon_w + 3.0 + galley.size().x + pad_x,
                 pad_top + galley.size().y + 3.0 + bar_h + 2.5,
             );
-            let pill_rect = EguiRect::from_min_size(
-                Pos2::new(srect.min.x, srect.min.y - pill_sz.y - 6.0),
-                pill_sz,
-            );
+            // Smart Top vs Bottom placement: avoid side where wires connect to this node!
+            let node_cy = node.bounds.center().y;
+            let mut has_top_wire = false;
+            let mut has_bot_wire = false;
+            for e in app.bridge.scene.edges() {
+                let other_id = if e.source_node == node.id {
+                    Some(e.target_node)
+                } else if e.target_node == node.id {
+                    Some(e.source_node)
+                } else {
+                    None
+                };
+                if let Some(oid) = other_id {
+                    if let Some(other) = app.bridge.scene.get_node(oid) {
+                        let dy = other.bounds.center().y - node_cy;
+                        if dy < -12.0 {
+                            has_top_wire = true;
+                        } else if dy > 12.0 {
+                            has_bot_wire = true;
+                        }
+                    }
+                }
+            }
+            let place_below = has_top_wire && !has_bot_wire;
+            let pill_y = if place_below {
+                srect.max.y + 6.0
+            } else {
+                srect.min.y - pill_sz.y - 6.0
+            };
+            let pill_rect = EguiRect::from_min_size(Pos2::new(srect.min.x, pill_y), pill_sz);
             painter.rect_filled(pill_rect, CornerRadius::same(6), bg_col);
             painter.rect_stroke(
                 pill_rect,
@@ -1932,13 +1958,31 @@ pub(super) fn draw_node(
         };
         let galley = painter.layout_no_wrap(
             badge_text,
-            FontId::proportional((9.5 * app.bridge.viewport.zoom.sqrt()).clamp(8.5, 11.5)),
+            FontId::proportional((9.5 * app.bridge.viewport.zoom.sqrt()).round().clamp(8.0, 12.0)),
             Color32::from_rgb(236, 253, 245),
         );
         let pad = Vec2::new(5.0, 2.0);
         let pill_sz = galley.size() + pad * 2.0;
+        // Place cleanly outside top-right (or bottom-right if top has wires) so it never sits on outgoing wires
+        let node_cy = node.bounds.center().y;
+        let has_top_wire = app.bridge.scene.edges().iter().any(|e| {
+            let oid = if e.source_node == node.id {
+                Some(e.target_node)
+            } else if e.target_node == node.id {
+                Some(e.source_node)
+            } else {
+                None
+            };
+            oid.and_then(|id| app.bridge.scene.get_node(id))
+                .is_some_and(|o| o.bounds.center().y < node_cy - 12.0)
+        });
+        let pill_y = if has_top_wire {
+            srect.max.y + 6.0
+        } else {
+            srect.min.y - pill_sz.y - 6.0
+        };
         let pill_rect = EguiRect::from_min_size(
-            Pos2::new(srect.max.x - pill_sz.x + 2.0, srect.max.y - pill_sz.y * 0.55),
+            Pos2::new(srect.max.x - pill_sz.x, pill_y),
             pill_sz,
         );
         painter.rect_filled(pill_rect, CornerRadius::same(6), Color32::from_rgba_unmultiplied(6, 78, 59, 232));
@@ -3635,15 +3679,32 @@ pub(super) fn draw_edge(
                 text_h + pad.y * 2.0 + bar_extra,
             );
 
-            let mut mid_s = world_to_screen(canvas_rect, app, mid_w);
-            if !edge.label.trim().is_empty() {
-                // Compute perpendicular normal at midpoint so TPS pill sits cleanly on the opposite side of the wire
-                let p_prev = rustflow_renderer::sample_polyline_at(&world_pts, 0.45)
+            // Smart collision-avoiding placement along the wire so adjacent edge TPS pills never overlap
+            // each other, edge labels, or symbol cards!
+            let has_lbl = !edge.label.trim().is_empty();
+            let want_below = edge.label_style.offset_y <= 0.0;
+            let lbl_half = (edge.label_style.font_size * zoom * 0.55).clamp(8.0, 22.0);
+            let candidate_ts: &[f32] = &[0.50, 0.34, 0.66, 0.24, 0.76];
+            let candidate_sides: &[f32] = if has_lbl {
+                &[1.0, -1.0]
+            } else {
+                &[0.0, 1.0, -1.0]
+            };
+
+            let mut best_center = world_to_screen(canvas_rect, app, mid_w);
+            let mut best_penalty = f32::INFINITY;
+
+            'search: for &ct in candidate_ts {
+                let Some(cw) = rustflow_renderer::sample_polyline_at(&world_pts, ct) else {
+                    continue;
+                };
+                let cs = world_to_screen(canvas_rect, app, cw);
+                let p_prev = rustflow_renderer::sample_polyline_at(&world_pts, (ct - 0.05).max(0.0))
                     .map(|p| world_to_screen(canvas_rect, app, p))
-                    .unwrap_or(mid_s);
-                let p_next = rustflow_renderer::sample_polyline_at(&world_pts, 0.55)
+                    .unwrap_or(cs);
+                let p_next = rustflow_renderer::sample_polyline_at(&world_pts, (ct + 0.05).min(1.0))
                     .map(|p| world_to_screen(canvas_rect, app, p))
-                    .unwrap_or(mid_s);
+                    .unwrap_or(cs);
                 let dir = p_next - p_prev;
                 let len = dir.length();
                 let (mut nx, mut ny) = if len > 0.5 {
@@ -3651,8 +3712,6 @@ pub(super) fn draw_edge(
                 } else {
                     (0.0, 1.0)
                 };
-                // Prefer placing TPS pill below the wire (or right for vertical wires), flipped if label is offset below
-                let want_below = edge.label_style.offset_y <= 0.0;
                 if ny.abs() >= nx.abs() {
                     if (want_below && ny < 0.0) || (!want_below && ny > 0.0) {
                         nx = -nx;
@@ -3662,17 +3721,59 @@ pub(super) fn draw_edge(
                     nx = -nx;
                     ny = -ny;
                 }
-                let lbl_half = (edge.label_style.font_size * zoom * 0.55).clamp(8.0, 22.0);
                 let perp_extent = if ny.abs() >= nx.abs() {
-                    pill_size.y * 0.5 + lbl_half + 9.0
+                    pill_size.y * 0.5 + if has_lbl { lbl_half + 9.0 } else { 11.0 }
                 } else {
-                    pill_size.x * 0.5 + 16.0
+                    pill_size.x * 0.5 + 14.0
                 };
-                mid_s.x += nx * perp_extent;
-                mid_s.y += ny * perp_extent;
+
+                for &side in candidate_sides {
+                    let cand_c = Pos2::new(
+                        cs.x + nx * perp_extent * side,
+                        cs.y + ny * perp_extent * side,
+                    );
+                    let cand_rect = EguiRect::from_center_size(cand_c, pill_size);
+                    let w0 = super::screen_to_world(canvas_rect, app, cand_rect.min - Vec2::splat(3.0));
+                    let w1 = super::screen_to_world(canvas_rect, app, cand_rect.max + Vec2::splat(3.0));
+                    let wr = Rect::new(
+                        w0.x.min(w1.x),
+                        w0.y.min(w1.y),
+                        (w1.x - w0.x).abs(),
+                        (w1.y - w0.y).abs(),
+                    );
+
+                    // Compute overlap penalty against placed pills/labels and visible nodes
+                    let mut penalty = (ct - 0.50).abs() * 2.0 + side.abs() * 0.5;
+                    for pr in placed_labels.iter() {
+                        let ox = (wr.right().min(pr.right()) - wr.x.max(pr.x)).max(0.0);
+                        let oy = (wr.bottom().min(pr.bottom()) - wr.y.max(pr.y)).max(0.0);
+                        if ox > 0.0 && oy > 0.0 {
+                            penalty += 1000.0 + ox * oy;
+                        }
+                    }
+                    for n in app.bridge.scene.nodes() {
+                        if !n.visible || matches!(n.shape, ShapeKind::Section | ShapeKind::IsoPlatform) {
+                            continue;
+                        }
+                        let nb = n.bounds.expand(8.0);
+                        let ox = (wr.right().min(nb.right()) - wr.x.max(nb.x)).max(0.0);
+                        let oy = (wr.bottom().min(nb.bottom()) - wr.y.max(nb.y)).max(0.0);
+                        if ox > 0.0 && oy > 0.0 {
+                            penalty += 500.0 + ox * oy;
+                        }
+                    }
+
+                    if penalty < best_penalty {
+                        best_penalty = penalty;
+                        best_center = cand_c;
+                        if penalty < 3.0 {
+                            break 'search;
+                        }
+                    }
+                }
             }
 
-            let pill = EguiRect::from_center_size(mid_s, pill_size);
+            let pill = EguiRect::from_center_size(best_center, pill_size);
             painter.rect_filled(pill, CornerRadius::same(6), bg);
             painter.rect_stroke(
                 pill,
