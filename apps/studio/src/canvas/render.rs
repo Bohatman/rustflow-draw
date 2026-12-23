@@ -3480,33 +3480,73 @@ pub(super) fn draw_edge(
                     cap_style,
                     if el.is_redirect { -now_sec * 36.0 * el.speed_multiplier } else { 0.0 },
                 );
-                // Auto-animated TPS packets that visibly slow down when overloaded!
+                // Auto-animated TPS packets: when overloaded, show dense fast incoming stream (t: 0..0.5)
+                // hitting a pulsing choke ring at t=0.5, then thinning & slowing down (t: 0.5..1.0)!
                 let path_len: f32 = world_pts
                     .windows(2)
                     .map(|w| w[0].distance_to(w[1]))
                     .sum::<f32>()
                     .max(48.0);
-                let pkt_count = ((el.tps / 25.0).ceil() as u32).clamp(2, 8);
-                let rate = (135.0 * speed_factor / path_len).clamp(0.10, 2.2);
-                let pcol = if el.overloaded {
-                    Color32::from_rgb(239, 68, 68)
-                } else if el.is_redirect {
-                    Color32::from_rgb(245, 158, 11)
-                } else {
-                    Color32::from_rgb(16, 185, 129)
-                };
                 let r = (4.2 * app.bridge.viewport.zoom).clamp(2.8, 7.5);
-                for k in 0..pkt_count {
-                    let t = (now_sec * rate + edge_phase + k as f32 / pkt_count as f32).rem_euclid(1.0);
-                    if let Some(pw) = rustflow_renderer::sample_polyline_at(&world_pts, t) {
-                        let ps = world_to_screen(canvas_rect, app, pw);
-                        painter.circle_filled(
-                            ps,
-                            r * 1.8,
-                            Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), 65),
-                        );
-                        painter.circle_filled(ps, r, pcol);
-                        painter.circle_filled(ps, (r * 0.4).max(1.1), Color32::WHITE);
+                if el.overloaded {
+                    let pkt_in = ((el.tps / 25.0).ceil() as u32).clamp(3, 8);
+                    let pkt_out = ((el.tps * el.speed_multiplier / 25.0).ceil() as u32)
+                        .clamp(1, pkt_in.saturating_sub(1).max(1));
+                    let fast_rate = (170.0 / path_len).clamp(0.28, 2.4);
+                    let slow_rate = (fast_rate * el.speed_multiplier.clamp(0.18, 0.80)).max(0.09);
+                    let in_col = Color32::from_rgb(56, 189, 248);
+                    let out_col = Color32::from_rgb(239, 68, 68);
+                    // 1. Incoming fast dense packets (0.0 -> 0.5)
+                    for k in 0..pkt_in {
+                        let frac = (now_sec * fast_rate * 2.0 + edge_phase + k as f32 / pkt_in as f32).rem_euclid(1.0);
+                        let t = frac * 0.5;
+                        if let Some(pw) = rustflow_renderer::sample_polyline_at(&world_pts, t) {
+                            let ps = world_to_screen(canvas_rect, app, pw);
+                            painter.circle_filled(ps, r * 1.65, Color32::from_rgba_unmultiplied(in_col.r(), in_col.g(), in_col.b(), 65));
+                            painter.circle_filled(ps, r, in_col);
+                            painter.circle_filled(ps, (r * 0.38).max(1.0), Color32::WHITE);
+                        }
+                    }
+                    // 2. Pulsing choke / throttle ring at midpoint (t = 0.5)
+                    if let Some(mw) = rustflow_renderer::sample_polyline_at(&world_pts, 0.5) {
+                        let ms = world_to_screen(canvas_rect, app, mw);
+                        let pulse = 0.7 + 0.3 * (now_sec * 6.0 + edge_phase * 5.0).sin().abs();
+                        let cr = (r * 1.45 * pulse).max(4.5);
+                        painter.circle_filled(ms, cr + 2.5, Color32::from_rgba_unmultiplied(239, 68, 68, 55));
+                        painter.circle_stroke(ms, cr, Stroke::new(1.8_f32, Color32::from_rgb(248, 113, 113)));
+                    }
+                    // 3. Throttled slower, sparser packets (0.5 -> 1.0)
+                    for k in 0..pkt_out {
+                        let frac = (now_sec * slow_rate * 2.0 + edge_phase + k as f32 / pkt_out as f32).rem_euclid(1.0);
+                        let t = 0.5 + frac * 0.5;
+                        if let Some(pw) = rustflow_renderer::sample_polyline_at(&world_pts, t) {
+                            let ps = world_to_screen(canvas_rect, app, pw);
+                            let sr = (r * 0.85).max(2.4);
+                            painter.circle_filled(ps, sr * 1.7, Color32::from_rgba_unmultiplied(out_col.r(), out_col.g(), out_col.b(), 65));
+                            painter.circle_filled(ps, sr, out_col);
+                            painter.circle_filled(ps, (sr * 0.38).max(1.0), Color32::WHITE);
+                        }
+                    }
+                } else {
+                    let pkt_count = ((el.tps / 25.0).ceil() as u32).clamp(2, 8);
+                    let rate = (135.0 * speed_factor / path_len).clamp(0.10, 2.2);
+                    let pcol = if el.is_redirect {
+                        Color32::from_rgb(245, 158, 11)
+                    } else {
+                        Color32::from_rgb(16, 185, 129)
+                    };
+                    for k in 0..pkt_count {
+                        let t = (now_sec * rate + edge_phase + k as f32 / pkt_count as f32).rem_euclid(1.0);
+                        if let Some(pw) = rustflow_renderer::sample_polyline_at(&world_pts, t) {
+                            let ps = world_to_screen(canvas_rect, app, pw);
+                            painter.circle_filled(
+                                ps,
+                                r * 1.8,
+                                Color32::from_rgba_unmultiplied(pcol.r(), pcol.g(), pcol.b(), 65),
+                            );
+                            painter.circle_filled(ps, r, pcol);
+                            painter.circle_filled(ps, (r * 0.4).max(1.1), Color32::WHITE);
+                        }
                     }
                 }
             } else {
@@ -3561,9 +3601,10 @@ pub(super) fn draw_edge(
                 .y
                 .max(right_galley.as_ref().map(|g| g.size().y).unwrap_or(0.0));
             let pad = Vec2::new(5.5, 2.5);
+            let bar_extra = if el.overloaded { 5.0_f32 } else { 0.0_f32 };
             let pill_size = Vec2::new(
                 pad.x + icon_w + 3.0 + left_galley.size().x + arrow_gap_w + right_w + pad.x,
-                text_h + pad.y * 2.0,
+                text_h + pad.y * 2.0 + bar_extra,
             );
 
             let mut mid_s = world_to_screen(canvas_rect, app, mid_w);
@@ -3611,7 +3652,8 @@ pub(super) fn draw_edge(
                 Stroke::new(1.0_f32, accent),
                 egui::StrokeKind::Inside,
             );
-            let eic = Pos2::new(pill.min.x + pad.x + icon_w * 0.45, pill.center().y);
+            let text_mid_y = pill.min.y + pad.y + text_h * 0.5;
+            let eic = Pos2::new(pill.min.x + pad.x + icon_w * 0.45, text_mid_y);
             match edge_icon {
                 2 => {
                     // Red warning triangle for degraded/slow edge
@@ -3643,7 +3685,7 @@ pub(super) fn draw_edge(
                 // Draw crisp vector degrade arrow between incoming and degraded throughput
                 let ax0 = left_x + left_w + 2.5;
                 let ax1 = left_x + left_w + arrow_gap_w - 2.5;
-                let ay = pill.center().y;
+                let ay = text_mid_y;
                 painter.line_segment([Pos2::new(ax0, ay), Pos2::new(ax1, ay)], Stroke::new(1.3_f32, accent));
                 painter.line_segment([Pos2::new(ax1 - 2.8, ay - 2.4), Pos2::new(ax1, ay)], Stroke::new(1.3_f32, accent));
                 painter.line_segment([Pos2::new(ax1 - 2.8, ay + 2.4), Pos2::new(ax1, ay)], Stroke::new(1.3_f32, accent));
@@ -3652,6 +3694,17 @@ pub(super) fn draw_edge(
                     rg,
                     Color32::WHITE,
                 );
+            }
+            if el.overloaded {
+                // Visual reduction meter bar at bottom of edge pill (full track = incoming, filled = remaining %)
+                let track = EguiRect::from_min_max(
+                    Pos2::new(pill.min.x + 5.0, pill.max.y - 5.0),
+                    Pos2::new(pill.max.x - 5.0, pill.max.y - 2.0),
+                );
+                painter.rect_filled(track, CornerRadius::same(2), Color32::from_rgba_unmultiplied(0, 0, 0, 105));
+                let rem_w = (track.width() * el.speed_multiplier.clamp(0.08, 1.0)).max(3.0);
+                let fill_r = EguiRect::from_min_size(track.min, Vec2::new(rem_w, 3.0));
+                painter.rect_filled(fill_r, CornerRadius::same(2), accent);
             }
 
             // Reserve TPS pill bounds in placed_labels so smart edge label placement never overlaps it
