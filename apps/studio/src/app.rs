@@ -1694,7 +1694,25 @@ impl BohatDrawApp {
             .map(|n| (n.id, n.flow_rule.emit_tps))
             .collect();
         for (nid, emit_tps) in source_linked {
-            let rate = (0.45 + emit_tps.max(1.0).log10() * 0.22).clamp(0.5, 1.5);
+            let out_count_edges = self
+                .bridge
+                .scene
+                .edges()
+                .iter()
+                .filter(|e| e.source_node == nid && e.target_node != nid)
+                .count()
+                .max(1);
+            let is_rr = self
+                .bridge
+                .scene
+                .get_node(nid)
+                .is_some_and(|n| n.flow_rule.dispatch == rustflow_core::FlowDispatchMode::RoundRobin && n.flow_rule.out_count == 1);
+            let base_rate = (0.45 + emit_tps.max(1.0).log10() * 0.22).clamp(0.5, 1.4);
+            let rate = if is_rr {
+                (base_rate * out_count_edges as f32).clamp(0.8, 2.6)
+            } else {
+                base_rate
+            };
             let h = nid.wrapping_mul(0x9E37_79B9_7F4A_7C15);
             let node_phase = ((h >> 32) as u32 as f32) / (u32::MAX as f32);
             let phase = (now_sec as f32) * rate + node_phase;
@@ -1778,46 +1796,78 @@ impl BohatDrawApp {
 
             let emit_count = rule.out_count.clamp(1, 20);
             let mul = rule.out_speed_multiplier.clamp(0.1, 10.0);
-            let chosen: Vec<EdgeId> = match rule.dispatch {
-                rustflow_core::FlowDispatchMode::Broadcast => out_edges,
-                rustflow_core::FlowDispatchMode::RoundRobin => {
-                    let cur = self.linked_flow.rr_cursor.entry(nid).or_insert(0);
-                    let idx = *cur % out_edges.len();
-                    *cur = cur.wrapping_add(1);
-                    vec![out_edges[idx]]
-                }
-            };
 
-            for oeid in chosen {
-                if self.linked_flow.packets.len() >= 256 {
-                    break;
-                }
-                let Some(oe) = self.bridge.scene.get_edge(oeid) else {
-                    continue;
-                };
-                let (_, base_rate, base_col, base_r) = edge_anim_params(oe);
-                let pkt_speed = if rule.sync_speed {
-                    (in_speed * mul).clamp(0.12, 4.0)
-                } else {
-                    (base_rate * mul).clamp(0.12, 4.0)
-                };
-                let pkt_col = if matches!(oe.animation, EdgeAnimation::None) {
-                    in_col
-                } else {
-                    base_col
-                };
-                for burst_idx in 0..emit_count {
-                    if self.linked_flow.packets.len() >= 256 {
-                        break;
+            match rule.dispatch {
+                rustflow_core::FlowDispatchMode::Broadcast => {
+                    for oeid in out_edges {
+                        if self.linked_flow.packets.len() >= 256 {
+                            break;
+                        }
+                        let Some(oe) = self.bridge.scene.get_edge(oeid) else {
+                            continue;
+                        };
+                        let (_, base_rate, base_col, base_r) = edge_anim_params(oe);
+                        let pkt_speed = if rule.sync_speed {
+                            (in_speed * mul).clamp(0.12, 4.0)
+                        } else {
+                            (base_rate * mul).clamp(0.12, 4.0)
+                        };
+                        let pkt_col = if matches!(oe.animation, EdgeAnimation::None) {
+                            in_col
+                        } else {
+                            base_col
+                        };
+                        for burst_idx in 0..emit_count {
+                            if self.linked_flow.packets.len() >= 256 {
+                                break;
+                            }
+                            self.linked_flow.packets.push(LinkedFlowPacket {
+                                edge_id: oeid,
+                                progress: 0.0,
+                                speed: pkt_speed,
+                                color: pkt_col,
+                                radius: base_r,
+                                delay: burst_idx as f32 * 0.14,
+                            });
+                        }
                     }
-                    self.linked_flow.packets.push(LinkedFlowPacket {
-                        edge_id: oeid,
-                        progress: 0.0,
-                        speed: pkt_speed,
-                        color: pkt_col,
-                        radius: base_r,
-                        delay: burst_idx as f32 * 0.14,
-                    });
+                }
+                rustflow_core::FlowDispatchMode::RoundRobin => {
+                    // Distribute each emitted packet across outgoing edges in round-robin order
+                    // so e.g. "1 -> 3 RR" fans out concurrently across all 3 edges instead of sequentially on 1 edge.
+                    let cur = self.linked_flow.rr_cursor.entry(nid).or_insert(0);
+                    let start_idx = *cur;
+                    *cur = cur.wrapping_add(emit_count as usize);
+                    for burst_idx in 0..emit_count {
+                        if self.linked_flow.packets.len() >= 256 {
+                            break;
+                        }
+                        let oeid = out_edges[(start_idx + burst_idx as usize) % out_edges.len()];
+                        let Some(oe) = self.bridge.scene.get_edge(oeid) else {
+                            continue;
+                        };
+                        let (_, base_rate, base_col, base_r) = edge_anim_params(oe);
+                        let pkt_speed = if rule.sync_speed {
+                            (in_speed * mul).clamp(0.12, 4.0)
+                        } else {
+                            (base_rate * mul).clamp(0.12, 4.0)
+                        };
+                        let pkt_col = if matches!(oe.animation, EdgeAnimation::None) {
+                            in_col
+                        } else {
+                            base_col
+                        };
+                        let wave = (burst_idx as usize) / out_edges.len();
+                        let lane = (burst_idx as usize) % out_edges.len();
+                        self.linked_flow.packets.push(LinkedFlowPacket {
+                            edge_id: oeid,
+                            progress: 0.0,
+                            speed: pkt_speed,
+                            color: pkt_col,
+                            radius: base_r,
+                            delay: wave as f32 * 0.16 + lane as f32 * 0.04,
+                        });
+                    }
                 }
             }
         }
