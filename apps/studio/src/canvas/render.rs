@@ -3525,11 +3525,13 @@ pub(super) fn draw_edge(
         if let Some(mid_w) = rustflow_renderer::sample_polyline_at(&world_pts, 0.5) {
             let zoom = app.bridge.viewport.zoom.max(0.05);
             let eu = el.unit.label();
-            let (edge_icon, txt, accent, bg) = if el.overloaded {
+            let font_id = FontId::proportional((9.5 * zoom.sqrt()).round().clamp(8.0, 12.0));
+            let (edge_icon, left_txt, right_txt, accent, bg) = if el.overloaded {
                 let degraded = (el.tps * el.speed_multiplier).round();
                 (
                     2u8,
-                    format!("{:.0}->{:.0} {eu}", el.tps, degraded),
+                    format!("{:.0}", el.tps),
+                    Some(format!("{:.0} {eu}", degraded)),
                     Color32::from_rgb(248, 113, 113),
                     Color32::from_rgba_unmultiplied(127, 29, 29, 238),
                 )
@@ -3537,6 +3539,7 @@ pub(super) fn draw_edge(
                 (
                     1u8,
                     format!("{:.0} {eu}", el.tps),
+                    None,
                     Color32::from_rgb(251, 191, 36),
                     Color32::from_rgba_unmultiplied(120, 53, 15, 236),
                 )
@@ -3544,18 +3547,25 @@ pub(super) fn draw_edge(
                 (
                     0u8,
                     format!("{:.0} {eu}", el.tps),
+                    None,
                     Color32::from_rgb(56, 189, 248),
                     Color32::from_rgba_unmultiplied(15, 23, 42, 224),
                 )
             };
-            let galley = painter.layout_no_wrap(
-                txt,
-                FontId::proportional((9.5 * zoom.sqrt()).round().clamp(8.0, 12.0)),
-                Color32::WHITE,
-            );
+            let left_galley = painter.layout_no_wrap(left_txt, font_id.clone(), Color32::WHITE);
+            let right_galley = right_txt.map(|rt| painter.layout_no_wrap(rt, font_id, Color32::WHITE));
             let icon_w = 11.0_f32;
+            let arrow_gap_w = if right_galley.is_some() { 13.0_f32 } else { 0.0_f32 };
+            let right_w = right_galley.as_ref().map(|g| g.size().x).unwrap_or(0.0);
+            let text_h = left_galley
+                .size()
+                .y
+                .max(right_galley.as_ref().map(|g| g.size().y).unwrap_or(0.0));
             let pad = Vec2::new(5.5, 2.5);
-            let pill_size = Vec2::new(pad.x + icon_w + 3.0 + galley.size().x + pad.x, galley.size().y + pad.y * 2.0);
+            let pill_size = Vec2::new(
+                pad.x + icon_w + 3.0 + left_galley.size().x + arrow_gap_w + right_w + pad.x,
+                text_h + pad.y * 2.0,
+            );
 
             let mut mid_s = world_to_screen(canvas_rect, app, mid_w);
             if !edge.label.trim().is_empty() {
@@ -3627,11 +3637,23 @@ pub(super) fn draw_edge(
                     painter.circle_filled(eic, 3.0, accent);
                 }
             }
-            painter.galley(
-                Pos2::new(pill.min.x + pad.x + icon_w + 3.0, pill.min.y + pad.y),
-                galley,
-                Color32::WHITE,
-            );
+            let left_x = pill.min.x + pad.x + icon_w + 3.0;
+            let left_w = left_galley.size().x;
+            painter.galley(Pos2::new(left_x, pill.min.y + pad.y), left_galley, Color32::WHITE);
+            if let Some(rg) = right_galley {
+                // Draw crisp vector degrade arrow between incoming and degraded throughput
+                let ax0 = left_x + left_w + 2.5;
+                let ax1 = left_x + left_w + arrow_gap_w - 2.5;
+                let ay = pill.center().y;
+                painter.line_segment([Pos2::new(ax0, ay), Pos2::new(ax1, ay)], Stroke::new(1.3_f32, accent));
+                painter.line_segment([Pos2::new(ax1 - 2.8, ay - 2.4), Pos2::new(ax1, ay)], Stroke::new(1.3_f32, accent));
+                painter.line_segment([Pos2::new(ax1 - 2.8, ay + 2.4), Pos2::new(ax1, ay)], Stroke::new(1.3_f32, accent));
+                painter.galley(
+                    Pos2::new(left_x + left_w + arrow_gap_w, pill.min.y + pad.y),
+                    rg,
+                    Color32::WHITE,
+                );
+            }
 
             // Reserve TPS pill bounds in placed_labels so smart edge label placement never overlaps it
             let w_min = super::screen_to_world(canvas_rect, app, pill.min - Vec2::splat(4.0));
