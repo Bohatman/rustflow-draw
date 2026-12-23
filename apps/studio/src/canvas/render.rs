@@ -1718,20 +1718,20 @@ pub(super) fn draw_node(
         let show_badge = emit_tps > 0.1 || load.effective_capacity > 0.1 || load.incoming_tps > 0.1;
         if load.overloaded {
             let pulse = 0.55 + 0.45 * (now_sec * 5.2).sin().abs();
-            let glow_col = Color32::from_rgba_unmultiplied(239, 68, 68, (185.0 * pulse) as u8);
+            let glow_col = Color32::from_rgba_unmultiplied(239, 68, 68, (195.0 * pulse) as u8);
             painter.rect_stroke(
-                srect.expand(4.0),
-                CornerRadius::same(corner as u8 + 3),
-                Stroke::new((2.6 * app.bridge.viewport.zoom.sqrt()).clamp(2.0, 4.0), glow_col),
+                srect.expand(2.0),
+                CornerRadius::same((corner as u8).saturating_add(2)),
+                Stroke::new((2.4 * app.bridge.viewport.zoom.sqrt()).clamp(1.8, 3.6), glow_col),
                 egui::StrokeKind::Outside,
             );
         } else if load.warning {
             let pulse = 0.5 + 0.5 * (now_sec * 3.5).sin().abs();
-            let glow_col = Color32::from_rgba_unmultiplied(245, 158, 11, (165.0 * pulse) as u8);
+            let glow_col = Color32::from_rgba_unmultiplied(245, 158, 11, (175.0 * pulse) as u8);
             painter.rect_stroke(
-                srect.expand(3.5),
-                CornerRadius::same(corner as u8 + 2),
-                Stroke::new((2.2 * app.bridge.viewport.zoom.sqrt()).clamp(1.6, 3.4), glow_col),
+                srect.expand(2.0),
+                CornerRadius::same((corner as u8).saturating_add(2)),
+                Stroke::new((2.0 * app.bridge.viewport.zoom.sqrt()).clamp(1.5, 3.2), glow_col),
                 egui::StrokeKind::Outside,
             );
         }
@@ -1790,10 +1790,11 @@ pub(super) fn draw_node(
                 FontId::proportional((9.5 * app.bridge.viewport.zoom.sqrt()).round().clamp(8.0, 12.0)),
                 Color32::WHITE,
             );
-            let pad = Vec2::new(5.5, 2.0);
+            let pad = Vec2::new(6.0, 2.5);
             let pill_sz = galley.size() + pad * 2.0;
+            // Place cleanly above the top-left of the card so it never overlaps the border, glow ring, or bottom edges
             let pill_rect = EguiRect::from_min_size(
-                Pos2::new(srect.min.x - 2.0, srect.max.y - pill_sz.y * 0.55),
+                Pos2::new(srect.min.x, srect.min.y - pill_sz.y - 6.0),
                 pill_sz,
             );
             painter.rect_filled(pill_rect, CornerRadius::same(6), bg_col);
@@ -3528,22 +3529,32 @@ pub(super) fn draw_edge(
         }
     }
 
-    let arrow_color = match &edge.animation {
-        EdgeAnimation::ErrorPacket { .. } => {
-            let pulse = 0.65 + 0.35 * (now_sec * 5.0 + edge_phase * 6.0).sin().abs();
-            Color32::from_rgba_unmultiplied(220, 38, 38, (255.0 * pulse) as u8)
+    let arrow_color = if let Some(el) = cap_edge_load {
+        if el.overloaded {
+            Color32::from_rgb(220, 38, 38)
+        } else if el.is_redirect {
+            Color32::from_rgb(217, 119, 6)
+        } else {
+            color
         }
-        EdgeAnimation::WarningIssue { .. } => Color32::from_rgb(217, 119, 6),
-        EdgeAnimation::NeonBeam { color: pcol, .. }
-        | EdgeAnimation::DataPackets { color: pcol, .. }
-        | EdgeAnimation::PulseParticles { color: pcol, .. } => {
-            if is_selected {
-                color
-            } else {
-                to_color32(*pcol)
+    } else {
+        match &edge.animation {
+            EdgeAnimation::ErrorPacket { .. } => {
+                let pulse = 0.65 + 0.35 * (now_sec * 5.0 + edge_phase * 6.0).sin().abs();
+                Color32::from_rgba_unmultiplied(220, 38, 38, (255.0 * pulse) as u8)
             }
+            EdgeAnimation::WarningIssue { .. } => Color32::from_rgb(217, 119, 6),
+            EdgeAnimation::NeonBeam { color: pcol, .. }
+            | EdgeAnimation::DataPackets { color: pcol, .. }
+            | EdgeAnimation::PulseParticles { color: pcol, .. } => {
+                if is_selected {
+                    color
+                } else {
+                    to_color32(*pcol)
+                }
+            }
+            _ => color,
         }
-        _ => color,
     };
     if let Some((tip, prev)) = find_end_tangent(&screen_pts) {
         draw_arrowhead(
