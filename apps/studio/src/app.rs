@@ -1382,46 +1382,70 @@ impl BohatDrawApp {
                     continue;
                 }
 
-                // Capacity-aware distribution across outgoing edges:
-                // 1) Fill each target up to its spare capacity first (auto-redirect overflow to siblings!)
+                // Capacity-aware fair water-filling distribution across outgoing edges:
+                // Splits load fairly across ALL connected targets up to each target's spare capacity,
+                // then redirects any overflow from saturated siblings to remaining targets with spare capacity!
                 let mut remaining = forward_tps;
-                let mut allocs: Vec<(EdgeId, NodeId, f32, bool)> = Vec::with_capacity(outs.len());
-                let mut any_finite_cap = false;
+                let mut allocs: Vec<(EdgeId, NodeId, f32, bool)> = outs
+                    .iter()
+                    .map(|&(eid, dst)| (eid, dst, 0.0, false))
+                    .collect();
 
-                for &(eid, dst) in &outs {
-                    let dst_cap = cap_map.get(&dst).copied().unwrap_or(0.0);
-                    if dst_cap > 0.0 {
-                        any_finite_cap = true;
-                    }
-                    allocs.push((eid, dst, 0.0, false));
-                }
+                if outs.len() > 1 {
+                    let mut spares: Vec<f32> = outs
+                        .iter()
+                        .map(|&(_, dst)| {
+                            let dst_cap = cap_map.get(&dst).copied().unwrap_or(0.0);
+                            if dst_cap > 0.0 {
+                                let dst_unit = unit_map.get(&dst).copied().unwrap_or(src_unit);
+                                let dst_cap_in_src = dst_unit.convert_to(dst_cap, src_unit);
+                                let dst_used = dst_unit
+                                    .convert_to(node_in.get(&dst).copied().unwrap_or(0.0), src_unit);
+                                (dst_cap_in_src - dst_used).max(0.0)
+                            } else {
+                                f32::INFINITY
+                            }
+                        })
+                        .collect();
 
-                if any_finite_cap && outs.len() > 1 {
-                    // Fill targets sequentially up to their remaining spare capacity so overflow redirects to sibling nodes
-                    for (idx, &(_, dst)) in outs.iter().enumerate() {
+                    let mut any_saturated = false;
+                    for _round in 0..outs.len() {
                         if remaining <= 0.01 {
                             break;
                         }
-                        let dst_cap = cap_map.get(&dst).copied().unwrap_or(0.0);
-                        let dst_unit = unit_map.get(&dst).copied().unwrap_or(src_unit);
-                        let dst_cap_in_src = if dst_cap > 0.0 {
-                            dst_unit.convert_to(dst_cap, src_unit)
-                        } else {
-                            0.0
-                        };
-                        let dst_used = dst_unit.convert_to(node_in.get(&dst).copied().unwrap_or(0.0), src_unit);
-                        let spare = if dst_cap_in_src > 0.0 {
-                            (dst_cap_in_src - dst_used).max(0.0)
-                        } else {
-                            remaining
-                        };
-                        let take = remaining.min(spare);
-                        if take > 0.01 {
-                            allocs[idx].2 += take;
-                            if idx > 0 {
-                                allocs[idx].3 = true; // redirected overflow to secondary sibling!
+                        let active_idxs: Vec<usize> = spares
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, &sp)| if sp > 0.01 { Some(i) } else { None })
+                            .collect();
+                        if active_idxs.is_empty() {
+                            break;
+                        }
+                        let equal_share = remaining / active_idxs.len() as f32;
+                        let mut distributed = 0.0_f32;
+                        let mut saturated_this_round = false;
+                        for &i in &active_idxs {
+                            let take = equal_share.min(spares[i]);
+                            if take > 0.001 {
+                                allocs[i].2 += take;
+                                if any_saturated {
+                                    allocs[i].3 = true; // received overflow redirected from a full sibling
+                                }
+                                if spares[i].is_finite() {
+                                    spares[i] = (spares[i] - take).max(0.0);
+                                    if spares[i] <= 0.01 {
+                                        saturated_this_round = true;
+                                    }
+                                }
+                                distributed += take;
                             }
-                            remaining -= take;
+                        }
+                        remaining = (remaining - distributed).max(0.0);
+                        if saturated_this_round {
+                            any_saturated = true;
+                        }
+                        if distributed <= 0.001 {
+                            break;
                         }
                     }
                     // Any leftover excess that NO sibling can handle spills across all targets -> overload & slowdown!
@@ -1432,12 +1456,9 @@ impl BohatDrawApp {
                         }
                     }
                 } else {
-                    let share = remaining / outs.len() as f32;
-                    for a in &mut allocs {
-                        a.2 = share;
-                        if !is_pure_source && src_cap > 0.0 {
-                            a.3 = true;
-                        }
+                    allocs[0].2 = remaining;
+                    if !is_pure_source && src_cap > 0.0 {
+                        allocs[0].3 = true;
                     }
                 }
 
@@ -1465,7 +1486,7 @@ impl BohatDrawApp {
             let handled = node_handled.get(&nid).copied().unwrap_or(0.0);
             let effective_load = (inc - redir).max(0.0);
             let overloaded = eff_cap > 0.0 && effective_load > eff_cap + 0.05;
-            let warning = overloaded || (eff_cap > 0.0 && effective_load >= eff_cap * 0.85);
+            let warning = overloaded || redir > 0.1;
             let speed_multiplier = if overloaded && effective_load > 0.01 {
                 (eff_cap / effective_load).clamp(0.18, 1.0)
             } else {

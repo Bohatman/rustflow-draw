@@ -1423,7 +1423,7 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         let buffered_now = app.linked_flow.counters.get(&nid).copied().unwrap_or(0);
         let load_now = app.capacity_sim.nodes.get(&nid).copied();
         if let Some(node) = app.bridge.scene.get_node_mut(nid) {
-            inspector_card(ui, "Capacity & Flow Load", |ui| {
+            inspector_card(ui, "Linked Flow & Capacity", |ui| {
                 let u_lbl = node.flow_rule.flow_unit.label();
                 let gap = ui.spacing().item_spacing.x;
                 let has_any = node.flow_rule.emit_tps > 0.0 || node.flow_rule.capacity_tps > 0.0;
@@ -1595,11 +1595,11 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         draw_visual_meter_bar(ui, frac, &lbl, col);
                     }
                 }
-            });
-            ui.add_space(4.0);
-            inspector_card(ui, "Linked Flow (IN -> OUT)", |ui| {
+                ui.add_space(6.0);
+                ui.separator();
+                ui.add_space(2.0);
                 if ui
-                    .checkbox(&mut node.flow_rule.enabled, "Enable Linked Flow")
+                    .checkbox(&mut node.flow_rule.enabled, "Enable Linked Flow (IN -> OUT)")
                     .on_hover_text("Opt-in: incoming animated edges feed this node and trigger outgoing edges based on IN/OUT ratio & hit effects")
                     .changed()
                 {
