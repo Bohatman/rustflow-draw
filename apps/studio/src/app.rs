@@ -1556,10 +1556,12 @@ impl BohatDrawApp {
     }
 
     pub fn edge_is_flow_controlled(&self, edge: &Edge) -> bool {
-        self.bridge
-            .scene
-            .get_node(edge.source_node)
-            .is_some_and(|n| n.visible && n.flow_rule.enabled)
+        matches!(edge.animation, EdgeAnimation::None)
+            && self
+                .bridge
+                .scene
+                .get_node(edge.source_node)
+                .is_some_and(|n| n.visible && n.flow_rule.enabled)
     }
 
     pub fn step_linked_flows(&mut self, now_sec: f64) {
@@ -1793,7 +1795,11 @@ impl BohatDrawApp {
                 .scene
                 .edges()
                 .iter()
-                .filter(|e| e.source_node == nid && e.target_node != nid)
+                .filter(|e| {
+                    e.source_node == nid
+                        && e.target_node != nid
+                        && matches!(e.animation, EdgeAnimation::None)
+                })
                 .map(|e| e.id)
                 .collect();
             if out_edges.is_empty() {

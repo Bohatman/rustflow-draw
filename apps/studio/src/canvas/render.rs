@@ -1738,6 +1738,7 @@ pub(super) fn draw_node(
     }
 
     // Live Capacity & TPS Load Simulation visuals (warning glow, redirect badge, slowdown indicator)
+    let mut cap_pill_drawn: Option<(EguiRect, bool)> = None;
     if let Some(load) = app.capacity_sim.nodes.get(&node.id).copied() {
         let emit_tps = node.flow_rule.emit_tps;
         let show_badge = emit_tps > 0.1 || load.effective_capacity > 0.1 || load.incoming_tps > 0.1;
@@ -1871,6 +1872,7 @@ pub(super) fn draw_node(
                 srect.min.y - pill_sz.y - 6.0
             };
             let pill_rect = EguiRect::from_min_size(Pos2::new(srect.min.x, pill_y), pill_sz);
+            cap_pill_drawn = Some((pill_rect, place_below));
             painter.rect_filled(pill_rect, CornerRadius::same(6), bg_col);
             painter.rect_stroke(
                 pill_rect,
@@ -1981,8 +1983,14 @@ pub(super) fn draw_node(
         } else {
             srect.min.y - pill_sz.y - 6.0
         };
+        let mut pill_x = srect.max.x - pill_sz.x;
+        if let Some((cap_r, cap_below)) = cap_pill_drawn {
+            if cap_below == has_top_wire && pill_x < cap_r.max.x + 5.0 {
+                pill_x = cap_r.max.x + 5.0;
+            }
+        }
         let pill_rect = EguiRect::from_min_size(
-            Pos2::new(srect.max.x - pill_sz.x, pill_y),
+            Pos2::new(pill_x, pill_y),
             pill_sz,
         );
         painter.rect_filled(pill_rect, CornerRadius::same(6), Color32::from_rgba_unmultiplied(6, 78, 59, 232));
