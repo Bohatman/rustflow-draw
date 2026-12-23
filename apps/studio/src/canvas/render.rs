@@ -1747,8 +1747,8 @@ pub(super) fn draw_node(
                 let effective_in = (load.incoming_tps - load.redirected_tps).max(load.incoming_tps);
                 (
                     format!(
-                        "{:.0}/{:.0} {u} ! {:.1}x",
-                        effective_in, load.effective_capacity, load.speed_multiplier
+                        "{:.0}/{:.0} {u} - Slow",
+                        effective_in, load.effective_capacity
                     ),
                     Color32::from_rgba_unmultiplied(185, 28, 28, 242),
                     Color32::from_rgb(252, 165, 165),
@@ -3440,7 +3440,7 @@ pub(super) fn draw_edge(
             let zoom = app.bridge.viewport.zoom.max(0.05);
             let eu = el.unit.label();
             let txt = if el.overloaded {
-                format!("{:.0} {eu} ! {:.1}x", el.tps, el.speed_multiplier)
+                format!("{:.0} {eu} - Slow", el.tps)
             } else if el.is_redirect {
                 format!("Redirect {:.0} {eu}", el.tps)
             } else {
