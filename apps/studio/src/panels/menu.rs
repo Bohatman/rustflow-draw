@@ -1840,10 +1840,10 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                 });
 
                 // Keep Undo & Redo on the left next to Menu (clear of center front-camera cutout!)
-                if icon_button(ui, ToolIcon::Undo, None, "Undo", !app.undo_stack.is_empty(), false).clicked() {
+                if modern_mobile_icon_btn(ui, ToolIcon::Undo, "Undo", !app.undo_stack.is_empty(), dark).clicked() {
                     app.undo();
                 }
-                if icon_button(ui, ToolIcon::Redo, None, "Redo", !app.redo_stack.is_empty(), false).clicked() {
+                if modern_mobile_icon_btn(ui, ToolIcon::Redo, "Redo", !app.redo_stack.is_empty(), dark).clicked() {
                     app.redo();
                 }
 
@@ -1994,7 +1994,7 @@ fn render_phone_topbar_and_dock(app: &mut BohatDrawApp, ctx: &egui::Context) {
                     }
 
                     // Quick Fit View
-                    if icon_button(ui, ToolIcon::FitView, None, "Fit View", true, false).clicked() {
+                    if modern_mobile_icon_btn(ui, ToolIcon::FitView, "Fit View", true, dark).clicked() {
                         app.fit_view();
                     }
                 });
@@ -2359,6 +2359,96 @@ pub fn render_bottom_bar(app: &mut BohatDrawApp, ctx: &egui::Context) {
                 });
             });
         });
+}
+
+fn modern_mobile_icon_btn(
+    ui: &mut egui::Ui,
+    icon: ToolIcon,
+    tooltip: &str,
+    enabled: bool,
+    dark: bool,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(
+        Vec2::splat(26.0),
+        if enabled { egui::Sense::click() } else { egui::Sense::hover() },
+    );
+    let bg = if !enabled {
+        if dark {
+            Color32::from_rgb(38, 43, 56)
+        } else {
+            Color32::from_rgb(241, 245, 249)
+        }
+    } else if resp.hovered() {
+        if dark {
+            Color32::from_rgb(63, 72, 92)
+        } else {
+            Color32::from_rgb(239, 246, 255)
+        }
+    } else if dark {
+        Color32::from_rgb(51, 58, 74)
+    } else {
+        Color32::WHITE
+    };
+    let border = if !enabled {
+        if dark {
+            Color32::from_rgb(64, 72, 90)
+        } else {
+            Color32::from_rgb(203, 213, 225)
+        }
+    } else if resp.hovered() {
+        Color32::from_rgb(59, 130, 246)
+    } else if dark {
+        Color32::from_rgb(100, 116, 139)
+    } else {
+        Color32::from_rgb(148, 163, 184)
+    };
+    let fg = if !enabled {
+        if dark {
+            Color32::from_rgb(100, 116, 139)
+        } else {
+            Color32::from_rgb(148, 163, 184)
+        }
+    } else if dark {
+        Color32::from_rgb(241, 245, 249)
+    } else {
+        Color32::from_rgb(15, 23, 42)
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 5.0, bg);
+    painter.rect_stroke(rect, 5.0, Stroke::new(1.2_f32, border), egui::StrokeKind::Inside);
+
+    let r = rect.shrink(6.5);
+    let p = |fx: f32, fy: f32| egui::pos2(r.min.x + r.width() * fx, r.min.y + r.height() * fy);
+    let st = Stroke::new(1.6_f32, fg);
+    match icon {
+        ToolIcon::Undo => {
+            painter.line_segment([p(0.18, 0.44), p(0.84, 0.44)], st);
+            painter.line_segment([p(0.18, 0.44), p(0.42, 0.20)], st);
+            painter.line_segment([p(0.18, 0.44), p(0.42, 0.68)], st);
+            painter.line_segment([p(0.84, 0.44), p(0.84, 0.78)], st);
+            painter.line_segment([p(0.56, 0.78), p(0.84, 0.78)], st);
+        }
+        ToolIcon::Redo => {
+            painter.line_segment([p(0.16, 0.44), p(0.82, 0.44)], st);
+            painter.line_segment([p(0.82, 0.44), p(0.58, 0.20)], st);
+            painter.line_segment([p(0.82, 0.44), p(0.58, 0.68)], st);
+            painter.line_segment([p(0.16, 0.44), p(0.16, 0.78)], st);
+            painter.line_segment([p(0.16, 0.78), p(0.44, 0.78)], st);
+        }
+        ToolIcon::FitView => {
+            // Crisp corner-bracket frame icon
+            painter.line_segment([p(0.08, 0.34), p(0.08, 0.08)], st);
+            painter.line_segment([p(0.08, 0.08), p(0.34, 0.08)], st);
+            painter.line_segment([p(0.66, 0.08), p(0.92, 0.08)], st);
+            painter.line_segment([p(0.92, 0.08), p(0.92, 0.34)], st);
+            painter.line_segment([p(0.08, 0.66), p(0.08, 0.92)], st);
+            painter.line_segment([p(0.08, 0.92), p(0.34, 0.92)], st);
+            painter.line_segment([p(0.66, 0.92), p(0.92, 0.92)], st);
+            painter.line_segment([p(0.92, 0.92), p(0.92, 0.66)], st);
+        }
+        _ => {}
+    }
+    resp.on_hover_text(tooltip)
 }
 
 #[derive(Clone, Copy)]
