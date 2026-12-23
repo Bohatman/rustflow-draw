@@ -1314,6 +1314,8 @@ pub struct Edge {
     pub label_style: EdgeLabelStyle,
     pub stroke: ColorRgba,
     pub stroke_width: f32,
+    #[serde(default)]
+    pub line_style: BorderStyle,
     pub animation: EdgeAnimation,
     #[serde(default)]
     pub hit_effect: NodeHitEffect,
@@ -1337,6 +1339,7 @@ impl Edge {
             label_style: EdgeLabelStyle::default(),
             stroke: ColorRgba::INDIGO_500,
             stroke_width: 2.0,
+            line_style: BorderStyle::Solid,
             animation: EdgeAnimation::None,
             hit_effect: NodeHitEffect::None,
             z_index: 0,

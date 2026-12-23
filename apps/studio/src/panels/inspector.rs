@@ -905,6 +905,84 @@ fn draw_visual_meter_bar(
     );
 }
 
+fn render_edge_line_style_row(ui: &mut egui::Ui, current: &mut BorderStyle) -> bool {
+    let mut changed = false;
+    let gap = ui.spacing().item_spacing.x;
+    let btn_w = ((ui.available_width() - gap * 4.0) / 5.0).floor().max(32.0);
+    let styles = [
+        ("Solid", BorderStyle::Solid),
+        ("Dashed", BorderStyle::Dashed),
+        ("Dotted", BorderStyle::Dotted),
+        ("Dash-Dot", BorderStyle::DashDot),
+        ("Double", BorderStyle::Double),
+    ];
+    ui.horizontal(|ui| {
+        for (tip, bs) in styles {
+            let selected = *current == bs;
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(btn_w, 26.0), Sense::click());
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let bg = if selected {
+                Color32::from_rgb(29, 78, 216)
+            } else if resp.hovered() {
+                Color32::from_rgb(238, 242, 255)
+            } else {
+                Color32::WHITE
+            };
+            let fg = if selected { Color32::WHITE } else { Color32::from_rgb(30, 41, 59) };
+            ui.painter().rect_filled(rect, 4.0, bg);
+            ui.painter().rect_stroke(
+                rect,
+                4.0,
+                Stroke::new(1.0_f32, if selected { bg } else { Color32::from_rgb(180, 188, 204) }),
+                egui::StrokeKind::Inside,
+            );
+            let y = rect.center().y;
+            let x0 = rect.min.x + 6.0;
+            let x1 = rect.max.x - 6.0;
+            match bs {
+                BorderStyle::Solid | BorderStyle::None => {
+                    ui.painter().line_segment([egui::Pos2::new(x0, y), egui::Pos2::new(x1, y)], Stroke::new(1.9_f32, fg));
+                }
+                BorderStyle::Dashed => {
+                    let mut x = x0;
+                    while x < x1 - 3.0 {
+                        ui.painter().line_segment([egui::Pos2::new(x, y), egui::Pos2::new((x + 6.0).min(x1), y)], Stroke::new(1.9_f32, fg));
+                        x += 10.0;
+                    }
+                }
+                BorderStyle::Dotted => {
+                    let mut x = x0 + 1.5;
+                    while x <= x1 {
+                        ui.painter().circle_filled(egui::Pos2::new(x, y), 1.4, fg);
+                        x += 5.0;
+                    }
+                }
+                BorderStyle::DashDot => {
+                    let mut x = x0;
+                    while x < x1 - 2.0 {
+                        ui.painter().line_segment([egui::Pos2::new(x, y), egui::Pos2::new((x + 6.0).min(x1), y)], Stroke::new(1.8_f32, fg));
+                        if x + 10.0 < x1 {
+                            ui.painter().circle_filled(egui::Pos2::new(x + 10.0, y), 1.3, fg);
+                        }
+                        x += 14.0;
+                    }
+                }
+                BorderStyle::Double => {
+                    ui.painter().line_segment([egui::Pos2::new(x0, y - 2.0), egui::Pos2::new(x1, y - 2.0)], Stroke::new(1.3_f32, fg));
+                    ui.painter().line_segment([egui::Pos2::new(x0, y + 2.0), egui::Pos2::new(x1, y + 2.0)], Stroke::new(1.3_f32, fg));
+                }
+            }
+            if resp.on_hover_text(tip).clicked() {
+                *current = bs;
+                changed = true;
+            }
+        }
+    });
+    changed
+}
+
 fn render_color_swatches(ui: &mut egui::Ui) -> Option<Color32> {
     let mut picked = None;
     let gap = ui.spacing().item_spacing.x;
@@ -1704,6 +1782,10 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                     }
                 });
                 if ui.add(egui::Slider::new(&mut edge.stroke_width, 1.0..=6.0).text("Width")).changed() {
+                    changed = true;
+                }
+                ui.add_space(4.0);
+                if render_edge_line_style_row(ui, &mut edge.line_style) {
                     changed = true;
                 }
             });

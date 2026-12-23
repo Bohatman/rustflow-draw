@@ -3401,7 +3401,12 @@ pub(super) fn draw_edge(
                     }
                 }
             } else {
-                draw_stroked_polyline(painter, &screen_pts, stroke, BorderStyle::Solid, 0.0);
+                let ls = if matches!(edge.line_style, BorderStyle::None) {
+                    BorderStyle::Solid
+                } else {
+                    edge.line_style
+                };
+                draw_stroked_polyline(painter, &screen_pts, stroke, ls, 0.0);
             }
         }
     }
