@@ -1,5 +1,5 @@
-// Bohat Draw PWA Service Worker — network-first for app shell, cache-first for static fonts/icons.
-const CACHE_NAME = 'bohat-draw-pwa-v3';
+// Bohat Draw PWA Service Worker — network-first for app shell, cache-first for static fonts/icons/hashed WASM.
+const CACHE_NAME = 'bohat-draw-pwa-v4';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -28,8 +28,16 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for static fonts and icons
-  if (url.pathname.startsWith('/fonts/') || url.pathname.endsWith('.png') || url.pathname.endsWith('.svg')) {
+  // Cache-first for static fonts, icons, and content-hashed WASM/JS bundles (never /sw.js)
+  const isHashedBundle =
+    url.pathname.endsWith('.wasm') ||
+    (url.pathname.endsWith('.js') && url.pathname !== '/sw.js' && /-[0-9a-f]{8,}\.js$/i.test(url.pathname));
+  if (
+    isHashedBundle ||
+    url.pathname.startsWith('/fonts/') ||
+    url.pathname.endsWith('.png') ||
+    url.pathname.endsWith('.svg')
+  ) {
     event.respondWith(
       caches.match(req).then((cached) => {
         if (cached) return cached;

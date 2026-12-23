@@ -134,10 +134,13 @@ impl KmStore {
     }
 
     pub fn with_path(path: PathBuf) -> Self {
-        let loaded = std::fs::read_to_string(&path)
+        let mut loaded = std::fs::read_to_string(&path)
             .ok()
             .and_then(|raw| serde_json::from_str::<Vec<KmPost>>(&raw).ok())
             .unwrap_or_default();
+        if loaded.is_empty() {
+            loaded = default_seed_posts();
+        }
         Self {
             posts: RwLock::new(loaded),
             store_path: Some(path),
@@ -167,6 +170,50 @@ impl KmStore {
             let _ = std::fs::rename(&tmp, path);
         }
     }
+}
+
+fn default_seed_posts() -> Vec<KmPost> {
+    let now = unix_now();
+    vec![
+        KmPost {
+            id: "seed01kafka".to_string(),
+            slug: "designing-high-throughput-kafka-kraft-pipelines-seed01".to_string(),
+            title: "Designing High-Throughput Apache Kafka KRaft Pipelines with Live Backpressure".to_string(),
+            subtitle: "How to model broker capacity, partition fan-out, and consumer lag visually before your next production incident.".to_string(),
+            cover_image_url: String::new(),
+            tags: vec!["Architecture".into(), "Kafka".into(), "System Design".into()],
+            body_markdown: "## Why Static Architecture Diagrams Go Stale\n\nMost system design docs show boxes and arrows at rest—never what happens when ingestion jumps from **50k msg/s** to **180k msg/s**. With **Bohat Draw**, every diagram embedded in a KM story stays interactive in 2D and 3D.\n\n{{diagram:template=apache-kafka}}\n\n### Capacity & Backpressure Checklist\n\n- **Model real throughput units:** Set `Emit` and `Capacity` in `TPS`, `msg/s`, or `Gbps` directly on each broker or consumer group.\n- **Verify failover paths:** Connect sibling consumer pools so overflow traffic redirects automatically when a primary tier saturates.\n- **Spot congestion immediately:** Overloaded links visibly slow down and pulse amber/red during walkthroughs.\n\n```yaml\n# Example KRaft controller quorum sizing\nprocess.roles: broker,controller\nnum.network.threads: 8\nnum.io.threads: 16\n```\n\nOpen this topology in **Studio** to toggle 3D elevation, run Story Mode, or export an animated GIF for your next RFC.".to_string(),
+            status: "published".to_string(),
+            author_id: "bohat-editorial".to_string(),
+            author_email: String::new(),
+            author_name: "Bohat Draw Engineering".to_string(),
+            author_avatar: None,
+            drive_file_id: None,
+            claps: 42,
+            read_minutes: 3,
+            created_at: now.saturating_sub(86400 * 3),
+            updated_at: now.saturating_sub(86400 * 3),
+        },
+        KmPost {
+            id: "seed02aws3t".to_string(),
+            slug: "production-aws-3-tier-web-architecture-walkthrough-seed02".to_string(),
+            title: "Production AWS 3-Tier Web Architecture: Edge Caching, Auto-Scaling & Failover".to_string(),
+            subtitle: "A practical reference blueprint combining CloudFront, ALB, ECS services, Redis cache, and multi-AZ Postgres.".to_string(),
+            cover_image_url: String::new(),
+            tags: vec!["Cloud".into(), "Architecture".into(), "Kubernetes".into()],
+            body_markdown: "## Interactive Reference Blueprint\n\nExplore the live multi-tier topology below—drag to pan, zoom into any tier, or launch it in Studio to simulate traffic spikes across your application fleet.\n\n{{diagram:template=aws-3tier}}\n\n### Key Design Decisions\n\n1. **Edge absorption:** Terminate TLS and cache static/API responses at CloudFront to protect origin compute.\n2. **Stateless compute tier:** Run horizontally scaled ECS/Kubernetes replicas behind an Application Load Balancer.\n3. **Read-through caching:** Offload hot read queries to Redis before hitting primary RDS storage.\n\n> Tip: Sign in with Google at the top right to publish your own engineering notes and import `.bohat.json` diagrams directly from Google Drive.".to_string(),
+            status: "published".to_string(),
+            author_id: "bohat-editorial".to_string(),
+            author_email: String::new(),
+            author_name: "Bohat Draw Engineering".to_string(),
+            author_avatar: None,
+            drive_file_id: None,
+            claps: 29,
+            read_minutes: 2,
+            created_at: now.saturating_sub(86400 * 7),
+            updated_at: now.saturating_sub(86400 * 7),
+        },
+    ]
 }
 
 fn gen_short_id() -> String {

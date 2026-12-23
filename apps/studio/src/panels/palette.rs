@@ -1300,21 +1300,25 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                                                     );
                                                                     draw_stencil_preview(ui.painter(), icon_rect, &item.shape);
                                                                 }
-                                                                let max_c = if cols == 3 { 10 } else { 14 };
-                                                                let short_lbl: String = if item.label.chars().count() > max_c {
+                                                                let display_lbl = item
+                                                                    .label
+                                                                    .strip_prefix("2.5D ")
+                                                                    .unwrap_or(&item.label);
+                                                                let max_c = if cols == 3 { 11 } else { 15 };
+                                                                let short_lbl: String = if display_lbl.chars().count() > max_c {
                                                                     format!(
                                                                         "{}..",
-                                                                        item.label.chars().take(max_c - 2).collect::<String>()
+                                                                        display_lbl.chars().take(max_c - 2).collect::<String>()
                                                                     )
                                                                 } else {
-                                                                    item.label.clone()
+                                                                    display_lbl.to_string()
                                                                 };
                                                                 ui.painter().text(
                                                                     egui::Pos2::new(rect.center().x, rect.max.y - 10.0),
                                                                     Align2::CENTER_CENTER,
                                                                     short_lbl,
                                                                     FontId::proportional(9.5),
-                                                                    Color32::from_rgb(24, 28, 42),
+                                                                    ui.visuals().text_color(),
                                                                 );
                                                             }
                                                             PaletteViewMode::IconAndName => {
@@ -1421,21 +1425,25 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                                                     );
                                                                     draw_stencil_preview(ui.painter(), icon_rect, &item.shape);
                                                                 }
-                                                                let max_c = if cols == 3 { 10 } else { 14 };
-                                                                let short_lbl: String = if item.label.chars().count() > max_c {
+                                                                let display_lbl = item
+                                                                    .label
+                                                                    .strip_prefix("2.5D ")
+                                                                    .unwrap_or(&item.label);
+                                                                let max_c = if cols == 3 { 11 } else { 15 };
+                                                                let short_lbl: String = if display_lbl.chars().count() > max_c {
                                                                     format!(
                                                                         "{}..",
-                                                                        item.label.chars().take(max_c - 2).collect::<String>()
+                                                                        display_lbl.chars().take(max_c - 2).collect::<String>()
                                                                     )
                                                                 } else {
-                                                                    item.label.clone()
+                                                                    display_lbl.to_string()
                                                                 };
                                                                 ui.painter().text(
                                                                     egui::Pos2::new(rect.center().x, rect.max.y - 10.0),
                                                                     Align2::CENTER_CENTER,
                                                                     short_lbl,
                                                                     FontId::proportional(9.5),
-                                                                    Color32::from_rgb(24, 28, 42),
+                                                                    ui.visuals().text_color(),
                                                                 );
                                                             }
                                                             PaletteViewMode::IconAndName => {

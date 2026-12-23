@@ -524,6 +524,131 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         }
     }
 
+    // First-run Quick-Start Card when canvas is empty (disappears as soon as any node is added)
+    if app.bridge.scene.nodes().is_empty()
+        && !app.show_welcome
+        && !app.show_mermaid_modal
+        && !app.show_symbol_studio
+        && app.recovered_draft.is_none()
+        && canvas_rect.width() >= 280.0
+        && canvas_rect.height() >= 260.0
+    {
+        let is_dark = matches!(app.theme_mode, rustflow_core::ThemeMode::Dark);
+        let card_bg = if is_dark {
+            Color32::from_rgba_unmultiplied(23, 28, 40, 242)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 244)
+        };
+        let card_border = if is_dark {
+            Color32::from_rgb(56, 68, 92)
+        } else {
+            Color32::from_rgb(218, 224, 234)
+        };
+        let title_col = if is_dark {
+            Color32::from_rgb(241, 245, 249)
+        } else {
+            Color32::from_rgb(15, 23, 42)
+        };
+        let sub_col = if is_dark {
+            Color32::from_rgb(148, 163, 184)
+        } else {
+            Color32::from_rgb(100, 116, 139)
+        };
+        let mut launch_demo: Option<u8> = None;
+        let card_w = (canvas_rect.width() - 32.0).clamp(248.0, 420.0);
+        egui::Area::new(egui::Id::new("empty_canvas_quickstart_card"))
+            .order(egui::Order::Middle)
+            .fixed_pos(Pos2::new(
+                canvas_rect.center().x - card_w * 0.5,
+                (canvas_rect.center().y - 96.0).max(canvas_rect.min.y + 18.0),
+            ))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::new()
+                    .fill(card_bg)
+                    .stroke(Stroke::new(1.0_f32, card_border))
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 6],
+                        blur: 20,
+                        spread: 0,
+                        color: Color32::from_black_alpha(if is_dark { 60 } else { 18 }),
+                    })
+                    .inner_margin(egui::Margin::symmetric(18, 16))
+                    .show(ui, |ui| {
+                        ui.set_width(card_w - 36.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                egui::RichText::new("Design Live 2D & 3D Architectures")
+                                    .size(14.5)
+                                    .strong()
+                                    .color(title_col),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(
+                                egui::RichText::new("Start from an interactive animated blueprint or drag any symbol onto the canvas.")
+                                    .size(11.5)
+                                    .color(sub_col),
+                            );
+                            ui.add_space(12.0);
+                            let primary_btn = egui::Button::new(
+                                egui::RichText::new("Try Live 3D + Flow Demo")
+                                    .size(12.0)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            )
+                            .fill(Color32::from_rgb(37, 99, 235))
+                            .corner_radius(7.0)
+                            .min_size(Vec2::new((card_w - 48.0).min(240.0), 30.0));
+                            if ui.add(primary_btn).clicked() {
+                                launch_demo = Some(1);
+                            }
+                            ui.add_space(8.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                                if ui.button("AWS 3-Tier").clicked() {
+                                    launch_demo = Some(2);
+                                }
+                                if ui.button("Kafka KRaft").clicked() {
+                                    launch_demo = Some(3);
+                                }
+                                if ui.button("All Templates").clicked() {
+                                    launch_demo = Some(4);
+                                }
+                            });
+                        });
+                    });
+            });
+        match launch_demo {
+            Some(1) => {
+                app.load_starter_template(
+                    "Live 3D Flow Demo",
+                    "flowchart LR\n  U((120k RPS)) ==>|HTTPS| GW[API Gateway]\n  GW ==>|Route| S1(Service Primary)\n  GW -.->|Failover| S2(Service Standby)\n  S1 ==> DB[(Postgres Primary)]\n  S2 ==> DB\n",
+                );
+                app.camera_3d.enabled = true;
+                app.pending_fit_view = true;
+            }
+            Some(2) => {
+                app.load_starter_template(
+                    "AWS 3-Tier Web App",
+                    "flowchart LR\n  U((Users)) -->|HTTPS| CF[CloudFront CDN]\n  CF --> ALB[Application LB]\n  subgraph VPC Public & App\n    ALB --> ECS1(ECS Service A)\n    ALB --> ECS2(ECS Service B)\n  end\n  subgraph Data Tier\n    ECS1 --> RDS[(RDS Postgres)]\n    ECS2 --> RDS\n    ECS1 -.->|Cache| RED[(ElastiCache Redis)]\n  end\n",
+                );
+                app.pending_fit_view = true;
+            }
+            Some(3) => {
+                app.load_starter_template(
+                    "Apache Kafka KRaft",
+                    "flowchart LR\n  P1[Orders API] ==>|Events| K1[(Kafka Broker 1)]\n  P2[Payments API] ==>|Events| K2[(Kafka Broker 2)]\n  K1 ==> C1(Analytics Consumer)\n  K2 ==> C2(Ledger Consumer)\n  C1 --> DW[(ClickHouse)]\n  C2 --> PG[(Postgres)]\n",
+                );
+                app.pending_fit_view = true;
+            }
+            Some(4) => {
+                app.show_palette = true;
+                app.palette_tab = crate::app::PaletteTab::Templates;
+            }
+            _ => {}
+        }
+    }
+
     // Subtle frosted ice-blue floating Connection Mode pill with inline Cancel + X
     let show_connect_pill = app.tap_connecting && app.connecting_from.is_some();
     if show_connect_pill {

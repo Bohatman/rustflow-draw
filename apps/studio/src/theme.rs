@@ -29,40 +29,46 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
 
     match mode {
         ThemeMode::Light => {
-            visuals.panel_fill = Color32::from_rgb(206, 206, 210);
-            visuals.window_fill = Color32::from_rgb(220, 220, 224);
-            visuals.faint_bg_color = Color32::from_rgb(194, 194, 200);
-            visuals.extreme_bg_color = Color32::from_rgb(255, 255, 255);
+            visuals.panel_fill = Color32::from_rgb(248, 250, 252);
+            visuals.window_fill = Color32::WHITE;
+            visuals.faint_bg_color = Color32::from_rgb(241, 245, 249);
+            visuals.extreme_bg_color = Color32::WHITE;
             visuals.slider_trailing_fill = true;
-            visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(208, 208, 212);
-            visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(148, 152, 166));
-            visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(16, 16, 20));
-            visuals.widgets.inactive.bg_fill = Color32::from_rgb(142, 150, 172);
-            visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(232, 234, 240);
-            visuals.widgets.inactive.bg_stroke = Stroke::new(1.2_f32, Color32::from_rgb(36, 40, 56));
-            visuals.widgets.inactive.fg_stroke = Stroke::new(1.5_f32, Color32::from_rgb(14, 18, 32));
-            visuals.widgets.hovered.bg_fill = Color32::from_rgb(236, 240, 255);
-            visuals.widgets.hovered.bg_stroke = Stroke::new(1.5_f32, Color32::from_rgb(0, 0, 140));
-            visuals.widgets.active.bg_fill = Color32::from_rgb(0, 0, 128);
-            visuals.widgets.active.bg_stroke = Stroke::new(1.2_f32, Color32::from_rgb(12, 12, 16));
+            visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(248, 250, 252);
+            visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(226, 232, 240));
+            visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(15, 23, 42));
+            visuals.widgets.inactive.bg_fill = Color32::from_rgb(241, 245, 249);
+            visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(248, 250, 252);
+            visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(203, 213, 225));
+            visuals.widgets.inactive.fg_stroke = Stroke::new(1.3_f32, Color32::from_rgb(30, 41, 59));
+            visuals.widgets.hovered.bg_fill = Color32::from_rgb(239, 246, 255);
+            visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(239, 246, 255);
+            visuals.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, Color32::from_rgb(37, 99, 235));
+            visuals.widgets.hovered.fg_stroke = Stroke::new(1.4_f32, Color32::from_rgb(29, 78, 216));
+            visuals.widgets.active.bg_fill = Color32::from_rgb(37, 99, 235);
+            visuals.widgets.active.bg_stroke = Stroke::new(1.2_f32, Color32::from_rgb(29, 78, 216));
             visuals.widgets.active.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE);
-            visuals.selection.bg_fill = Color32::from_rgb(28, 72, 196);
+            visuals.selection.bg_fill = Color32::from_rgb(37, 99, 235);
             visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
-            visuals.window_corner_radius = CornerRadius::same(1);
-            visuals.widgets.inactive.corner_radius = CornerRadius::same(2);
-            visuals.widgets.hovered.corner_radius = CornerRadius::same(2);
-            visuals.widgets.active.corner_radius = CornerRadius::same(2);
+            visuals.window_corner_radius = CornerRadius::same(8);
+            visuals.widgets.noninteractive.corner_radius = CornerRadius::same(6);
+            visuals.widgets.inactive.corner_radius = CornerRadius::same(6);
+            visuals.widgets.hovered.corner_radius = CornerRadius::same(6);
+            visuals.widgets.active.corner_radius = CornerRadius::same(6);
         }
         ThemeMode::Dark => {
-            visuals.panel_fill = Color32::from_rgb(28, 30, 38);
-            visuals.window_fill = Color32::from_rgb(34, 37, 46);
-            visuals.extreme_bg_color = Color32::from_rgb(18, 20, 26);
+            visuals.panel_fill = Color32::from_rgb(17, 21, 30);
+            visuals.window_fill = Color32::from_rgb(23, 28, 40);
+            visuals.extreme_bg_color = Color32::from_rgb(12, 15, 22);
             visuals.slider_trailing_fill = true;
-            visuals.widgets.inactive.bg_fill = Color32::from_rgb(84, 92, 114);
-            visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(52, 56, 70);
-            visuals.widgets.inactive.bg_stroke = Stroke::new(1.2_f32, Color32::from_rgb(140, 152, 180));
-            visuals.selection.bg_fill = Color32::from_rgb(76, 118, 224);
-            visuals.window_corner_radius = CornerRadius::same(2);
+            visuals.widgets.inactive.bg_fill = Color32::from_rgb(36, 43, 60);
+            visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(30, 36, 50);
+            visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(56, 68, 92));
+            visuals.selection.bg_fill = Color32::from_rgb(59, 130, 246);
+            visuals.window_corner_radius = CornerRadius::same(8);
+            visuals.widgets.inactive.corner_radius = CornerRadius::same(6);
+            visuals.widgets.hovered.corner_radius = CornerRadius::same(6);
+            visuals.widgets.active.corner_radius = CornerRadius::same(6);
         }
         ThemeMode::HighContrast => {
             visuals.panel_fill = Color32::from_rgb(245, 245, 245);
@@ -93,16 +99,16 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
 
 pub fn desktop_bg_color(mode: ThemeMode) -> Color32 {
     match mode {
-        ThemeMode::Light => Color32::from_rgb(154, 154, 160),
-        ThemeMode::Dark => Color32::from_rgb(16, 18, 24),
+        ThemeMode::Light => Color32::from_rgb(238, 242, 247),
+        ThemeMode::Dark => Color32::from_rgb(11, 15, 25),
         ThemeMode::HighContrast => Color32::from_rgb(40, 40, 40),
     }
 }
 
 pub fn canvas_bg_color(mode: ThemeMode) -> Color32 {
     match mode {
-        ThemeMode::Light => Color32::from_rgb(246, 247, 250),
-        ThemeMode::Dark => Color32::from_rgb(20, 22, 28),
+        ThemeMode::Light => Color32::from_rgb(248, 250, 252),
+        ThemeMode::Dark => Color32::from_rgb(15, 19, 28),
         ThemeMode::HighContrast => Color32::WHITE,
     }
 }
@@ -114,13 +120,14 @@ pub fn canvas_clear_rgba(mode: ThemeMode) -> [u8; 4] {
 
 pub fn platinum_window_frame(mode: ThemeMode) -> Frame {
     let (fill, border) = match mode {
-        ThemeMode::Light => (Color32::from_rgb(208, 208, 212), Color32::from_rgb(108, 112, 126)),
-        ThemeMode::Dark => (Color32::from_rgb(30, 33, 42), Color32::from_rgb(76, 84, 104)),
+        ThemeMode::Light => (Color32::WHITE, Color32::from_rgb(218, 224, 234)),
+        ThemeMode::Dark => (Color32::from_rgb(21, 26, 37), Color32::from_rgb(48, 57, 78)),
         ThemeMode::HighContrast => (Color32::WHITE, Color32::BLACK),
     };
     Frame::new()
         .fill(fill)
         .stroke(Stroke::new(1.0_f32, border))
+        .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::same(0))
 }
 
@@ -130,91 +137,94 @@ pub fn draw_platinum_titlebar(
     title: &str,
     right_badge: Option<&str>,
 ) -> bool {
-    let h = 22.0_f32;
+    let h = 26.0_f32;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), egui::Sense::hover());
-    let box_rect = Rect::from_min_size(Pos2::new(rect.min.x + 5.0, rect.min.y + 5.0), Vec2::splat(12.0));
+    let box_rect = Rect::from_min_size(Pos2::new(rect.max.x - 20.0, rect.min.y + 6.0), Vec2::splat(14.0));
     let close_resp = ui.interact(box_rect.expand(3.0), ui.id().with(("titlebar_close", title)), egui::Sense::click());
     let painter = ui.painter();
 
-    let (bg, stripe_col, text_col, border_col) = match mode {
+    let (bg, text_col, border_col, badge_bg, badge_fg) = match mode {
         ThemeMode::Light => (
-            Color32::from_rgb(212, 212, 218),
-            Color32::from_rgb(156, 156, 168),
-            Color32::from_rgb(18, 18, 26),
-            Color32::from_rgb(112, 112, 124),
+            Color32::from_rgb(248, 250, 252),
+            Color32::from_rgb(15, 23, 42),
+            Color32::from_rgb(226, 232, 240),
+            Color32::from_rgb(239, 246, 255),
+            Color32::from_rgb(29, 78, 216),
         ),
         ThemeMode::Dark => (
-            Color32::from_rgb(42, 46, 58),
-            Color32::from_rgb(64, 70, 88),
-            Color32::from_rgb(232, 236, 248),
-            Color32::from_rgb(76, 84, 104),
+            Color32::from_rgb(26, 32, 46),
+            Color32::from_rgb(236, 241, 250),
+            Color32::from_rgb(48, 57, 78),
+            Color32::from_rgb(30, 58, 138),
+            Color32::from_rgb(191, 219, 254),
         ),
         ThemeMode::HighContrast => (
-            Color32::from_rgb(235, 235, 235),
+            Color32::from_rgb(242, 242, 242),
             Color32::BLACK,
             Color32::BLACK,
+            Color32::WHITE,
             Color32::BLACK,
         ),
     };
 
-    painter.rect_filled(rect, 0.0, bg);
+    painter.rect_filled(
+        rect,
+        CornerRadius {
+            nw: 8,
+            ne: 8,
+            sw: 0,
+            se: 0,
+        },
+        bg,
+    );
     painter.line_segment(
         [rect.left_bottom(), rect.right_bottom()],
         Stroke::new(1.0_f32, border_col),
     );
 
-    for i in 0..5 {
-        let y = rect.min.y + 4.0 + i as f32 * 3.0;
-        painter.line_segment(
-            [Pos2::new(rect.min.x + 22.0, y), Pos2::new(rect.max.x - 8.0, y)],
-            Stroke::new(1.0_f32, stripe_col),
-        );
-    }
-
-    let box_fill = if close_resp.hovered() {
-        Color32::from_rgb(220, 38, 38)
-    } else {
-        bg
-    };
-    let x_col = if close_resp.hovered() {
-        Color32::WHITE
-    } else {
-        border_col
-    };
-    painter.rect_filled(box_rect, 1.0, box_fill);
-    painter.rect_stroke(box_rect, 1.0, Stroke::new(1.0_f32, border_col), egui::StrokeKind::Inside);
-    let bc = box_rect.center();
-    painter.line_segment([Pos2::new(bc.x - 2.6, bc.y - 2.6), Pos2::new(bc.x + 2.6, bc.y + 2.6)], Stroke::new(1.2_f32, x_col));
-    painter.line_segment([Pos2::new(bc.x + 2.6, bc.y - 2.6), Pos2::new(bc.x - 2.6, bc.y + 2.6)], Stroke::new(1.2_f32, x_col));
-
-    let title_w = (title.len() as f32 * 6.8 + 16.0).min((rect.width() - 48.0).max(24.0));
-    let title_bg = Rect::from_center_size(rect.center(), Vec2::new(title_w, h - 4.0));
-    painter.rect_filled(title_bg, 0.0, bg);
+    // Clean left-aligned title
     painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
+        Pos2::new(rect.min.x + 10.0, rect.center().y),
+        Align2::LEFT_CENTER,
         title,
         FontId::proportional(11.5),
         text_col,
     );
 
+    // Optional compact pill badge next to close button
     if let Some(badge) = right_badge {
-        let bw = badge.len() as f32 * 6.2 + 12.0;
-        if rect.width() > title_w + bw + 36.0 {
+        let bw = badge.len() as f32 * 5.8 + 12.0;
+        let title_w = title.len() as f32 * 6.5 + 18.0;
+        if rect.width() > title_w + bw + 28.0 {
             let brect = Rect::from_min_size(
-                Pos2::new(rect.max.x - bw - 6.0, rect.min.y + 3.0),
-                Vec2::new(bw, h - 6.0),
+                Pos2::new(box_rect.min.x - bw - 6.0, rect.min.y + 4.0),
+                Vec2::new(bw, h - 8.0),
             );
-            painter.rect_filled(brect, 2.0, bg);
+            painter.rect_filled(brect, 9.0, badge_bg);
             painter.text(
                 brect.center(),
                 Align2::CENTER_CENTER,
                 badge,
-                FontId::monospace(10.0),
-                Color32::from_rgb(0, 0, 140),
+                FontId::monospace(9.5),
+                badge_fg,
             );
         }
     }
+
+    // Modern subtle close icon on the right
+    if close_resp.hovered() {
+        painter.rect_filled(box_rect, 4.0, Color32::from_rgb(239, 68, 68));
+    }
+    let x_col = if close_resp.hovered() {
+        Color32::WHITE
+    } else if matches!(mode, ThemeMode::Dark) {
+        Color32::from_rgb(148, 163, 184)
+    } else {
+        Color32::from_rgb(100, 116, 139)
+    };
+    let bc = box_rect.center();
+    painter.line_segment([Pos2::new(bc.x - 3.0, bc.y - 3.0), Pos2::new(bc.x + 3.0, bc.y + 3.0)], Stroke::new(1.4_f32, x_col));
+    painter.line_segment([Pos2::new(bc.x + 3.0, bc.y - 3.0), Pos2::new(bc.x - 3.0, bc.y + 3.0)], Stroke::new(1.4_f32, x_col));
     close_resp.clicked()
 }
 
@@ -1233,42 +1243,75 @@ pub fn icon_button(
     enabled: bool,
     primary: bool,
 ) -> egui::Response {
-    let text_w = label.map(|l| l.len() as f32 * 6.4 + 4.0).unwrap_or(0.0);
-    let size = Vec2::new(22.0 + text_w, 22.0);
+    let dark = ui.visuals().dark_mode;
+    let text_w = label.map(|l| l.len() as f32 * 6.0 + 5.0).unwrap_or(0.0);
+    let size = Vec2::new(24.0 + text_w, 24.0);
     let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     let bg = if !enabled {
-        Color32::from_rgb(206, 206, 210)
+        if dark {
+            Color32::from_rgb(26, 31, 44)
+        } else {
+            Color32::from_rgb(241, 245, 249)
+        }
     } else if primary {
         if resp.hovered() {
-            Color32::from_rgb(20, 40, 165)
+            Color32::from_rgb(29, 78, 216)
         } else {
-            Color32::from_rgb(0, 0, 128)
+            Color32::from_rgb(37, 99, 235)
         }
     } else if resp.hovered() {
-        Color32::from_rgb(244, 246, 255)
+        if dark {
+            Color32::from_rgb(44, 54, 78)
+        } else {
+            Color32::from_rgb(239, 246, 255)
+        }
+    } else if dark {
+        Color32::from_rgb(32, 38, 54)
     } else {
-        Color32::from_rgb(228, 228, 232)
+        Color32::WHITE
     };
     let fg = if !enabled {
-        Color32::from_rgb(138, 138, 146)
+        if dark {
+            Color32::from_rgb(90, 102, 126)
+        } else {
+            Color32::from_rgb(160, 170, 188)
+        }
     } else if primary {
         Color32::WHITE
+    } else if resp.hovered() {
+        if dark {
+            Color32::from_rgb(147, 197, 253)
+        } else {
+            Color32::from_rgb(29, 78, 216)
+        }
+    } else if dark {
+        Color32::from_rgb(226, 232, 240)
     } else {
-        Color32::from_rgb(18, 18, 26)
+        Color32::from_rgb(30, 41, 59)
     };
-    let border = if resp.hovered() && enabled {
-        Color32::from_rgb(0, 0, 128)
+    let border = if !enabled {
+        if dark {
+            Color32::from_rgb(38, 45, 62)
+        } else {
+            Color32::from_rgb(226, 232, 240)
+        }
+    } else if primary {
+        Color32::from_rgb(29, 78, 216)
+    } else if resp.hovered() {
+        Color32::from_rgb(59, 130, 246)
+    } else if dark {
+        Color32::from_rgb(56, 68, 92)
     } else {
-        Color32::from_rgb(36, 36, 44)
+        Color32::from_rgb(203, 213, 225)
     };
-    ui.painter().rect_filled(rect, 1.5, bg);
-    ui.painter().rect_stroke(rect, 1.5, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
-    let icon_rect = Rect::from_min_size(Pos2::new(rect.min.x + 3.0, rect.min.y + 3.0), Vec2::splat(16.0));
+    ui.painter().rect_filled(rect, 6.0, bg);
+    ui.painter().rect_stroke(rect, 6.0, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+    let icon_rect = Rect::from_min_size(Pos2::new(rect.min.x + 4.0, rect.min.y + 4.0), Vec2::splat(16.0));
     draw_tool_icon(ui.painter(), icon_rect, icon, fg);
     if let Some(lbl) = label {
         ui.painter().text(
-            Pos2::new(rect.min.x + 21.0, rect.center().y),
+            Pos2::new(rect.min.x + 22.0, rect.center().y),
             Align2::LEFT_CENTER,
             lbl,
             FontId::proportional(11.0),

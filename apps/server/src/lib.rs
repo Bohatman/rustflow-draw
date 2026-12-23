@@ -624,7 +624,7 @@ async fn static_cache_headers(
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/html"));
-        if is_html {
+        if is_html || path == "/sw.js" || path == "/manifest.webmanifest" {
             res.headers_mut().insert(
                 header::CACHE_CONTROL,
                 HeaderValue::from_static("no-cache"),

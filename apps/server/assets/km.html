@@ -4,7 +4,18 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Bohat Draw KM — Engineering Stories &amp; Architecture Notes</title>
-  <meta name="description" content="Engineering stories, architecture guides, and live diagrams by Bohat Draw creators." />
+  <meta name="description" content="Engineering stories, architecture guides, and live interactive 2D/3D diagrams by Bohat Draw creators." />
+  <link rel="canonical" href="https://draw.bohat.info/km" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://draw.bohat.info/km" />
+  <meta property="og:site_name" content="Bohat Draw" />
+  <meta property="og:title" content="Bohat Draw KM — Engineering Stories &amp; Live Architecture Notes" />
+  <meta property="og:description" content="Read and publish engineering design docs, postmortems, and architecture stories with live embedded 2D/3D Bohat Draw diagrams." />
+  <meta property="og:image" content="https://draw.bohat.info/og-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Bohat Draw KM — Engineering Stories &amp; Live Architecture Notes" />
+  <meta name="twitter:description" content="Engineering design docs and architecture stories with live embedded 2D/3D diagrams." />
+  <meta name="twitter:image" content="https://draw.bohat.info/og-preview.png" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=3" />
   <style>
     :root {
@@ -586,9 +597,17 @@
     }
     .hidden { display: none !important; }
     @media (max-width: 640px) {
-      .nav { padding: 0 12px; gap: 8px; }
-      .brand { font-size: 18px; }
+      .nav { padding: 0 10px; gap: 6px; height: 54px; }
+      .nav-left { gap: 8px; flex-shrink: 0; }
+      .brand { font-size: 16px; gap: 6px; }
+      .brand-name { display: none; }
       .search-box { display: none; }
+      .nav-right { gap: 4px; flex-shrink: 1; min-width: 0; }
+      .nav-btn { padding: 5px 8px; font-size: 12.5px; gap: 4px; white-space: nowrap; }
+      #themeBtn { display: none; }
+      .feed-wrap, .reader-wrap, .writer-wrap { padding-left: 14px; padding-right: 14px; }
+      .topic-bar { gap: 6px; padding-bottom: 10px; }
+      .topic-pill { flex-shrink: 0; white-space: nowrap; }
       .story-card { gap: 14px; }
       .story-thumb { width: 92px; height: 72px; }
       .story-title { font-size: 18px; }
@@ -601,8 +620,8 @@
   <header class="nav">
     <div class="nav-left">
       <a class="brand" href="/km" id="brandHomeLink">
-        <img src="/favicon.svg?v=3" alt="Bohat Draw" width="28" height="28" style="border-radius:7px;display:block;" />
-        <span>Bohat Draw</span>
+        <img src="/favicon.svg?v=3" alt="Bohat Draw" width="28" height="28" style="border-radius:7px;display:block;flex-shrink:0;" />
+        <span class="brand-name">Bohat Draw</span>
         <span class="km-pill">KM</span>
       </a>
       <div class="search-box">

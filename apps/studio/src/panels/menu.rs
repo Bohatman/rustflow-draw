@@ -36,11 +36,17 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
         .frame(
             Frame::new()
                 .fill(match app.theme_mode {
-                    ThemeMode::Dark => Color32::from_rgb(30, 33, 42),
-                    _ => Color32::from_rgb(232, 232, 236),
+                    ThemeMode::Dark => Color32::from_rgb(17, 21, 30),
+                    _ => Color32::WHITE,
                 })
-                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(120, 120, 132)))
-                .inner_margin(Margin::symmetric(if is_phone { 4 } else { 8 }, 3)),
+                .stroke(Stroke::new(
+                    1.0_f32,
+                    match app.theme_mode {
+                        ThemeMode::Dark => Color32::from_rgb(42, 50, 68),
+                        _ => Color32::from_rgb(226, 232, 240),
+                    },
+                ))
+                .inner_margin(Margin::symmetric(if is_phone { 4 } else { 10 }, 4)),
         )
         .show(ctx, |ui| {
             ScrollArea::horizontal()
@@ -50,8 +56,12 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                     ui.horizontal(|ui| {
                         draw_prism_badge(ui);
                         ui.strong(
-                            RichText::new(if is_phone { "Bohat" } else { "Bohat Draw" })
-                                .color(Color32::from_rgb(0, 0, 140)),
+                            RichText::new(if is_phone { "Bohat" } else { "Bohat Draw" }).color(
+                                match app.theme_mode {
+                                    ThemeMode::Dark => Color32::from_rgb(226, 232, 240),
+                                    _ => Color32::from_rgb(15, 23, 42),
+                                },
+                            ),
                         );
                         ui.separator();
 
@@ -457,10 +467,16 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
         .frame(
             Frame::new()
                 .fill(match app.theme_mode {
-                    ThemeMode::Dark => Color32::from_rgb(36, 39, 48),
-                    _ => Color32::from_rgb(220, 220, 224),
+                    ThemeMode::Dark => Color32::from_rgb(22, 27, 38),
+                    _ => Color32::from_rgb(248, 250, 252),
                 })
-                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(132, 132, 144)))
+                .stroke(Stroke::new(
+                    1.0_f32,
+                    match app.theme_mode {
+                        ThemeMode::Dark => Color32::from_rgb(42, 50, 68),
+                        _ => Color32::from_rgb(226, 232, 240),
+                    },
+                ))
                 .inner_margin(Margin::symmetric(if is_phone { 4 } else { 8 }, 4)),
         )
         .show(ctx, |ui| {
@@ -469,6 +485,7 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
                         if ui
                             .selectable_label(app.show_palette, "Symbols")
                             .on_hover_text("Toggle Left Symbols Panel")
@@ -501,10 +518,10 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                         }
                         ui.separator();
 
-                if icon_button(ui, ToolIcon::NewFile, Some("New"), "Create New Empty Space", true, false).clicked() {
+                if icon_button(ui, ToolIcon::NewFile, None, "New Empty Space", true, false).clicked() {
                     app.new_blank_diagram();
                 }
-                if icon_button(ui, ToolIcon::OpenFile, Some("Open"), "Open Local .json / .drawio", true, false).clicked() {
+                if icon_button(ui, ToolIcon::OpenFile, None, "Open Local .json / .drawio", true, false).clicked() {
                     app.open_file(ctx);
                 }
                 ui.separator();
@@ -542,7 +559,7 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                 if icon_button(ui, ToolIcon::ZoomIn, None, "Zoom In (Ctrl++)", true, false).clicked() {
                     app.zoom_step(1.15);
                 }
-                if icon_button(ui, ToolIcon::FitView, Some("Fit"), "Fit View (Ctrl+1)", true, false).clicked() {
+                if icon_button(ui, ToolIcon::FitView, None, "Fit View (Ctrl+1)", true, false).clicked() {
                     app.fit_view();
                 }
                 egui::ComboBox::from_id_salt("tb_bg_style")
@@ -962,7 +979,7 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                 }
                 ui.separator();
 
-                if icon_button(ui, ToolIcon::Image, Some("Image"), "Add Image or Set Selected Image", true, false).clicked() {
+                if icon_button(ui, ToolIcon::Image, None, "Add Image or Set Selected Image", true, false).clicked() {
                     let target = app
                         .bridge
                         .selection
@@ -977,7 +994,7 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                         });
                     app.trigger_image_upload(target, ctx);
                 }
-                if icon_button(ui, ToolIcon::Symbol, Some("Symbol"), "Open Symbol Studio", true, false).clicked() {
+                if icon_button(ui, ToolIcon::Symbol, None, "Open Symbol Studio", true, false).clicked() {
                     app.show_symbol_studio = true;
                 }
                 if icon_button(ui, ToolIcon::Png, Some("PNG"), "Copy as 2x PNG", true, false).clicked() {
@@ -986,15 +1003,15 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                 if icon_button(ui, ToolIcon::Gif, Some("GIF"), "Copy as Animated GIF", true, true).clicked() {
                     app.copy_diagram_gif();
                 }
-                if icon_button(ui, ToolIcon::Layout, Some("Layout"), "Hierarchical Auto-Layout", true, false).clicked() {
+                if icon_button(ui, ToolIcon::Layout, None, "Hierarchical Auto-Layout", true, false).clicked() {
                     app.push_undo();
                     app.bridge.trigger_auto_layout(LayoutAlgorithm::Hierarchical, 0.35);
                     app.broadcast_scene_snapshot();
                 }
                 let share_lbl = if app.collab.connected {
-                    format!("Copy Link ({})", app.collab.peers.len())
+                    format!("Share ({})", app.collab.peers.len())
                 } else {
-                    "Copy Link".to_string()
+                    "Share".to_string()
                 };
                 let link_resp = icon_button(
                     ui,
