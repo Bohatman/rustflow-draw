@@ -1279,35 +1279,35 @@ fn draw_edges_3d(
                     }
                 }
             }
-            EdgeAnimation::ErrorPacket {
-                speed,
-                packet_count,
-            } => {
-                let err_col = Color32::from_rgb(220, 38, 38);
+            EdgeAnimation::ErrorPacket { .. } => {
+                // Match 2D: static broken red alert line (no flow movement) with gently pulsing red X at midpoint
+                let pulse = 0.65 + 0.35 * (now_sec * 5.0 + edge_phase * 6.0).sin().abs();
+                let err_col = Color32::from_rgba_unmultiplied(220, 38, 38, (255.0 * pulse) as u8);
                 draw_stroked_polyline(
                     painter,
                     &screen_pts,
-                    Stroke::new(stroke_w, err_col),
+                    Stroke::new(stroke_w + 0.4, err_col),
                     base_line_style,
-                    -now_sec * 32.0,
+                    0.0,
                 );
-                let count = (*packet_count).clamp(1, 6);
-                let rate = ((*speed).max(20.0) * zoom / path_len_px).clamp(0.15, 1.5);
-                for i in 0..count {
-                    let t = (now_sec * rate + edge_phase + i as f32 / count as f32).rem_euclid(1.0);
-                    if let Some((pos, _)) = sample_screen_polyline_at(&screen_pts, t) {
-                        let r = (5.5 * zoom).clamp(4.0, 9.0);
-                        painter.circle_filled(pos, r, err_col);
-                        let d = r * 0.48;
-                        painter.line_segment(
-                            [Pos2::new(pos.x - d, pos.y - d), Pos2::new(pos.x + d, pos.y + d)],
-                            Stroke::new(1.5_f32, Color32::WHITE),
-                        );
-                        painter.line_segment(
-                            [Pos2::new(pos.x + d, pos.y - d), Pos2::new(pos.x - d, pos.y + d)],
-                            Stroke::new(1.5_f32, Color32::WHITE),
-                        );
-                    }
+                if let Some((pos, _)) = sample_screen_polyline_at(&screen_pts, 0.5) {
+                    let r = (6.0 * zoom).clamp(4.5, 10.5);
+                    painter.circle_filled(
+                        pos,
+                        r * 1.45,
+                        Color32::from_rgba_unmultiplied(220, 38, 38, (80.0 * pulse) as u8),
+                    );
+                    painter.circle_filled(pos, r, Color32::from_rgb(220, 38, 38));
+                    painter.circle_stroke(pos, r, Stroke::new(1.2_f32, Color32::WHITE));
+                    let d = r * 0.45;
+                    painter.line_segment(
+                        [Pos2::new(pos.x - d, pos.y - d), Pos2::new(pos.x + d, pos.y + d)],
+                        Stroke::new(1.6_f32, Color32::WHITE),
+                    );
+                    painter.line_segment(
+                        [Pos2::new(pos.x + d, pos.y - d), Pos2::new(pos.x - d, pos.y + d)],
+                        Stroke::new(1.6_f32, Color32::WHITE),
+                    );
                 }
                 if !matches!(edge.hit_effect, rustflow_core::NodeHitEffect::None) {
                     let cycle = (now_sec * 0.85 + edge_phase).rem_euclid(1.0);
@@ -1316,7 +1316,7 @@ fn draw_edges_3d(
                             pending_hits.push(PendingHitEffect {
                                 target_node: edge.target_node,
                                 effect: edge.hit_effect,
-                                color: err_col,
+                                color: Color32::from_rgb(220, 38, 38),
                                 progress: cycle / 0.45,
                                 impact_pos,
                             });
