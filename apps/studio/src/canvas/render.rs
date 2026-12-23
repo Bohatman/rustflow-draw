@@ -3586,6 +3586,7 @@ pub(super) fn draw_edge(
             }
         }
     }
+    }
     // Live TPS pill on edge when capacity simulation is active on this wire
     if let Some(el) = cap_edge_load {
         if let Some(mid_w) = rustflow_renderer::sample_polyline_at(&world_pts, 0.5) {
@@ -3744,7 +3745,6 @@ pub(super) fn draw_edge(
                 (w_max.y - w_min.y).abs(),
             ));
         }
-    }
     }
 
     // Keep ErrorShake / WarningAlert corner badges permanently visible while the edge animation is active

@@ -1676,6 +1676,42 @@ impl BohatDrawApp {
             }
         }
 
+        // 1b. Self-emit from Source nodes (emit_tps > 0) that also have Linked Flow enabled and no incoming edges
+        let incoming_targets: std::collections::HashSet<NodeId> = self
+            .bridge
+            .scene
+            .edges()
+            .iter()
+            .filter(|e| e.source_node != e.target_node)
+            .map(|e| e.target_node)
+            .collect();
+        let source_linked: Vec<(NodeId, f32)> = self
+            .bridge
+            .scene
+            .nodes()
+            .iter()
+            .filter(|n| n.visible && n.flow_rule.enabled && n.flow_rule.emit_tps > 0.0 && !incoming_targets.contains(&n.id))
+            .map(|n| (n.id, n.flow_rule.emit_tps))
+            .collect();
+        for (nid, emit_tps) in source_linked {
+            let rate = (0.45 + emit_tps.max(1.0).log10() * 0.22).clamp(0.5, 1.5);
+            let h = nid.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let node_phase = ((h >> 32) as u32 as f32) / (u32::MAX as f32);
+            let phase = (now_sec as f32) * rate + node_phase;
+            let cycle = phase.floor() as i64;
+            let key = (nid ^ 0x5053_5243_u64, 0);
+            if let Some(&prev) = self.linked_flow.last_free_cycles.get(&key) {
+                if cycle > prev {
+                    let hits = (cycle - prev).min(3);
+                    let src_col = ColorRgba::new(0.15, 0.55, 0.96, 1.0);
+                    for _ in 0..hits {
+                        arrivals.push((nid, rate.clamp(0.45, 0.95), src_col));
+                    }
+                }
+            }
+            self.linked_flow.last_free_cycles.insert(key, cycle);
+        }
+
         // 2. Advance active linked-flow packets and detect arrivals.
         let mut completed: Vec<(EdgeId, f32, ColorRgba)> = Vec::new();
         for pkt in &mut self.linked_flow.packets {
