@@ -590,7 +590,8 @@ fn point_in_polygon(pt: Pos2, poly: &[Pos2]) -> bool {
 }
 
 fn side_quad_is_front(b0: Pos2, b1: Pos2, t0: Pos2) -> bool {
-    (b1.x - b0.x) * (t0.y - b0.y) - (b1.y - b0.y) * (t0.x - b0.x) > 0.0
+    let cross = (b1.x - b0.x) * (t0.y - b0.y) - (b1.y - b0.y) * (t0.x - b0.x);
+    cross > 1.5 && (b1 - b0).length_sq() > 0.5 && (t0 - b0).length_sq() > 0.5
 }
 
 pub(super) fn hit_test_node_3d(
@@ -1570,7 +1571,13 @@ fn draw_node_3d(
         } else {
             Stroke::new(stroke_w * 0.85, stroke_col)
         };
-        painter.add(Shape::convex_polygon(vec![b0, b1, t1, t0], side_col, side_stroke));
+        painter.add(Shape::convex_polygon(vec![b0, b1, t1, t0], side_col, Stroke::NONE));
+        if side_stroke != Stroke::NONE {
+            painter.line_segment([b0, b1], side_stroke);
+            painter.line_segment([b1, t1], side_stroke);
+            painter.line_segment([t1, t0], side_stroke);
+            painter.line_segment([t0, b0], side_stroke);
+        }
 
         // Server rack horizontal lines & status LEDs on front-facing side faces
         if is_server && h > 18.0 {
@@ -1937,11 +1944,20 @@ fn draw_node_3d(
                 let normal = Vec3::new(bp.y - a.y, -(bp.x - a.x), 0.0).normalized();
                 let shaded = Camera3D::shade_face(layer.fill, normal);
                 let side_col = color_with_opacity(shaded, node.style.opacity);
+                let lb0 = l_bot[i];
+                let lb1 = l_bot[j];
+                let lt1 = l_top[j];
+                let lt0 = l_top[i];
+                let ls = Stroke::new(l_stroke_w * 0.75, l_stroke_c);
                 painter.add(Shape::convex_polygon(
-                    vec![l_bot[i], l_bot[j], l_top[j], l_top[i]],
+                    vec![lb0, lb1, lt1, lt0],
                     side_col,
-                    Stroke::new(l_stroke_w * 0.75, l_stroke_c),
+                    Stroke::NONE,
                 ));
+                painter.line_segment([lb0, lb1], ls);
+                painter.line_segment([lb1, lt1], ls);
+                painter.line_segment([lt1, lt0], ls);
+                painter.line_segment([lt0, lb0], ls);
             }
             let top_shaded = Camera3D::shade_face(layer.fill, Vec3::new(0.0, 0.0, 1.0));
             let top_col = color_with_opacity(top_shaded, node.style.opacity);
