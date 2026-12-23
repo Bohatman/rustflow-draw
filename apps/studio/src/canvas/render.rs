@@ -1737,64 +1737,86 @@ pub(super) fn draw_node(
         }
         if show_badge {
             let u = load.unit.label();
-            let (badge_text, bg_col, border_col) = if emit_tps > 0.1 && load.effective_capacity <= 0.1 {
-                (
-                    format!("{:.0} {u} ->", emit_tps),
-                    Color32::from_rgba_unmultiplied(29, 78, 216, 236),
-                    Color32::from_rgb(147, 197, 253),
-                )
-            } else if load.overloaded {
-                let effective_in = (load.incoming_tps - load.redirected_tps).max(load.incoming_tps);
-                let handled = effective_in.min(load.effective_capacity);
-                let over = (effective_in - load.effective_capacity).max(0.0);
-                (
-                    format!(
-                        "{:.0}/{:.0} {u} (+{:.0} slow)",
-                        handled, load.effective_capacity, over
-                    ),
-                    Color32::from_rgba_unmultiplied(185, 28, 28, 242),
-                    Color32::from_rgb(252, 165, 165),
-                )
-            } else if load.redirected_tps > 0.1 {
-                (
-                    format!(
-                        "{:.0}/{:.0} {u} (+{:.0}->)",
-                        (load.incoming_tps - load.redirected_tps).max(0.0),
-                        load.effective_capacity,
-                        load.redirected_tps
-                    ),
-                    Color32::from_rgba_unmultiplied(180, 83, 9, 238),
-                    Color32::from_rgb(252, 211, 77),
-                )
-            } else if load.effective_capacity > 0.1 {
-                (
-                    format!("{:.0}/{:.0} {u}", load.incoming_tps, load.effective_capacity),
-                    if load.warning {
-                        Color32::from_rgba_unmultiplied(180, 83, 9, 236)
-                    } else {
-                        Color32::from_rgba_unmultiplied(6, 95, 70, 236)
-                    },
-                    if load.warning {
-                        Color32::from_rgb(251, 191, 36)
-                    } else {
-                        Color32::from_rgb(52, 211, 153)
-                    },
-                )
-            } else {
-                (
-                    format!("{:.0} {u}", load.incoming_tps),
-                    Color32::from_rgba_unmultiplied(30, 64, 175, 232),
-                    Color32::from_rgb(147, 197, 253),
-                )
-            };
+            // Visual telemetry pill: vector icon + compact numbers + live mini progress bar
+            // icon_kind: 0=source(arrow), 1=healthy(check), 2=redirect(branch), 3=overload(triangle)
+            let (icon_kind, badge_text, fill_frac, accent_col, bg_col, border_col) =
+                if emit_tps > 0.1 && load.effective_capacity <= 0.1 {
+                    (
+                        0u8,
+                        format!("{:.0} {u}", emit_tps),
+                        1.0_f32,
+                        Color32::from_rgb(96, 165, 250),
+                        Color32::from_rgba_unmultiplied(23, 37, 84, 238),
+                        Color32::from_rgb(96, 165, 250),
+                    )
+                } else if load.overloaded {
+                    let effective_in = (load.incoming_tps - load.redirected_tps).max(load.incoming_tps);
+                    let handled = effective_in.min(load.effective_capacity);
+                    let over = (effective_in - load.effective_capacity).max(0.0);
+                    (
+                        3u8,
+                        format!("{:.0}/{:.0} +{:.0}", handled, load.effective_capacity, over),
+                        1.0_f32,
+                        Color32::from_rgb(248, 113, 113),
+                        Color32::from_rgba_unmultiplied(127, 29, 29, 242),
+                        Color32::from_rgb(248, 113, 113),
+                    )
+                } else if load.redirected_tps > 0.1 {
+                    let handled = (load.incoming_tps - load.redirected_tps).max(0.0);
+                    (
+                        2u8,
+                        format!("{:.0}/{:.0} +{:.0}", handled, load.effective_capacity, load.redirected_tps),
+                        1.0_f32,
+                        Color32::from_rgb(251, 191, 36),
+                        Color32::from_rgba_unmultiplied(120, 53, 15, 240),
+                        Color32::from_rgb(251, 191, 36),
+                    )
+                } else if load.effective_capacity > 0.1 {
+                    let frac = (load.incoming_tps / load.effective_capacity).clamp(0.0, 1.0);
+                    (
+                        if load.warning { 3u8 } else { 1u8 },
+                        format!("{:.0}/{:.0} {u}", load.incoming_tps, load.effective_capacity),
+                        frac,
+                        if load.warning {
+                            Color32::from_rgb(251, 191, 36)
+                        } else {
+                            Color32::from_rgb(52, 211, 153)
+                        },
+                        if load.warning {
+                            Color32::from_rgba_unmultiplied(120, 53, 15, 238)
+                        } else {
+                            Color32::from_rgba_unmultiplied(6, 78, 59, 238)
+                        },
+                        if load.warning {
+                            Color32::from_rgb(251, 191, 36)
+                        } else {
+                            Color32::from_rgb(52, 211, 153)
+                        },
+                    )
+                } else {
+                    (
+                        1u8,
+                        format!("{:.0} {u}", load.incoming_tps),
+                        0.6_f32,
+                        Color32::from_rgb(56, 189, 248),
+                        Color32::from_rgba_unmultiplied(15, 23, 42, 232),
+                        Color32::from_rgb(56, 189, 248),
+                    )
+                };
+
             let galley = painter.layout_no_wrap(
                 badge_text,
                 FontId::proportional((9.5 * app.bridge.viewport.zoom.sqrt()).round().clamp(8.0, 12.0)),
                 Color32::WHITE,
             );
-            let pad = Vec2::new(6.0, 2.5);
-            let pill_sz = galley.size() + pad * 2.0;
-            // Place cleanly above the top-left of the card so it never overlaps the border, glow ring, or bottom edges
+            let icon_w = 13.0_f32;
+            let pad_x = 6.0_f32;
+            let pad_top = 3.0_f32;
+            let bar_h = 3.0_f32;
+            let pill_sz = Vec2::new(
+                pad_x + icon_w + 3.0 + galley.size().x + pad_x,
+                pad_top + galley.size().y + 3.0 + bar_h + 2.5,
+            );
             let pill_rect = EguiRect::from_min_size(
                 Pos2::new(srect.min.x, srect.min.y - pill_sz.y - 6.0),
                 pill_sz,
@@ -1806,7 +1828,69 @@ pub(super) fn draw_node(
                 Stroke::new(1.0_f32, border_col),
                 egui::StrokeKind::Inside,
             );
-            painter.galley(pill_rect.min + pad, galley, Color32::WHITE);
+
+            // Draw crisp vector status icon on the left
+            let ic = Pos2::new(
+                pill_rect.min.x + pad_x + icon_w * 0.45,
+                pill_rect.min.y + pad_top + galley.size().y * 0.5,
+            );
+            match icon_kind {
+                0 => {
+                    // Source play/emit triangle
+                    painter.add(egui::Shape::convex_polygon(
+                        vec![
+                            Pos2::new(ic.x - 3.5, ic.y - 4.0),
+                            Pos2::new(ic.x + 4.5, ic.y),
+                            Pos2::new(ic.x - 3.5, ic.y + 4.0),
+                        ],
+                        accent_col,
+                        Stroke::NONE,
+                    ));
+                }
+                1 => {
+                    // Healthy dot + ring
+                    painter.circle_filled(ic, 3.2, accent_col);
+                }
+                2 => {
+                    // Redirect split arrow
+                    painter.line_segment([Pos2::new(ic.x - 4.0, ic.y + 2.5), Pos2::new(ic.x + 3.5, ic.y - 2.5)], Stroke::new(1.5_f32, accent_col));
+                    painter.line_segment([Pos2::new(ic.x + 0.5, ic.y - 2.5), Pos2::new(ic.x + 3.5, ic.y - 2.5)], Stroke::new(1.5_f32, accent_col));
+                    painter.line_segment([Pos2::new(ic.x + 3.5, ic.y - 2.5), Pos2::new(ic.x + 3.5, ic.y + 0.5)], Stroke::new(1.5_f32, accent_col));
+                }
+                _ => {
+                    // Warning / Overload triangle
+                    painter.add(egui::Shape::convex_polygon(
+                        vec![
+                            Pos2::new(ic.x, ic.y - 4.5),
+                            Pos2::new(ic.x + 4.5, ic.y + 3.5),
+                            Pos2::new(ic.x - 4.5, ic.y + 3.5),
+                        ],
+                        accent_col,
+                        Stroke::NONE,
+                    ));
+                    painter.line_segment(
+                        [Pos2::new(ic.x, ic.y - 2.0), Pos2::new(ic.x, ic.y + 1.0)],
+                        Stroke::new(1.2_f32, bg_col),
+                    );
+                }
+            }
+
+            // Compact number text
+            painter.galley(
+                Pos2::new(pill_rect.min.x + pad_x + icon_w + 3.0, pill_rect.min.y + pad_top),
+                galley,
+                Color32::WHITE,
+            );
+
+            // Mini visual load bar along the bottom inside the pill
+            let bar_track = EguiRect::from_min_max(
+                Pos2::new(pill_rect.min.x + 5.0, pill_rect.max.y - bar_h - 2.5),
+                Pos2::new(pill_rect.max.x - 5.0, pill_rect.max.y - 2.5),
+            );
+            painter.rect_filled(bar_track, CornerRadius::same(2), Color32::from_rgba_unmultiplied(0, 0, 0, 95));
+            let fw = (bar_track.width() * fill_frac).max(3.0);
+            let bar_fill = EguiRect::from_min_size(bar_track.min, Vec2::new(fw, bar_h));
+            painter.rect_filled(bar_fill, CornerRadius::same(2), accent_col);
         }
     }
 
@@ -3441,28 +3525,37 @@ pub(super) fn draw_edge(
         if let Some(mid_w) = rustflow_renderer::sample_polyline_at(&world_pts, 0.5) {
             let zoom = app.bridge.viewport.zoom.max(0.05);
             let eu = el.unit.label();
-            let txt = if el.overloaded {
+            let (edge_icon, txt, accent, bg) = if el.overloaded {
                 let degraded = (el.tps * el.speed_multiplier).round();
-                format!("{:.0}->{:.0} {eu} - Slow", el.tps, degraded)
+                (
+                    2u8,
+                    format!("{:.0}->{:.0} {eu}", el.tps, degraded),
+                    Color32::from_rgb(248, 113, 113),
+                    Color32::from_rgba_unmultiplied(127, 29, 29, 238),
+                )
             } else if el.is_redirect {
-                format!("Redirect {:.0} {eu}", el.tps)
+                (
+                    1u8,
+                    format!("{:.0} {eu}", el.tps),
+                    Color32::from_rgb(251, 191, 36),
+                    Color32::from_rgba_unmultiplied(120, 53, 15, 236),
+                )
             } else {
-                format!("{:.0} {eu}", el.tps)
-            };
-            let bg = if el.overloaded {
-                Color32::from_rgba_unmultiplied(185, 28, 28, 232)
-            } else if el.is_redirect {
-                Color32::from_rgba_unmultiplied(180, 83, 9, 232)
-            } else {
-                Color32::from_rgba_unmultiplied(15, 23, 42, 215)
+                (
+                    0u8,
+                    format!("{:.0} {eu}", el.tps),
+                    Color32::from_rgb(56, 189, 248),
+                    Color32::from_rgba_unmultiplied(15, 23, 42, 224),
+                )
             };
             let galley = painter.layout_no_wrap(
                 txt,
                 FontId::proportional((9.5 * zoom.sqrt()).round().clamp(8.0, 12.0)),
                 Color32::WHITE,
             );
-            let pad = Vec2::new(5.0, 2.0);
-            let pill_size = galley.size() + pad * 2.0;
+            let icon_w = 11.0_f32;
+            let pad = Vec2::new(5.5, 2.5);
+            let pill_size = Vec2::new(pad.x + icon_w + 3.0 + galley.size().x + pad.x, galley.size().y + pad.y * 2.0);
 
             let mut mid_s = world_to_screen(canvas_rect, app, mid_w);
             if !edge.label.trim().is_empty() {
@@ -3502,8 +3595,43 @@ pub(super) fn draw_edge(
             }
 
             let pill = EguiRect::from_center_size(mid_s, pill_size);
-            painter.rect_filled(pill, CornerRadius::same(5), bg);
-            painter.galley(pill.min + pad, galley, Color32::WHITE);
+            painter.rect_filled(pill, CornerRadius::same(6), bg);
+            painter.rect_stroke(
+                pill,
+                CornerRadius::same(6),
+                Stroke::new(1.0_f32, accent),
+                egui::StrokeKind::Inside,
+            );
+            let eic = Pos2::new(pill.min.x + pad.x + icon_w * 0.45, pill.center().y);
+            match edge_icon {
+                2 => {
+                    // Red warning triangle for degraded/slow edge
+                    painter.add(egui::Shape::convex_polygon(
+                        vec![
+                            Pos2::new(eic.x, eic.y - 4.0),
+                            Pos2::new(eic.x + 4.0, eic.y + 3.2),
+                            Pos2::new(eic.x - 4.0, eic.y + 3.2),
+                        ],
+                        accent,
+                        Stroke::NONE,
+                    ));
+                }
+                1 => {
+                    // Amber redirect diagonal arrow
+                    painter.line_segment([Pos2::new(eic.x - 3.5, eic.y + 2.5), Pos2::new(eic.x + 3.0, eic.y - 2.5)], Stroke::new(1.4_f32, accent));
+                    painter.line_segment([Pos2::new(eic.x + 0.2, eic.y - 2.5), Pos2::new(eic.x + 3.0, eic.y - 2.5)], Stroke::new(1.4_f32, accent));
+                    painter.line_segment([Pos2::new(eic.x + 3.0, eic.y - 2.5), Pos2::new(eic.x + 3.0, eic.y + 0.3)], Stroke::new(1.4_f32, accent));
+                }
+                _ => {
+                    // Cyan active flow dot
+                    painter.circle_filled(eic, 3.0, accent);
+                }
+            }
+            painter.galley(
+                Pos2::new(pill.min.x + pad.x + icon_w + 3.0, pill.min.y + pad.y),
+                galley,
+                Color32::WHITE,
+            );
 
             // Reserve TPS pill bounds in placed_labels so smart edge label placement never overlaps it
             let w_min = super::screen_to_world(canvas_rect, app, pill.min - Vec2::splat(4.0));
