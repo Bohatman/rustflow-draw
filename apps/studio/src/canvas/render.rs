@@ -1741,7 +1741,9 @@ pub(super) fn draw_node(
     let mut cap_pill_drawn: Option<(EguiRect, bool)> = None;
     if let Some(load) = app.capacity_sim.nodes.get(&node.id).copied() {
         let emit_tps = node.flow_rule.emit_tps;
-        let show_badge = emit_tps > 0.1 || load.effective_capacity > 0.1 || load.incoming_tps > 0.1;
+        let show_badge = emit_tps > 0.1
+            || load.effective_capacity > 0.1
+            || ((is_selected || is_hovered) && load.incoming_tps > 0.1);
         if load.overloaded {
             let pulse = 0.55 + 0.45 * (now_sec * 5.2).sin().abs();
             let glow_col = Color32::from_rgba_unmultiplied(239, 68, 68, (195.0 * pulse) as u8);
@@ -1829,18 +1831,20 @@ pub(super) fn draw_node(
                     )
                 };
 
+            let z = app.bridge.viewport.zoom.clamp(0.35, 1.8);
+            let font_px = (8.8 * z).round().clamp(6.5, 11.5);
             let galley = painter.layout_no_wrap(
                 badge_text,
-                FontId::proportional((9.5 * app.bridge.viewport.zoom.sqrt()).round().clamp(8.0, 12.0)),
+                FontId::proportional(font_px),
                 Color32::WHITE,
             );
-            let icon_w = 13.0_f32;
-            let pad_x = 6.0_f32;
-            let pad_top = 3.0_f32;
-            let bar_h = 3.0_f32;
+            let icon_w = (10.0 * z).clamp(7.0, 12.0);
+            let pad_x = (4.5 * z).clamp(3.0, 6.0);
+            let pad_top = (2.0 * z).clamp(1.5, 3.0);
+            let bar_h = (2.2 * z).clamp(1.5, 3.0);
             let pill_sz = Vec2::new(
-                pad_x + icon_w + 3.0 + galley.size().x + pad_x,
-                pad_top + galley.size().y + 3.0 + bar_h + 2.5,
+                pad_x + icon_w + 2.5 + galley.size().x + pad_x,
+                pad_top + galley.size().y + 2.0 + bar_h + 2.0,
             );
             // Smart Top vs Bottom placement: avoid side where wires connect to this node!
             let node_cy = node.bounds.center().y;
@@ -1958,12 +1962,13 @@ pub(super) fn draw_node(
         } else {
             format!("{} -> {}{}", rule.in_count, rule.out_count, dispatch_tag)
         };
+        let z = app.bridge.viewport.zoom.clamp(0.35, 1.8);
         let galley = painter.layout_no_wrap(
             badge_text,
-            FontId::proportional((9.5 * app.bridge.viewport.zoom.sqrt()).round().clamp(8.0, 12.0)),
+            FontId::proportional((8.5 * z).round().clamp(6.5, 11.0)),
             Color32::from_rgb(236, 253, 245),
         );
-        let pad = Vec2::new(5.0, 2.0);
+        let pad = Vec2::new((4.0 * z).clamp(2.5, 5.0), (1.8 * z).clamp(1.2, 2.2));
         let pill_sz = galley.size() + pad * 2.0;
         // Place cleanly outside top-right (or bottom-right if top has wires) so it never sits on outgoing wires
         let node_cy = node.bounds.center().y;
@@ -3641,11 +3646,19 @@ pub(super) fn draw_edge(
     }
     }
     // Live TPS pill on edge when capacity simulation is active on this wire
+    // Keep overloaded & redirect pills always visible; hide healthy normal pills on short wires or zoomed-out views to prevent clutter
     if let Some(el) = cap_edge_load {
+        let screen_wire_len: f32 = screen_pts.windows(2).map(|w| w[0].distance(w[1])).sum();
+        let show_edge_pill = el.overloaded
+            || el.is_redirect
+            || is_selected
+            || (app.bridge.viewport.zoom >= 0.52 && screen_wire_len >= 76.0);
+        if show_edge_pill {
         if let Some(mid_w) = rustflow_renderer::sample_polyline_at(&world_pts, 0.5) {
             let zoom = app.bridge.viewport.zoom.max(0.05);
+            let z = zoom.clamp(0.35, 1.8);
             let eu = el.unit.label();
-            let font_id = FontId::proportional((9.5 * zoom.sqrt()).round().clamp(8.0, 12.0));
+            let font_id = FontId::proportional((8.5 * z).round().clamp(6.5, 11.0));
             let (edge_icon, left_txt, right_txt, accent, bg) = if el.overloaded {
                 let degraded = (el.tps * el.speed_multiplier).round();
                 (
@@ -3674,17 +3687,17 @@ pub(super) fn draw_edge(
             };
             let left_galley = painter.layout_no_wrap(left_txt, font_id.clone(), Color32::WHITE);
             let right_galley = right_txt.map(|rt| painter.layout_no_wrap(rt, font_id, Color32::WHITE));
-            let icon_w = 11.0_f32;
-            let arrow_gap_w = if right_galley.is_some() { 13.0_f32 } else { 0.0_f32 };
+            let icon_w = (9.5 * z).clamp(7.0, 11.0);
+            let arrow_gap_w = if right_galley.is_some() { (11.0 * z).clamp(8.0, 13.0) } else { 0.0_f32 };
             let right_w = right_galley.as_ref().map(|g| g.size().x).unwrap_or(0.0);
             let text_h = left_galley
                 .size()
                 .y
                 .max(right_galley.as_ref().map(|g| g.size().y).unwrap_or(0.0));
-            let pad = Vec2::new(5.5, 2.5);
-            let bar_extra = if el.overloaded { 5.0_f32 } else { 0.0_f32 };
+            let pad = Vec2::new((4.5 * z).clamp(3.0, 5.5), (1.8 * z).clamp(1.2, 2.5));
+            let bar_extra = if el.overloaded { (4.0 * z).clamp(3.0, 5.0) } else { 0.0_f32 };
             let pill_size = Vec2::new(
-                pad.x + icon_w + 3.0 + left_galley.size().x + arrow_gap_w + right_w + pad.x,
+                pad.x + icon_w + 2.5 + left_galley.size().x + arrow_gap_w + right_w + pad.x,
                 text_h + pad.y * 2.0 + bar_extra,
             );
 
@@ -3854,6 +3867,7 @@ pub(super) fn draw_edge(
                 (w_max.x - w_min.x).abs(),
                 (w_max.y - w_min.y).abs(),
             ));
+        }
         }
     }
 
