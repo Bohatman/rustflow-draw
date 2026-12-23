@@ -1548,11 +1548,12 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                     if st.incoming_tps > 0.1 || st.effective_capacity > 0.1 {
                         ui.add_space(3.0);
                         let (frac, lbl, col) = if st.overloaded {
+                            let over = (st.incoming_tps - st.effective_capacity).max(0.0);
                             (
                                 1.0,
                                 format!(
-                                    "{:.0}/{:.0} {su} ! {:.1}x slow",
-                                    st.incoming_tps, st.effective_capacity, st.speed_multiplier
+                                    "{:.0}/{:.0} {su} (+{:.0} over, Slow)",
+                                    st.incoming_tps, st.effective_capacity, over
                                 ),
                                 Color32::from_rgb(220, 38, 38),
                             )
@@ -1569,13 +1570,14 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                             )
                         } else if st.effective_capacity > 0.1 {
                             let pct = (st.incoming_tps / st.effective_capacity).clamp(0.0, 1.0);
+                            let free = (st.effective_capacity - st.incoming_tps).max(0.0);
                             (
                                 pct,
                                 format!(
-                                    "{:.0}/{:.0} {su} ({:.0}%)",
+                                    "{:.0}/{:.0} {su} ({:.0} free)",
                                     st.incoming_tps,
                                     st.effective_capacity,
-                                    pct * 100.0
+                                    free
                                 ),
                                 if st.warning {
                                     Color32::from_rgb(217, 119, 6)
