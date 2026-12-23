@@ -2854,6 +2854,11 @@ pub(super) fn draw_edge(
     let width = ((edge.stroke_width + if is_selected { 1.2 } else { 0.0 }) * app.bridge.viewport.zoom)
         .clamp(1.2, 8.0);
     let stroke = Stroke::new(width, color);
+    let base_line_style = if matches!(edge.line_style, BorderStyle::None) {
+        BorderStyle::Solid
+    } else {
+        edge.line_style
+    };
 
     let cap_edge_load = app.capacity_sim.edges.get(&edge.id).copied();
     let h = edge.id.wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -2893,7 +2898,7 @@ pub(super) fn draw_edge(
                         (width * 0.85).max(1.0),
                         Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 125),
                     ),
-                    BorderStyle::Solid,
+                    base_line_style,
                     0.0,
                 );
             }
@@ -2916,7 +2921,7 @@ pub(super) fn draw_edge(
                 );
             }
             _ => {
-                draw_stroked_polyline(painter, &screen_pts, stroke, BorderStyle::Solid, 0.0);
+                draw_stroked_polyline(painter, &screen_pts, stroke, base_line_style, 0.0);
             }
         }
 
@@ -3083,7 +3088,7 @@ pub(super) fn draw_edge(
             radius,
             color: pcol,
         } => {
-            draw_stroked_polyline(painter, &screen_pts, stroke, BorderStyle::Solid, 0.0);
+            draw_stroked_polyline(painter, &screen_pts, stroke, base_line_style, 0.0);
             let count = (*particle_count).clamp(1, 12);
             let path_len: f32 = world_pts
                 .windows(2)
@@ -3148,7 +3153,7 @@ pub(super) fn draw_edge(
             packet_count,
             color: pcol,
         } => {
-            draw_stroked_polyline(painter, &screen_pts, stroke, BorderStyle::Solid, 0.0);
+            draw_stroked_polyline(painter, &screen_pts, stroke, base_line_style, 0.0);
             let count = (*packet_count).clamp(1, 10);
             let path_len: f32 = world_pts
                 .windows(2)
@@ -3205,7 +3210,7 @@ pub(super) fn draw_edge(
                     (width * 0.85).max(1.0),
                     Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 125),
                 ),
-                BorderStyle::Solid,
+                base_line_style,
                 0.0,
             );
             let path_len: f32 = world_pts
@@ -3364,11 +3369,16 @@ pub(super) fn draw_edge(
                 } else {
                     color
                 };
+                let cap_style = if el.is_redirect && matches!(base_line_style, BorderStyle::Solid) {
+                    BorderStyle::Dashed
+                } else {
+                    base_line_style
+                };
                 draw_stroked_polyline(
                     painter,
                     &screen_pts,
                     Stroke::new(width, wire_col),
-                    if el.is_redirect { BorderStyle::Dashed } else { BorderStyle::Solid },
+                    cap_style,
                     if el.is_redirect { -now_sec * 36.0 * el.speed_multiplier } else { 0.0 },
                 );
                 // Auto-animated TPS packets that visibly slow down when overloaded!
