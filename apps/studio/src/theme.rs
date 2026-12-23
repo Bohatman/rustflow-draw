@@ -222,25 +222,23 @@ pub fn draw_prism_badge(ui: &mut egui::Ui) {
     // Render the actual high-res Bohat Draw brand logo texture (embedded 64x64 PNG, cached once per egui context)
     static LOGO_PNG: &[u8] = include_bytes!("../assets/logo-64.png");
     let tex_id = egui::Id::new("bohat_logo_tex_v3");
-    let handle: Option<egui::TextureHandle> = ui.ctx().data_mut(|d| {
-        if let Some(h) = d.get_temp::<egui::TextureHandle>(tex_id) {
-            return Some(h);
-        }
-        if let Ok(img) = image::load_from_memory(LOGO_PNG) {
-            let rgba = img.to_rgba8();
-            let size = [rgba.width() as usize, rgba.height() as usize];
-            let color_img = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-            let h = ui.ctx().load_texture(
-                "bohat_brand_logo_v3",
-                color_img,
-                egui::TextureOptions::LINEAR,
-            );
-            d.insert_temp(tex_id, h.clone());
-            Some(h)
-        } else {
-            None
-        }
-    });
+    let cached: Option<egui::TextureHandle> = ui.ctx().data(|d| d.get_temp(tex_id));
+    let handle: Option<egui::TextureHandle> = if let Some(h) = cached {
+        Some(h)
+    } else if let Ok(img) = image::load_from_memory(LOGO_PNG) {
+        let rgba = img.to_rgba8();
+        let size = [rgba.width() as usize, rgba.height() as usize];
+        let color_img = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+        let h = ui.ctx().load_texture(
+            "bohat_brand_logo_v3",
+            color_img,
+            egui::TextureOptions::LINEAR,
+        );
+        ui.ctx().data_mut(|d| d.insert_temp(tex_id, h.clone()));
+        Some(h)
+    } else {
+        None
+    };
 
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(22.0), egui::Sense::hover());
     if let Some(tex) = handle {
