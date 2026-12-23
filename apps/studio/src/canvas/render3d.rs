@@ -1022,6 +1022,11 @@ fn draw_edges_3d(
             painter.circle_filled(end_pt, plug_r * 0.68, color);
         }
 
+        let base_line_style = if matches!(edge.line_style, BorderStyle::None) {
+            BorderStyle::Solid
+        } else {
+            edge.line_style
+        };
         let is_animated = !matches!(edge.animation, EdgeAnimation::None);
         if is_animated {
             has_anim = true;
@@ -1049,13 +1054,13 @@ fn draw_edges_3d(
                     draw_physical_wire(&screen_pts, stroke_w, color, BorderStyle::Dashed, phase);
                 }
                 EdgeAnimation::ErrorPacket { .. } => {
-                    draw_physical_wire(&screen_pts, stroke_w + 0.5, Color32::from_rgb(220, 38, 38), BorderStyle::Dashed, 0.0);
+                    draw_physical_wire(&screen_pts, stroke_w + 0.5, Color32::from_rgb(220, 38, 38), base_line_style, 0.0);
                 }
                 EdgeAnimation::WarningIssue { .. } => {
-                    draw_physical_wire(&screen_pts, stroke_w, Color32::from_rgb(217, 119, 6), BorderStyle::DashDot, 0.0);
+                    draw_physical_wire(&screen_pts, stroke_w, Color32::from_rgb(217, 119, 6), base_line_style, 0.0);
                 }
                 _ => {
-                    draw_physical_wire(&screen_pts, stroke_w, color, BorderStyle::Solid, 0.0);
+                    draw_physical_wire(&screen_pts, stroke_w, color, base_line_style, 0.0);
                 }
             }
             for pkt in &app.linked_flow.packets {
@@ -1152,7 +1157,7 @@ fn draw_edges_3d(
         } else {
         match &edge.animation {
             EdgeAnimation::None => {
-                draw_physical_wire(&screen_pts, stroke_w, color, BorderStyle::Solid, 0.0);
+                draw_physical_wire(&screen_pts, stroke_w, color, base_line_style, 0.0);
             }
             EdgeAnimation::MarchingAnts {
                 speed,
@@ -1170,7 +1175,7 @@ fn draw_edges_3d(
                 radius,
                 color: pcol,
             } => {
-                draw_physical_wire(&screen_pts, stroke_w, color, BorderStyle::Solid, 0.0);
+                draw_physical_wire(&screen_pts, stroke_w, color, base_line_style, 0.0);
                 let count = (*particle_count).clamp(1, 12);
                 let rate = ((*speed).max(15.0) * zoom / path_len_px).clamp(0.15, 1.8);
                 let base_col = to_color32(*pcol);
@@ -1203,7 +1208,7 @@ fn draw_edges_3d(
                 packet_count,
                 color: pcol,
             } => {
-                draw_physical_wire(&screen_pts, stroke_w, color, BorderStyle::Solid, 0.0);
+                draw_physical_wire(&screen_pts, stroke_w, color, base_line_style, 0.0);
                 let count = (*packet_count).clamp(1, 10);
                 let rate = ((*speed).max(15.0) * zoom / path_len_px).clamp(0.15, 1.6);
                 let base_col = to_color32(*pcol);
@@ -1246,7 +1251,7 @@ fn draw_edges_3d(
                     painter,
                     &screen_pts,
                     Stroke::new(stroke_w, base_col),
-                    BorderStyle::Solid,
+                    base_line_style,
                     0.0,
                 );
                 let rate = ((*speed).max(20.0) * zoom / path_len_px).clamp(0.15, 1.6);
@@ -1283,7 +1288,7 @@ fn draw_edges_3d(
                     painter,
                     &screen_pts,
                     Stroke::new(stroke_w, err_col),
-                    BorderStyle::Dashed,
+                    base_line_style,
                     -now_sec * 32.0,
                 );
                 let count = (*packet_count).clamp(1, 6);
@@ -1328,7 +1333,7 @@ fn draw_edges_3d(
                     painter,
                     &screen_pts,
                     Stroke::new(stroke_w, warn_col),
-                    BorderStyle::Dashed,
+                    base_line_style,
                     -now_sec * 24.0,
                 );
                 let count = (*packet_count).clamp(1, 6);

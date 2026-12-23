@@ -2907,7 +2907,7 @@ pub(super) fn draw_edge(
                     painter,
                     &screen_pts,
                     Stroke::new((width + 0.5).min(6.0), Color32::from_rgb(220, 38, 38)),
-                    BorderStyle::Dashed,
+                    base_line_style,
                     0.0,
                 );
             }
@@ -2916,7 +2916,7 @@ pub(super) fn draw_edge(
                     painter,
                     &screen_pts,
                     Stroke::new(width, Color32::from_rgb(217, 119, 6)),
-                    BorderStyle::DashDot,
+                    base_line_style,
                     0.0,
                 );
             }
@@ -3271,14 +3271,14 @@ pub(super) fn draw_edge(
             }
         }
         EdgeAnimation::ErrorPacket { .. } => {
-            // Static broken red dashed line (no flow movement) with a gently pulsing red X at midpoint
+            // Red alert line preserving the user's chosen edge line style, with gently pulsing red X at midpoint
             let pulse = 0.65 + 0.35 * (now_sec * 5.0 + edge_phase * 6.0).sin().abs();
             let err_col = Color32::from_rgba_unmultiplied(220, 38, 38, (255.0 * pulse) as u8);
             draw_stroked_polyline(
                 painter,
                 &screen_pts,
                 Stroke::new((width + 0.5).min(6.0), err_col),
-                BorderStyle::Dashed,
+                base_line_style,
                 0.0,
             );
             if !matches!(edge.hit_effect, rustflow_core::NodeHitEffect::None) {
@@ -3317,7 +3317,7 @@ pub(super) fn draw_edge(
                 painter,
                 &screen_pts,
                 Stroke::new(width, warn_line),
-                BorderStyle::DashDot,
+                base_line_style,
                 -(now_sec * *speed * speed_factor * 0.55 + edge_phase * 18.0),
             );
             let count = (*packet_count).clamp(1, 8);
