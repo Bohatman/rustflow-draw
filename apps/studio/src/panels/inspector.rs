@@ -756,6 +756,155 @@ fn visual_arrow_tile(
     resp.on_hover_text(tip)
 }
 
+#[derive(Clone, Copy)]
+enum FlowTileIcon {
+    Source,
+    Capacity,
+    Clear,
+    Redirect,
+    Batch,
+    FanOut,
+    RoundRobin,
+    Burst,
+}
+
+fn visual_flow_tile(
+    ui: &mut egui::Ui,
+    selected: bool,
+    icon: FlowTileIcon,
+    label: &str,
+    tip: &str,
+    accent: Color32,
+    width: f32,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let painter = ui.painter();
+    let bg = if selected {
+        accent
+    } else if resp.hovered() {
+        Color32::from_rgb(235, 239, 248)
+    } else {
+        Color32::from_rgb(246, 247, 250)
+    };
+    let border = if selected {
+        accent
+    } else if resp.hovered() {
+        Color32::from_rgb(130, 142, 168)
+    } else {
+        Color32::from_rgb(186, 192, 206)
+    };
+    painter.rect_filled(rect, 4.0, bg);
+    painter.rect_stroke(
+        rect,
+        4.0,
+        Stroke::new(if selected { 1.4_f32 } else { 1.0_f32 }, border),
+        egui::StrokeKind::Inside,
+    );
+    let fg = if selected { Color32::WHITE } else { accent };
+    let text_col = if selected { Color32::WHITE } else { Color32::from_rgb(24, 28, 38) };
+    let r = egui::Rect::from_center_size(egui::Pos2::new(rect.min.x + 14.0, rect.center().y), Vec2::splat(13.0));
+    let p = |fx: f32, fy: f32| egui::Pos2::new(r.min.x + r.width() * fx, r.min.y + r.height() * fy);
+    let st = Stroke::new(1.5_f32, fg);
+
+    match icon {
+        FlowTileIcon::Source => {
+            painter.circle_filled(p(0.24, 0.50), 2.8, fg);
+            painter.line_segment([p(0.42, 0.50), p(0.92, 0.50)], st);
+            painter.line_segment([p(0.70, 0.25), p(0.92, 0.50)], st);
+            painter.line_segment([p(0.70, 0.75), p(0.92, 0.50)], st);
+        }
+        FlowTileIcon::Capacity => {
+            // Gauge / meter arc + needle
+            painter.rect_stroke(egui::Rect::from_min_max(p(0.08, 0.18), p(0.92, 0.84)), 2.5, st, egui::StrokeKind::Inside);
+            painter.rect_filled(egui::Rect::from_min_max(p(0.18, 0.42), p(0.58, 0.72)), 1.0, fg);
+        }
+        FlowTileIcon::Clear => {
+            painter.line_segment([p(0.22, 0.22), p(0.78, 0.78)], st);
+            painter.line_segment([p(0.78, 0.22), p(0.22, 0.78)], st);
+        }
+        FlowTileIcon::Redirect => {
+            painter.line_segment([p(0.08, 0.50), p(0.48, 0.50)], st);
+            painter.line_segment([p(0.48, 0.50), p(0.86, 0.20)], st);
+            painter.line_segment([p(0.48, 0.50), p(0.86, 0.80)], st);
+            painter.circle_filled(p(0.88, 0.20), 1.8, fg);
+            painter.circle_filled(p(0.88, 0.80), 1.8, fg);
+        }
+        FlowTileIcon::Batch => {
+            // Converging 3 -> 1
+            painter.line_segment([p(0.08, 0.18), p(0.50, 0.50)], st);
+            painter.line_segment([p(0.08, 0.50), p(0.50, 0.50)], st);
+            painter.line_segment([p(0.08, 0.82), p(0.50, 0.50)], st);
+            painter.line_segment([p(0.50, 0.50), p(0.94, 0.50)], Stroke::new(2.2_f32, fg));
+        }
+        FlowTileIcon::FanOut => {
+            // Diverging 1 -> 3
+            painter.line_segment([p(0.06, 0.50), p(0.46, 0.50)], st);
+            painter.line_segment([p(0.46, 0.50), p(0.92, 0.18)], st);
+            painter.line_segment([p(0.46, 0.50), p(0.92, 0.50)], st);
+            painter.line_segment([p(0.46, 0.50), p(0.92, 0.82)], st);
+        }
+        FlowTileIcon::RoundRobin => {
+            // Cycling ring arrows
+            painter.circle_stroke(r.center(), 4.6, st);
+            painter.circle_filled(p(0.86, 0.36), 1.9, fg);
+            painter.circle_filled(p(0.14, 0.64), 1.9, fg);
+        }
+        FlowTileIcon::Burst => {
+            // 1 -> 3 fast dots
+            painter.line_segment([p(0.08, 0.50), p(0.32, 0.50)], st);
+            painter.circle_filled(p(0.50, 0.50), 1.8, fg);
+            painter.circle_filled(p(0.70, 0.50), 2.1, fg);
+            painter.circle_filled(p(0.90, 0.50), 2.4, fg);
+        }
+    }
+
+    painter.text(
+        egui::Pos2::new(rect.min.x + 26.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(10.5),
+        text_col,
+    );
+    resp.on_hover_text(tip)
+}
+
+fn draw_visual_meter_bar(
+    ui: &mut egui::Ui,
+    fraction: f32,
+    label: &str,
+    fill_col: Color32,
+) {
+    let w = ui.available_width().max(120.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 18.0), Sense::hover());
+    ui.painter().rect_filled(rect, 4.0, Color32::from_rgb(218, 222, 232));
+    let fill_w = (rect.width() * fraction.clamp(0.0, 1.0)).max(if fraction > 0.01 { 6.0 } else { 0.0 });
+    if fill_w > 0.0 {
+        let fill_rect = egui::Rect::from_min_size(rect.min, Vec2::new(fill_w, rect.height()));
+        ui.painter().rect_filled(fill_rect, 4.0, fill_col);
+    }
+    ui.painter().rect_stroke(
+        rect,
+        4.0,
+        Stroke::new(0.8_f32, Color32::from_rgb(160, 168, 184)),
+        egui::StrokeKind::Inside,
+    );
+    let txt_col = if fraction > 0.45 {
+        Color32::WHITE
+    } else {
+        Color32::from_rgb(20, 24, 36)
+    };
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(10.0),
+        txt_col,
+    );
+}
+
 fn render_color_swatches(ui: &mut egui::Ui) -> Option<Color32> {
     let mut picked = None;
     let gap = ui.spacing().item_spacing.x;
@@ -1197,10 +1346,66 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         if let Some(node) = app.bridge.scene.get_node_mut(nid) {
             inspector_card(ui, "Capacity & Flow Load", |ui| {
                 let u_lbl = node.flow_rule.flow_unit.label();
+                let gap = ui.spacing().item_spacing.x;
+                let has_any = node.flow_rule.emit_tps > 0.0 || node.flow_rule.capacity_tps > 0.0;
+                let cols = if has_any { 3.0 } else { 2.0 };
+                let bw = ((ui.available_width() - gap * (cols - 1.0)) / cols).floor().max(54.0);
+                ui.horizontal(|ui| {
+                    if visual_flow_tile(
+                        ui,
+                        node.flow_rule.emit_tps > 0.0,
+                        FlowTileIcon::Source,
+                        "Source",
+                        &format!("Emit 100 {u_lbl} traffic from this symbol"),
+                        Color32::from_rgb(29, 78, 216),
+                        bw,
+                    )
+                    .clicked()
+                    {
+                        node.flow_rule.emit_tps = if node.flow_rule.emit_tps > 0.0 { 0.0 } else { 100.0 };
+                        flow_changed = true;
+                    }
+                    if visual_flow_tile(
+                        ui,
+                        node.flow_rule.capacity_tps > 0.0,
+                        FlowTileIcon::Capacity,
+                        "Cap 50",
+                        &format!("Set symbol max capacity to 50 {u_lbl}"),
+                        Color32::from_rgb(5, 150, 105),
+                        bw,
+                    )
+                    .clicked()
+                    {
+                        if node.flow_rule.capacity_tps > 0.0 {
+                            node.flow_rule.capacity_tps = 0.0;
+                        } else {
+                            node.flow_rule.capacity_tps = 50.0;
+                            node.flow_rule.redirect_overflow = true;
+                        }
+                        flow_changed = true;
+                    }
+                    if has_any
+                        && visual_flow_tile(
+                            ui,
+                            false,
+                            FlowTileIcon::Clear,
+                            "Off",
+                            "Clear emit & capacity values",
+                            Color32::from_rgb(100, 116, 139),
+                            bw,
+                        )
+                        .clicked()
+                    {
+                        node.flow_rule.emit_tps = 0.0;
+                        node.flow_rule.capacity_tps = 0.0;
+                        flow_changed = true;
+                    }
+                });
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label("Unit");
                     egui::ComboBox::from_id_salt(("node_flow_unit", nid))
-                        .width(96.0)
+                        .width(82.0)
                         .selected_text(u_lbl)
                         .show_ui(ui, |ui| {
                             for u in rustflow_core::FlowUnit::ALL {
@@ -1209,28 +1414,8 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                     .changed();
                             }
                         });
-                });
-                ui.horizontal_wrapped(|ui| {
-                    if ui.small_button(format!("Source 100 {u_lbl}")).clicked() {
-                        node.flow_rule.emit_tps = 100.0;
-                        flow_changed = true;
-                    }
-                    if ui.small_button(format!("Cap 50 {u_lbl}")).clicked() {
-                        node.flow_rule.capacity_tps = 50.0;
-                        node.flow_rule.redirect_overflow = true;
-                        flow_changed = true;
-                    }
-                    if (node.flow_rule.emit_tps > 0.0 || node.flow_rule.capacity_tps > 0.0)
-                        && ui.small_button("Clear").clicked()
-                    {
-                        node.flow_rule.emit_tps = 0.0;
-                        node.flow_rule.capacity_tps = 0.0;
-                        flow_changed = true;
-                    }
-                });
-                ui.add_space(3.0);
-                ui.horizontal(|ui| {
-                    ui.label(format!("Emit ({u_lbl})"));
+                    ui.add_space(4.0);
+                    ui.label("Emit");
                     flow_changed |= ui
                         .add(
                             egui::DragValue::new(&mut node.flow_rule.emit_tps)
@@ -1241,20 +1426,37 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         .changed();
                 });
                 ui.horizontal(|ui| {
-                    ui.label(format!("Capacity ({u_lbl})"));
+                    ui.label("Cap");
                     flow_changed |= ui
                         .add(
                             egui::DragValue::new(&mut node.flow_rule.capacity_tps)
                                 .range(0.0..=100_000.0)
                                 .speed(2.0),
                         )
-                        .on_hover_text("Max capacity per instance (0 = unlimited). Scales with Instances count.")
+                        .on_hover_text("Max capacity per instance (0 = unlimited). Scales with Instances.")
                         .changed();
+                    if node.flow_rule.capacity_tps > 0.0 {
+                        let rw = (ui.available_width()).max(90.0);
+                        if visual_flow_tile(
+                            ui,
+                            node.flow_rule.redirect_overflow,
+                            FlowTileIcon::Redirect,
+                            "Redirect",
+                            "Redirect excess overflow traffic to connected sibling/downstream nodes",
+                            Color32::from_rgb(217, 119, 6),
+                            rw,
+                        )
+                        .clicked()
+                        {
+                            node.flow_rule.redirect_overflow = !node.flow_rule.redirect_overflow;
+                            flow_changed = true;
+                        }
+                    }
                 });
                 if node.flow_rule.capacity_tps > 0.0 && node.instance_count > 1 {
                     ui.label(
                         RichText::new(format!(
-                            "Effective capacity: {:.0} {u_lbl} (x{} instances)",
+                            "Total capacity: {:.0} {u_lbl} (x{} instances)",
                             node.flow_rule.capacity_tps * node.instance_count as f32,
                             node.instance_count
                         ))
@@ -1262,51 +1464,54 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         .color(Color32::from_rgb(15, 118, 110)),
                     );
                 }
-                if node.flow_rule.capacity_tps > 0.0 {
-                    flow_changed |= ui
-                        .checkbox(
-                            &mut node.flow_rule.redirect_overflow,
-                            "Redirect overflow to other nodes",
-                        )
-                        .on_hover_text("When incoming load exceeds capacity, spill excess traffic to connected sibling/downstream nodes; if still over capacity, warn and slow down requests")
-                        .changed();
-                }
                 if let Some(st) = load_now {
                     let su = st.unit.label();
                     if st.incoming_tps > 0.1 || st.effective_capacity > 0.1 {
-                        let (txt, col) = if st.overloaded {
+                        ui.add_space(3.0);
+                        let (frac, lbl, col) = if st.overloaded {
                             (
+                                1.0,
                                 format!(
-                                    "OVERLOADED: {:.0}/{:.0} {su} (Slowdown {:.2}x)",
+                                    "{:.0}/{:.0} {su} ! {:.1}x slow",
                                     st.incoming_tps, st.effective_capacity, st.speed_multiplier
                                 ),
                                 Color32::from_rgb(220, 38, 38),
                             )
                         } else if st.redirected_tps > 0.1 {
                             (
+                                1.0,
                                 format!(
-                                    "Redirecting {:.0} {su} overflow (Healthy 1.0x)",
+                                    "{:.0}/{:.0} {su} (+{:.0} redirect)",
+                                    (st.incoming_tps - st.redirected_tps).max(0.0),
+                                    st.effective_capacity,
                                     st.redirected_tps
                                 ),
                                 Color32::from_rgb(217, 119, 6),
                             )
                         } else if st.effective_capacity > 0.1 {
+                            let pct = (st.incoming_tps / st.effective_capacity).clamp(0.0, 1.0);
                             (
+                                pct,
                                 format!(
-                                    "Load: {:.0}/{:.0} {su} ({:.0}%)",
+                                    "{:.0}/{:.0} {su} ({:.0}%)",
                                     st.incoming_tps,
                                     st.effective_capacity,
-                                    (st.incoming_tps / st.effective_capacity * 100.0).min(999.0)
+                                    pct * 100.0
                                 ),
-                                Color32::from_rgb(16, 185, 129),
+                                if st.warning {
+                                    Color32::from_rgb(217, 119, 6)
+                                } else {
+                                    Color32::from_rgb(16, 185, 129)
+                                },
                             )
                         } else {
                             (
-                                format!("Throughput: {:.0} {su}", st.incoming_tps),
-                                Color32::from_rgb(59, 130, 246),
+                                0.5,
+                                format!("{:.0} {su}", st.incoming_tps),
+                                Color32::from_rgb(37, 99, 235),
                             )
                         };
-                        ui.label(RichText::new(txt).small().strong().color(col));
+                        draw_visual_meter_bar(ui, frac, &lbl, col);
                     }
                 }
             });
@@ -1321,8 +1526,19 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                 }
                 if node.flow_rule.enabled {
                     ui.add_space(3.0);
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.small_button("10->1 Batch").clicked() {
+                    let gap = ui.spacing().item_spacing.x;
+                    let bw2 = ((ui.available_width() - gap) / 2.0).floor().max(64.0);
+                    let flow_accent = Color32::from_rgb(29, 78, 216);
+                    let is_batch = node.flow_rule.in_count == 10 && node.flow_rule.out_count == 1;
+                    let is_fanout = node.flow_rule.in_count == 1
+                        && node.flow_rule.out_count == 1
+                        && node.flow_rule.dispatch == rustflow_core::FlowDispatchMode::Broadcast;
+                    let is_lb = node.flow_rule.in_count == 1
+                        && node.flow_rule.out_count == 1
+                        && node.flow_rule.dispatch == rustflow_core::FlowDispatchMode::RoundRobin;
+                    let is_burst = node.flow_rule.in_count == 1 && node.flow_rule.out_count == 3;
+                    ui.horizontal(|ui| {
+                        if visual_flow_tile(ui, is_batch, FlowTileIcon::Batch, "10->1 Batch", "Collect 10 incoming packets, emit 1 fast outgoing packet", flow_accent, bw2).clicked() {
                             node.flow_rule.in_count = 10;
                             node.flow_rule.out_count = 1;
                             node.flow_rule.dispatch = rustflow_core::FlowDispatchMode::Broadcast;
@@ -1330,7 +1546,7 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                             node.flow_rule.out_speed_multiplier = 2.0;
                             flow_changed = true;
                         }
-                        if ui.small_button("1->Many").clicked() {
+                        if visual_flow_tile(ui, is_fanout, FlowTileIcon::FanOut, "1->Many", "Fan out every incoming packet to all outgoing edges", flow_accent, bw2).clicked() {
                             node.flow_rule.in_count = 1;
                             node.flow_rule.out_count = 1;
                             node.flow_rule.dispatch = rustflow_core::FlowDispatchMode::Broadcast;
@@ -1338,7 +1554,9 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                             node.flow_rule.out_speed_multiplier = 1.0;
                             flow_changed = true;
                         }
-                        if ui.small_button("Load Balance").clicked() {
+                    });
+                    ui.horizontal(|ui| {
+                        if visual_flow_tile(ui, is_lb, FlowTileIcon::RoundRobin, "Balance", "Round-robin across outgoing edges", Color32::from_rgb(15, 118, 110), bw2).clicked() {
                             node.flow_rule.in_count = 1;
                             node.flow_rule.out_count = 1;
                             node.flow_rule.dispatch = rustflow_core::FlowDispatchMode::RoundRobin;
@@ -1346,7 +1564,7 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                             node.flow_rule.out_speed_multiplier = 1.0;
                             flow_changed = true;
                         }
-                        if ui.small_button("1->3 Burst").clicked() {
+                        if visual_flow_tile(ui, is_burst, FlowTileIcon::Burst, "1->3 Burst", "Emit 3 fast packets for each incoming packet", Color32::from_rgb(124, 58, 237), bw2).clicked() {
                             node.flow_rule.in_count = 1;
                             node.flow_rule.out_count = 3;
                             node.flow_rule.dispatch = rustflow_core::FlowDispatchMode::Broadcast;
@@ -1355,7 +1573,7 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                             flow_changed = true;
                         }
                     });
-                    ui.add_space(3.0);
+                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.label("IN");
                         flow_changed |= ui
@@ -1375,29 +1593,34 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                             .changed();
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Dispatch");
-                        egui::ComboBox::from_id_salt(("node_flow_dispatch", nid))
-                            .width(120.0)
-                            .selected_text(match node.flow_rule.dispatch {
-                                rustflow_core::FlowDispatchMode::Broadcast => "Broadcast (All)",
-                                rustflow_core::FlowDispatchMode::RoundRobin => "Round-Robin",
-                            })
-                            .show_ui(ui, |ui| {
-                                flow_changed |= ui
-                                    .selectable_value(
-                                        &mut node.flow_rule.dispatch,
-                                        rustflow_core::FlowDispatchMode::Broadcast,
-                                        "Broadcast (All)",
-                                    )
-                                    .changed();
-                                flow_changed |= ui
-                                    .selectable_value(
-                                        &mut node.flow_rule.dispatch,
-                                        rustflow_core::FlowDispatchMode::RoundRobin,
-                                        "Round-Robin",
-                                    )
-                                    .changed();
-                            });
+                        if visual_flow_tile(
+                            ui,
+                            node.flow_rule.dispatch == rustflow_core::FlowDispatchMode::Broadcast,
+                            FlowTileIcon::FanOut,
+                            "Broadcast",
+                            "Send to all outgoing edges simultaneously",
+                            flow_accent,
+                            bw2,
+                        )
+                        .clicked()
+                        {
+                            node.flow_rule.dispatch = rustflow_core::FlowDispatchMode::Broadcast;
+                            flow_changed = true;
+                        }
+                        if visual_flow_tile(
+                            ui,
+                            node.flow_rule.dispatch == rustflow_core::FlowDispatchMode::RoundRobin,
+                            FlowTileIcon::RoundRobin,
+                            "Round-Robin",
+                            "Cycle outgoing edges one-by-one",
+                            Color32::from_rgb(15, 118, 110),
+                            bw2,
+                        )
+                        .clicked()
+                        {
+                            node.flow_rule.dispatch = rustflow_core::FlowDispatchMode::RoundRobin;
+                            flow_changed = true;
+                        }
                     });
                     flow_changed |= ui
                         .checkbox(&mut node.flow_rule.sync_speed, "Sync Speed with Incoming")
@@ -1413,15 +1636,16 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                             .changed();
                     });
                     ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(format!(
-                                "Buffer: {} / {}",
-                                buffered_now,
-                                node.flow_rule.in_count.max(1)
-                            ))
-                            .small()
-                            .color(Color32::from_rgb(16, 185, 129)),
-                        );
+                        let need = node.flow_rule.in_count.max(1);
+                        let frac = (buffered_now as f32 / need as f32).clamp(0.0, 1.0);
+                        ui.allocate_ui(Vec2::new((ui.available_width() - 50.0).max(90.0), 18.0), |ui| {
+                            draw_visual_meter_bar(
+                                ui,
+                                frac,
+                                &format!("Buffer {buffered_now}/{need}"),
+                                Color32::from_rgb(16, 185, 129),
+                            );
+                        });
                         if ui.small_button("Reset").clicked() {
                             reset_flow_counter = true;
                         }
