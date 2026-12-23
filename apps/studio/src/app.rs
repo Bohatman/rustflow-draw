@@ -1676,7 +1676,8 @@ impl BohatDrawApp {
             }
         }
 
-        // 1b. Self-emit from Source nodes (emit_tps > 0) that also have Linked Flow enabled and no incoming edges
+        // 1b. Self-emit continuously from Source nodes (emit_tps > 0) with Linked Flow enabled,
+        // scaling cadence smoothly by log10(emit_tps) so 10 TPS vs 100 TPS vs 1M TPS feel distinct without strobing.
         let incoming_targets: std::collections::HashSet<NodeId> = self
             .bridge
             .scene
@@ -1694,6 +1695,7 @@ impl BohatDrawApp {
             .map(|n| (n.id, n.flow_rule.emit_tps))
             .collect();
         for (nid, emit_tps) in source_linked {
+            let log_scale = emit_tps.max(1.0).log10().clamp(0.0, 7.0); // 0 (1 TPS) .. 6 (1M TPS)
             let out_count_edges = self
                 .bridge
                 .scene
@@ -1702,17 +1704,22 @@ impl BohatDrawApp {
                 .filter(|e| e.source_node == nid && e.target_node != nid)
                 .count()
                 .max(1);
-            let is_rr = self
+            let is_single_rr = self
                 .bridge
                 .scene
                 .get_node(nid)
-                .is_some_and(|n| n.flow_rule.dispatch == rustflow_core::FlowDispatchMode::RoundRobin && n.flow_rule.out_count == 1);
-            let base_rate = (0.45 + emit_tps.max(1.0).log10() * 0.22).clamp(0.5, 1.4);
-            let rate = if is_rr {
-                (base_rate * out_count_edges as f32).clamp(0.8, 2.6)
+                .is_some_and(|n| {
+                    n.flow_rule.dispatch == rustflow_core::FlowDispatchMode::RoundRobin
+                        && n.flow_rule.out_count == 1
+                });
+            // Smooth continuous rate: ~0.75/s at 10 TPS, ~1.4/s at 100 TPS, ~2.1/s at 10K TPS, capped at ~2.8/s at 1M+ TPS
+            let base_rate = (0.45 + log_scale * 0.38).clamp(0.55, 2.8);
+            let rate = if is_single_rr {
+                (base_rate * (out_count_edges as f32).min(3.0)).clamp(0.9, 4.2)
             } else {
                 base_rate
             };
+            let pkt_vel = (0.42 + log_scale * 0.11).clamp(0.45, 1.10);
             let h = nid.wrapping_mul(0x9E37_79B9_7F4A_7C15);
             let node_phase = ((h >> 32) as u32 as f32) / (u32::MAX as f32);
             let phase = (now_sec as f32) * rate + node_phase;
@@ -1720,10 +1727,10 @@ impl BohatDrawApp {
             let key = (nid ^ 0x5053_5243_u64, 0);
             if let Some(&prev) = self.linked_flow.last_free_cycles.get(&key) {
                 if cycle > prev {
-                    let hits = (cycle - prev).min(3);
+                    let hits = (cycle - prev).min(4);
                     let src_col = ColorRgba::new(0.15, 0.55, 0.96, 1.0);
                     for _ in 0..hits {
-                        arrivals.push((nid, rate.clamp(0.45, 0.95), src_col));
+                        arrivals.push((nid, pkt_vel, src_col));
                     }
                 }
             }
@@ -1807,12 +1814,25 @@ impl BohatDrawApp {
                             continue;
                         };
                         let (_, base_rate, base_col, base_r) = edge_anim_params(oe);
+                        let cap_mul = self
+                            .capacity_sim
+                            .edges
+                            .get(&oeid)
+                            .map(|el| el.speed_multiplier.clamp(0.20, 1.0))
+                            .unwrap_or(1.0);
                         let pkt_speed = if rule.sync_speed {
-                            (in_speed * mul).clamp(0.12, 4.0)
+                            (in_speed * mul * cap_mul).clamp(0.12, 2.5)
                         } else {
-                            (base_rate * mul).clamp(0.12, 4.0)
+                            (base_rate * mul * cap_mul).clamp(0.12, 2.5)
                         };
-                        let pkt_col = if matches!(oe.animation, EdgeAnimation::None) {
+                        let pkt_col = if self
+                            .capacity_sim
+                            .edges
+                            .get(&oeid)
+                            .is_some_and(|el| el.overloaded)
+                        {
+                            ColorRgba::new(0.94, 0.27, 0.27, 1.0)
+                        } else if matches!(oe.animation, EdgeAnimation::None) {
                             in_col
                         } else {
                             base_col
@@ -1847,12 +1867,25 @@ impl BohatDrawApp {
                             continue;
                         };
                         let (_, base_rate, base_col, base_r) = edge_anim_params(oe);
+                        let cap_mul = self
+                            .capacity_sim
+                            .edges
+                            .get(&oeid)
+                            .map(|el| el.speed_multiplier.clamp(0.20, 1.0))
+                            .unwrap_or(1.0);
                         let pkt_speed = if rule.sync_speed {
-                            (in_speed * mul).clamp(0.12, 4.0)
+                            (in_speed * mul * cap_mul).clamp(0.12, 2.5)
                         } else {
-                            (base_rate * mul).clamp(0.12, 4.0)
+                            (base_rate * mul * cap_mul).clamp(0.12, 2.5)
                         };
-                        let pkt_col = if matches!(oe.animation, EdgeAnimation::None) {
+                        let pkt_col = if self
+                            .capacity_sim
+                            .edges
+                            .get(&oeid)
+                            .is_some_and(|el| el.overloaded)
+                        {
+                            ColorRgba::new(0.94, 0.27, 0.27, 1.0)
+                        } else if matches!(oe.animation, EdgeAnimation::None) {
                             in_col
                         } else {
                             base_col
