@@ -3436,10 +3436,7 @@ pub(super) fn draw_edge(
     // Live TPS pill on edge when capacity simulation is active on this wire
     if let Some(el) = cap_edge_load {
         if let Some(mid_w) = rustflow_renderer::sample_polyline_at(&world_pts, 0.5) {
-            let mut mid_s = world_to_screen(canvas_rect, app, mid_w);
-            if !edge.label.trim().is_empty() {
-                mid_s.y += 16.0;
-            }
+            let zoom = app.bridge.viewport.zoom.max(0.05);
             let eu = el.unit.label();
             let txt = if el.overloaded {
                 format!("{:.0} {eu} ! {:.1}x", el.tps, el.speed_multiplier)
@@ -3457,13 +3454,62 @@ pub(super) fn draw_edge(
             };
             let galley = painter.layout_no_wrap(
                 txt,
-                FontId::proportional((9.5 * app.bridge.viewport.zoom.sqrt()).round().clamp(8.0, 12.0)),
+                FontId::proportional((9.5 * zoom.sqrt()).round().clamp(8.0, 12.0)),
                 Color32::WHITE,
             );
             let pad = Vec2::new(5.0, 2.0);
-            let pill = EguiRect::from_center_size(mid_s, galley.size() + pad * 2.0);
+            let pill_size = galley.size() + pad * 2.0;
+
+            let mut mid_s = world_to_screen(canvas_rect, app, mid_w);
+            if !edge.label.trim().is_empty() {
+                // Compute perpendicular normal at midpoint so TPS pill sits cleanly on the opposite side of the wire
+                let p_prev = rustflow_renderer::sample_polyline_at(&world_pts, 0.45)
+                    .map(|p| world_to_screen(canvas_rect, app, p))
+                    .unwrap_or(mid_s);
+                let p_next = rustflow_renderer::sample_polyline_at(&world_pts, 0.55)
+                    .map(|p| world_to_screen(canvas_rect, app, p))
+                    .unwrap_or(mid_s);
+                let dir = p_next - p_prev;
+                let len = dir.length();
+                let (mut nx, mut ny) = if len > 0.5 {
+                    (-dir.y / len, dir.x / len)
+                } else {
+                    (0.0, 1.0)
+                };
+                // Prefer placing TPS pill below the wire (or right for vertical wires), flipped if label is offset below
+                let want_below = edge.label_style.offset_y <= 0.0;
+                if ny.abs() >= nx.abs() {
+                    if (want_below && ny < 0.0) || (!want_below && ny > 0.0) {
+                        nx = -nx;
+                        ny = -ny;
+                    }
+                } else if (want_below && nx < 0.0) || (!want_below && nx > 0.0) {
+                    nx = -nx;
+                    ny = -ny;
+                }
+                let lbl_half = (edge.label_style.font_size * zoom * 0.55).clamp(8.0, 22.0);
+                let perp_extent = if ny.abs() >= nx.abs() {
+                    pill_size.y * 0.5 + lbl_half + 9.0
+                } else {
+                    pill_size.x * 0.5 + 16.0
+                };
+                mid_s.x += nx * perp_extent;
+                mid_s.y += ny * perp_extent;
+            }
+
+            let pill = EguiRect::from_center_size(mid_s, pill_size);
             painter.rect_filled(pill, CornerRadius::same(5), bg);
             painter.galley(pill.min + pad, galley, Color32::WHITE);
+
+            // Reserve TPS pill bounds in placed_labels so smart edge label placement never overlaps it
+            let w_min = super::screen_to_world(canvas_rect, app, pill.min - Vec2::splat(4.0));
+            let w_max = super::screen_to_world(canvas_rect, app, pill.max + Vec2::splat(4.0));
+            placed_labels.push(Rect::new(
+                w_min.x.min(w_max.x),
+                w_min.y.min(w_max.y),
+                (w_max.x - w_min.x).abs(),
+                (w_max.y - w_min.y).abs(),
+            ));
         }
     }
     }
