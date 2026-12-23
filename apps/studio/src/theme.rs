@@ -219,60 +219,41 @@ pub fn draw_platinum_titlebar(
 }
 
 pub fn draw_prism_badge(ui: &mut egui::Ui) {
-    // Crisp vector render of the new Bohat Draw 3D architectural "B" + live cyan-to-emerald flow pulse logo
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), egui::Sense::hover());
-    let p = |fx: f32, fy: f32| {
-        Pos2::new(
-            rect.min.x + rect.width() * fx,
-            rect.min.y + rect.height() * fy,
-        )
-    };
-    let painter = ui.painter();
-    // Deep royal indigo rounded-square app icon container
-    painter.rect_filled(rect, 4.5, Color32::from_rgb(30, 58, 138));
-    painter.rect_stroke(
-        rect,
-        4.5,
-        Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(147, 197, 253, 140)),
-        egui::StrokeKind::Inside,
-    );
-    // 3D extruded blue shadow facet behind the B
-    painter.rect_filled(
-        egui::Rect::from_min_max(p(0.28, 0.24), p(0.78, 0.84)),
-        2.0,
-        Color32::from_rgb(29, 78, 216),
-    );
-    // Upper & lower white architectural "B" tiers
-    painter.rect_filled(
-        egui::Rect::from_min_max(p(0.22, 0.17), p(0.68, 0.47)),
-        1.5,
-        Color32::WHITE,
-    );
-    painter.rect_filled(
-        egui::Rect::from_min_max(p(0.22, 0.46), p(0.73, 0.78)),
-        1.5,
-        Color32::from_rgb(224, 242, 254),
-    );
-    // Recessed dark-navy inner chambers
-    painter.rect_filled(
-        egui::Rect::from_min_max(p(0.36, 0.26), p(0.56, 0.37)),
-        0.5,
-        Color32::from_rgb(19, 34, 87),
-    );
-    painter.rect_filled(
-        egui::Rect::from_min_max(p(0.36, 0.56), p(0.60, 0.68)),
-        0.5,
-        Color32::from_rgb(19, 34, 87),
-    );
-    // Live cyan-to-emerald flow conduit & glowing emerald output node
-    painter.line_segment(
-        [p(0.28, 0.47), p(0.73, 0.49)],
-        Stroke::new(2.0_f32, Color32::from_rgb(56, 189, 248)),
-    );
-    painter.circle_filled(p(0.28, 0.47), 1.8, Color32::from_rgb(56, 189, 248));
-    painter.circle_filled(p(0.73, 0.49), 3.2, Color32::from_rgba_unmultiplied(52, 211, 153, 95));
-    painter.circle_filled(p(0.73, 0.49), 2.1, Color32::from_rgb(52, 211, 153));
-    painter.circle_filled(p(0.73, 0.49), 0.9, Color32::WHITE);
+    // Render the actual high-res Bohat Draw brand logo texture (embedded 64x64 PNG, cached once per egui context)
+    static LOGO_PNG: &[u8] = include_bytes!("../assets/logo-64.png");
+    let tex_id = egui::Id::new("bohat_logo_tex_v3");
+    let handle: Option<egui::TextureHandle> = ui.ctx().data_mut(|d| {
+        if let Some(h) = d.get_temp::<egui::TextureHandle>(tex_id) {
+            return Some(h);
+        }
+        if let Ok(img) = image::load_from_memory(LOGO_PNG) {
+            let rgba = img.to_rgba8();
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let color_img = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+            let h = ui.ctx().load_texture(
+                "bohat_brand_logo_v3",
+                color_img,
+                egui::TextureOptions::LINEAR,
+            );
+            d.insert_temp(tex_id, h.clone());
+            Some(h)
+        } else {
+            None
+        }
+    });
+
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(22.0), egui::Sense::hover());
+    if let Some(tex) = handle {
+        ui.painter().image(
+            tex.id(),
+            rect,
+            egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else {
+        ui.painter()
+            .rect_filled(rect, 5.0, Color32::from_rgb(23, 37, 84));
+    }
 }
 
 pub fn draw_eye_toggle(ui: &mut egui::Ui, visible: bool) -> egui::Response {

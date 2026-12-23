@@ -1,5 +1,5 @@
 // Bohat Draw PWA Service Worker — network-first for app shell, cache-first for static fonts/icons.
-const CACHE_NAME = 'bohat-draw-pwa-v2';
+const CACHE_NAME = 'bohat-draw-pwa-v3';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

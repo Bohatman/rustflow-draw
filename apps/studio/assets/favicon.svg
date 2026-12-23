@@ -1,140 +1,104 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <!-- App icon backdrop: deep royal indigo -> electric blue -->
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#132054"/>
-      <stop offset="46%" stop-color="#1e3a8a"/>
-      <stop offset="100%" stop-color="#2563eb"/>
-    </linearGradient>
-    <!-- Ambient top-left specular bloom & bottom-right flow radiance -->
-    <radialGradient id="topGlow" cx="0.18" cy="0.12" r="0.62">
-      <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.30"/>
-      <stop offset="100%" stop-color="#60a5fa" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="flowAura" cx="0.80" cy="0.62" r="0.52">
-      <stop offset="0%" stop-color="#34d399" stop-opacity="0.30"/>
-      <stop offset="52%" stop-color="#38bdf8" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
-    </radialGradient>
-    <!-- Subtle outer glass rim highlight -->
-    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.32"/>
-      <stop offset="50%" stop-color="#93c5fd" stop-opacity="0.10"/>
-      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.28"/>
+    <!-- Deep obsidian-to-indigo studio surface -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1120"/>
+      <stop offset="52%" stop-color="#172554"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
     </linearGradient>
 
-    <!-- Front Architectural Tiers -->
-    <linearGradient id="upperTier" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="100%" stop-color="#e0f2fe"/>
-    </linearGradient>
-    <linearGradient id="lowerTier" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#f0f9ff"/>
-      <stop offset="100%" stop-color="#bae6fd"/>
-    </linearGradient>
-
-    <!-- Precision-lit 3D Isometric Extrusion Facets -->
-    <linearGradient id="facetTopBevel" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#7dd3fc"/>
-      <stop offset="100%" stop-color="#38bdf8"/>
-    </linearGradient>
-    <linearGradient id="facetRightWall" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#3b82f6"/>
-      <stop offset="100%" stop-color="#1d4ed8"/>
-    </linearGradient>
-    <linearGradient id="facetUnderChamfer" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#1d4ed8"/>
-      <stop offset="100%" stop-color="#172554"/>
-    </linearGradient>
-    <linearGradient id="facetBottom" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#1e40af"/>
-      <stop offset="100%" stop-color="#172554"/>
-    </linearGradient>
-
-    <!-- Live Data Flow Stream: Electric Cyan -> Vibrant Emerald -->
-    <linearGradient id="flowStream" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#38bdf8"/>
-      <stop offset="55%" stop-color="#22d3ee"/>
-      <stop offset="100%" stop-color="#34d399"/>
-    </linearGradient>
-    <radialGradient id="pulseHalo" cx="0.5" cy="0.5" r="0.5">
-      <stop offset="0%" stop-color="#6ee7b7" stop-opacity="0.90"/>
-      <stop offset="45%" stop-color="#34d399" stop-opacity="0.38"/>
-      <stop offset="100%" stop-color="#34d399" stop-opacity="0"/>
+    <!-- Soft ambient aurora glow behind the monogram -->
+    <radialGradient id="ambientGlow" cx="68%" cy="62%" r="54%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#2563EB" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#0B1120" stop-opacity="0"/>
     </radialGradient>
+
+    <!-- Subtle glass rim highlight -->
+    <linearGradient id="rimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.34"/>
+      <stop offset="45%" stop-color="#93C5FD" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.24"/>
+    </linearGradient>
+
+    <!-- Upper B ribbon: crisp pure white to soft ice -->
+    <linearGradient id="upperArc" gradientUnits="userSpaceOnUse" x1="156" y1="118" x2="360" y2="256">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DBEAFE"/>
+    </linearGradient>
+
+    <!-- Lower B ribbon: luminous sky-blue to vibrant mint/teal -->
+    <linearGradient id="lowerArc" gradientUnits="userSpaceOnUse" x1="156" y1="256" x2="378" y2="394">
+      <stop offset="0%" stop-color="#7DD3FC"/>
+      <stop offset="55%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#2DD4BF"/>
+    </linearGradient>
+
+    <!-- Spine gradient (explicit userSpaceOnUse so vertical line renders cleanly) -->
+    <linearGradient id="spineGrad" gradientUnits="userSpaceOnUse" x1="160" y1="118" x2="160" y2="394">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="55%" stop-color="#E0F2FE"/>
+      <stop offset="100%" stop-color="#7DD3FC"/>
+    </linearGradient>
+
+    <!-- Soft drop shadow for the monogram -->
+    <filter id="markShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#020617" flood-opacity="0.48"/>
+    </filter>
+
+    <!-- Soft glow for the live flow node -->
+    <filter id="pulseGlow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="10" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
   </defs>
 
-  <!-- Rounded-Square App Icon Backdrop -->
-  <rect width="64" height="64" rx="15" fill="url(#bg)"/>
-  <rect width="64" height="64" rx="15" fill="url(#topGlow)"/>
-  <rect width="64" height="64" rx="15" fill="url(#flowAura)"/>
+  <!-- App Icon Squircle -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bgGrad)"/>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#ambientGlow)"/>
 
-  <!-- Ground Elevation Shadow (aligned cleanly to 45° isometric miter) -->
-  <polygon points="18.5,53.5 20.5,55.5 44,55.5 52,50 52,40 44,34 48.5,30 48.5,21.5 41,16.5 20.5,16.5 18.5,53.5"
-           fill="#071030" fill-opacity="0.44"/>
+  <!-- Subtle architectural dot grid -->
+  <g fill="#93C5FD" opacity="0.14">
+    <circle cx="96" cy="96" r="3.5"/>
+    <circle cx="176" cy="96" r="3.5"/>
+    <circle cx="256" cy="96" r="3.5"/>
+    <circle cx="336" cy="96" r="3.5"/>
+    <circle cx="416" cy="96" r="3.5"/>
+    <circle cx="96" cy="416" r="3.5"/>
+    <circle cx="416" cy="416" r="3.5"/>
+    <circle cx="416" cy="176" r="3.5"/>
+    <circle cx="416" cy="336" r="3.5"/>
+  </g>
 
-  <!-- === TRUE 3D ISOMETRIC EXTRUDED FACETS (Offset +4.0, +4.0) === -->
-  <!-- Lower Tier Bottom Underside -->
-  <polygon points="14.5,49.5 38.5,49.5 42.5,53.5 18.5,53.5" fill="url(#facetBottom)"/>
-  <!-- Lower Tier Bottom-Right Under-Chamfer -->
-  <polygon points="46,44.5 50,48.5 42.5,53.5 38.5,49.5" fill="url(#facetUnderChamfer)"/>
-  <!-- Lower Tier Right Vertical Wall -->
-  <polygon points="46,34.5 50,38.5 50,48.5 46,44.5" fill="url(#facetRightWall)"/>
-  <!-- Lower Tier Top-Right Chamfer Bevel -->
-  <polygon points="38.5,29.5 42.5,33.5 50,38.5 46,34.5" fill="url(#facetTopBevel)"/>
+  <!-- Crisp inner glass border -->
+  <rect x="20" y="20" width="472" height="472" rx="108" fill="none" stroke="url(#rimGrad)" stroke-width="4"/>
 
-  <!-- Upper Tier Bottom-Right Under-Chamfer -->
-  <polygon points="43,24.5 47,28.5 39.5,33.5 35.5,29.5" fill="url(#facetUnderChamfer)"/>
-  <!-- Upper Tier Right Vertical Wall -->
-  <polygon points="43,16 47,20 47,28.5 43,24.5" fill="url(#facetRightWall)"/>
-  <!-- Upper Tier Top-Right Chamfer Bevel -->
-  <polygon points="35.5,11 39.5,15 47,20 43,16" fill="url(#facetTopBevel)"/>
+  <!-- Precision Geometric Monogram "B" (clean ribbon strokes, open modern negative space) -->
+  <g filter="url(#markShadow)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Clean vertical spine tying both layers -->
+    <path d="M 164 118 L 164 394"
+          stroke="url(#spineGrad)" stroke-width="46"/>
 
-  <!-- === FRONT 3D ARCHITECTURAL "B" (Dual Z-Elevation Tiers) === -->
-  <!-- Lower Tier (Base Architecture Platform) -->
-  <polygon points="14.5,29.5 38.5,29.5 46,34.5 46,44.5 38.5,49.5 14.5,49.5" fill="url(#lowerTier)"/>
-  <!-- Lower Recessed Architectural Chamber -->
-  <polygon points="23,35.5 35.5,35.5 38.5,37.5 38.5,41.5 35.5,43.5 23,43.5" fill="#132257"/>
-  <!-- Lower Chamber 3D Inner Top & Left Depth Walls -->
-  <polygon points="23,35.5 35.5,35.5 38.5,37.5 38.5,39.2 35.0,37.8 25.4,37.8" fill="#091338" fill-opacity="0.62"/>
-  <polygon points="23,35.5 25.4,37.8 25.4,43.5 23,43.5" fill="#1d4ed8" fill-opacity="0.55"/>
+    <!-- Lower architectural flow loop (sky -> mint) -->
+    <path d="M 164 256 L 288 256 C 340 256 374 284 374 326 C 374 368 340 394 288 394 L 164 394"
+          stroke="url(#lowerArc)" stroke-width="46"/>
 
-  <!-- Upper Tier (Elevated Architecture Platform) -->
-  <polygon points="14.5,11 35.5,11 43,16 43,24.5 35.5,29.5 14.5,29.5" fill="url(#upperTier)"/>
-  <!-- Upper Recessed Architectural Chamber -->
-  <polygon points="23,17 32.5,17 35.5,19 35.5,21.5 32.5,23.5 23,23.5" fill="#132257"/>
-  <!-- Upper Chamber 3D Inner Top & Left Depth Walls -->
-  <polygon points="23,17 32.5,17 35.5,19 35.5,20.5 32.0,19.1 25.4,19.1" fill="#091338" fill-opacity="0.62"/>
-  <polygon points="23,17 25.4,19.1 25.4,23.5 23,23.5" fill="#1d4ed8" fill-opacity="0.55"/>
+    <!-- Upper architectural loop (crisp white) -->
+    <path d="M 164 118 L 268 118 C 316 118 348 144 348 187 C 348 230 316 256 268 256 L 164 256"
+          stroke="url(#upperArc)" stroke-width="46"/>
+  </g>
 
-  <!-- Unbroken Left Structural Spine Highlight (unifies Z-tiers & sharpens left edge) -->
-  <polygon points="14.5,11 23,11 23,49.5 14.5,49.5" fill="#ffffff" fill-opacity="0.18"/>
-  <polygon points="14.5,11 17,11 17,49.5 14.5,49.5" fill="#ffffff" fill-opacity="0.48"/>
+  <!-- Signature live flow node at the waist junction -->
+  <g filter="url(#pulseGlow)">
+    <circle cx="288" cy="256" r="28" fill="#2DD4BF" opacity="0.32"/>
+    <circle cx="288" cy="256" r="18" fill="#10B981"/>
+    <circle cx="288" cy="256" r="8.5" fill="#FFFFFF"/>
+  </g>
 
-  <!-- === LIVE DATA FLOW CONDUIT & PULSE NODE === -->
-  <!-- Subtle recessed channel backing along the mid-bridge for crisp contrast -->
-  <path d="M18.8,29.5 L35.8,29.5 L39.4,31.9 L46.6,31.9"
-        fill="none" stroke="#132257" stroke-opacity="0.36" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/>
-
-  <!-- Ambient emerald glow halo behind active flow pulse -->
-  <circle cx="46.6" cy="31.9" r="9.6" fill="url(#pulseHalo)"/>
-
-  <!-- Primary Glowing Flow Conduit (Cyan -> Emerald) -->
-  <path d="M18.8,29.5 L35.8,29.5 L39.4,31.9 L46.6,31.9"
-        fill="none" stroke="url(#flowStream)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- High-energy luminous inner fiber core -->
-  <path d="M18.8,29.5 L35.8,29.5 L39.4,31.9 L46.6,31.9"
-        fill="none" stroke="#ecfeff" stroke-opacity="0.72" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
-
-  <!-- Source Node (Cyan, seated cleanly on structural spine) -->
-  <circle cx="18.8" cy="29.5" r="3.1" fill="#38bdf8"/>
-  <circle cx="18.8" cy="29.5" r="1.4" fill="#ffffff"/>
-
-  <!-- Active Destination Pulse Node (Emerald, pulsing at waist junction) -->
-  <circle cx="46.6" cy="31.9" r="5.6" fill="none" stroke="#34d399" stroke-opacity="0.42" stroke-width="1.1"/>
-  <circle cx="46.6" cy="31.9" r="4.0" fill="#34d399"/>
-  <circle cx="46.6" cy="31.9" r="1.8" fill="#ecfdf5"/>
-
-  <!-- Crisp Outer Glass Rim Border -->
-  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="14.25" fill="none" stroke="url(#rim)" stroke-width="1.5"/>
+  <!-- Subtle anchor dot on the left spine junction -->
+  <circle cx="164" cy="256" r="11" fill="#0F172A"/>
+  <circle cx="164" cy="256" r="5.5" fill="#38BDF8"/>
 </svg>
