@@ -450,7 +450,7 @@ pub fn render_inspector_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                                 (StudioInspectorTab::Arrange, "Arrange"),
                                 (StudioInspectorTab::Layers, "Layers"),
                             ] {
-                                if seg_btn(ui, app.inspector_tab == tab, label, tab_w).clicked() {
+                                if inspector_tab_btn(ui, app.inspector_tab == tab, tab, label, tab_w).clicked() {
                                     app.inspector_tab = tab;
                                 }
                             }
@@ -469,6 +469,291 @@ pub fn render_inspector_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                 });
             });
         });
+}
+
+fn inspector_tab_btn(
+    ui: &mut egui::Ui,
+    selected: bool,
+    tab: StudioInspectorTab,
+    label: &str,
+    width: f32,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let painter = ui.painter();
+    let bg = if selected {
+        Color32::from_rgb(29, 78, 216)
+    } else if resp.hovered() {
+        Color32::from_rgb(235, 239, 248)
+    } else {
+        Color32::from_rgb(242, 243, 247)
+    };
+    let fg = if selected {
+        Color32::WHITE
+    } else {
+        Color32::from_rgb(30, 41, 59)
+    };
+    painter.rect_filled(rect, 5.0, bg);
+    if !selected {
+        painter.rect_stroke(
+            rect,
+            5.0,
+            Stroke::new(1.0_f32, Color32::from_rgb(196, 202, 214)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let show_text = width >= 54.0;
+    let ic_center = if show_text {
+        egui::Pos2::new(rect.min.x + 12.0, rect.center().y)
+    } else {
+        rect.center()
+    };
+    let r = egui::Rect::from_center_size(ic_center, Vec2::splat(11.0));
+    let p = |fx: f32, fy: f32| egui::Pos2::new(r.min.x + r.width() * fx, r.min.y + r.height() * fy);
+    let st = Stroke::new(1.3_f32, fg);
+    match tab {
+        StudioInspectorTab::Style => {
+            painter.circle_stroke(r.center(), 4.8, st);
+            painter.circle_filled(p(0.32, 0.35), 1.2, fg);
+            painter.circle_filled(p(0.68, 0.35), 1.2, fg);
+            painter.circle_filled(p(0.50, 0.70), 1.2, fg);
+        }
+        StudioInspectorTab::Text => {
+            painter.line_segment([p(0.12, 0.16), p(0.88, 0.16)], st);
+            painter.line_segment([p(0.50, 0.16), p(0.50, 0.88)], st);
+            painter.line_segment([p(0.32, 0.88), p(0.68, 0.88)], st);
+        }
+        StudioInspectorTab::Arrange => {
+            painter.rect_stroke(egui::Rect::from_min_max(p(0.08, 0.10), p(0.46, 0.46)), 1.0, st, egui::StrokeKind::Inside);
+            painter.rect_stroke(egui::Rect::from_min_max(p(0.54, 0.54), p(0.92, 0.90)), 1.0, st, egui::StrokeKind::Inside);
+            painter.line_segment([p(0.56, 0.28), p(0.92, 0.28)], st);
+            painter.line_segment([p(0.08, 0.72), p(0.44, 0.72)], st);
+        }
+        StudioInspectorTab::Layers => {
+            let d = |dy: f32| {
+                vec![p(0.50, dy), p(0.92, dy + 0.20), p(0.50, dy + 0.40), p(0.08, dy + 0.20), p(0.50, dy)]
+            };
+            painter.add(egui::Shape::line(d(0.06), st));
+            painter.line_segment([p(0.12, 0.56), p(0.50, 0.74)], st);
+            painter.line_segment([p(0.50, 0.74), p(0.88, 0.56)], st);
+            painter.line_segment([p(0.12, 0.76), p(0.50, 0.94)], st);
+            painter.line_segment([p(0.50, 0.94), p(0.88, 0.76)], st);
+        }
+    }
+    if show_text {
+        painter.text(
+            egui::Pos2::new(rect.min.x + 22.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(10.5),
+            fg,
+        );
+    }
+    resp.on_hover_text(label)
+}
+
+fn render_node_style_presets(ui: &mut egui::Ui, node: &mut rustflow_core::Node) -> bool {
+    let presets: [(&str, [u8; 3], [u8; 3], [u8; 3]); 8] = [
+        ("Clean White", [255, 255, 255], [100, 116, 139], [15, 23, 42]),
+        ("Ocean Blue", [239, 246, 255], [37, 99, 235], [30, 58, 138]),
+        ("Emerald", [236, 253, 245], [5, 150, 105], [6, 78, 59]),
+        ("Amber", [255, 251, 235], [217, 119, 6], [120, 53, 15]),
+        ("Rose", [254, 242, 242], [220, 38, 38], [127, 29, 29]),
+        ("Violet", [245, 243, 255], [124, 58, 237], [76, 29, 149]),
+        ("Cyan", [236, 254, 255], [8, 145, 178], [22, 78, 99]),
+        ("Dark Slate", [30, 41, 59], [71, 85, 105], [248, 250, 252]),
+    ];
+    let mut changed = false;
+    let gap = ui.spacing().item_spacing.x;
+    let w = ((ui.available_width() - gap * 3.0) / 4.0).floor().max(40.0);
+    let cur_fill = to_color32(node.style.fill);
+    let cur_stroke = to_color32(node.style.stroke);
+    for row in presets.chunks(4) {
+        ui.horizontal(|ui| {
+            for &(name, f, s, t) in row {
+                let fc = Color32::from_rgb(f[0], f[1], f[2]);
+                let sc = Color32::from_rgb(s[0], s[1], s[2]);
+                let tc = Color32::from_rgb(t[0], t[1], t[2]);
+                let active = cur_fill == fc && cur_stroke == sc;
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 24.0), Sense::click());
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                ui.painter().rect_filled(rect, 4.0, fc);
+                ui.painter().rect_stroke(
+                    rect,
+                    4.0,
+                    Stroke::new(if active { 2.2_f32 } else { 1.4_f32 }, sc),
+                    egui::StrokeKind::Inside,
+                );
+                // Mini visual "Aa" line inside preset swatch
+                ui.painter().line_segment(
+                    [egui::Pos2::new(rect.min.x + 8.0, rect.center().y - 2.0), egui::Pos2::new(rect.max.x - 8.0, rect.center().y - 2.0)],
+                    Stroke::new(1.6_f32, tc),
+                );
+                ui.painter().line_segment(
+                    [egui::Pos2::new(rect.min.x + 11.0, rect.center().y + 3.0), egui::Pos2::new(rect.max.x - 11.0, rect.center().y + 3.0)],
+                    Stroke::new(1.1_f32, Color32::from_rgba_unmultiplied(tc.r(), tc.g(), tc.b(), 150)),
+                );
+                if resp.on_hover_text(name).clicked() {
+                    node.style.fill = from_color32(fc);
+                    node.style.stroke = from_color32(sc);
+                    node.text_style.color = from_color32(tc);
+                    changed = true;
+                }
+            }
+        });
+    }
+    changed
+}
+
+fn visual_port_density_tile(
+    ui: &mut egui::Ui,
+    selected: bool,
+    density: PortDensity,
+    tip: &str,
+    width: f32,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let bg = if selected {
+        Color32::from_rgb(29, 78, 216)
+    } else if resp.hovered() {
+        Color32::from_rgb(238, 242, 255)
+    } else {
+        Color32::WHITE
+    };
+    let fg = if selected { Color32::WHITE } else { Color32::from_rgb(30, 41, 59) };
+    let dot_col = if selected { Color32::from_rgb(167, 243, 208) } else { Color32::from_rgb(16, 185, 129) };
+    ui.painter().rect_filled(rect, 4.0, bg);
+    ui.painter().rect_stroke(
+        rect,
+        4.0,
+        Stroke::new(1.0_f32, if selected { bg } else { Color32::from_rgb(180, 188, 204) }),
+        egui::StrokeKind::Inside,
+    );
+    match density {
+        PortDensity::Auto => {
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Auto", FontId::proportional(10.5), fg);
+        }
+        PortDensity::Fixed(n) => {
+            let box_r = egui::Rect::from_center_size(rect.center(), Vec2::new(16.0, 11.0));
+            ui.painter().rect_stroke(box_r, 1.5, Stroke::new(1.1_f32, fg), egui::StrokeKind::Inside);
+            let show = (n as usize).min(5);
+            for i in 0..show {
+                let frac = (i as f32 + 1.0) / (show as f32 + 1.0);
+                let x = box_r.min.x + box_r.width() * frac;
+                ui.painter().circle_filled(egui::Pos2::new(x, box_r.min.y - 2.2), 1.4, dot_col);
+                ui.painter().circle_filled(egui::Pos2::new(x, box_r.max.y + 2.2), 1.4, dot_col);
+            }
+        }
+    }
+    resp.on_hover_text(tip)
+}
+
+fn visual_route_tile(
+    ui: &mut egui::Ui,
+    selected: bool,
+    kind: EdgeKind,
+    tip: &str,
+    width: f32,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let bg = if selected {
+        Color32::from_rgb(29, 78, 216)
+    } else if resp.hovered() {
+        Color32::from_rgb(238, 242, 255)
+    } else {
+        Color32::WHITE
+    };
+    let fg = if selected { Color32::WHITE } else { Color32::from_rgb(30, 41, 59) };
+    ui.painter().rect_filled(rect, 4.0, bg);
+    ui.painter().rect_stroke(
+        rect,
+        4.0,
+        Stroke::new(1.0_f32, if selected { bg } else { Color32::from_rgb(180, 188, 204) }),
+        egui::StrokeKind::Inside,
+    );
+    let r = rect.shrink2(Vec2::new(10.0, 6.0));
+    let p = |fx: f32, fy: f32| egui::Pos2::new(r.min.x + r.width() * fx, r.min.y + r.height() * fy);
+    let st = Stroke::new(1.7_f32, fg);
+    let pts = match kind {
+        EdgeKind::Bezier => vec![p(0.0, 0.85), p(0.28, 0.85), p(0.50, 0.50), p(0.72, 0.15), p(1.0, 0.15)],
+        EdgeKind::SmoothStep => vec![p(0.0, 0.85), p(0.42, 0.85), p(0.50, 0.72), p(0.50, 0.28), p(0.58, 0.15), p(1.0, 0.15)],
+        EdgeKind::Orthogonal => vec![p(0.0, 0.85), p(0.50, 0.85), p(0.50, 0.15), p(1.0, 0.15)],
+        EdgeKind::Straight => vec![p(0.0, 0.85), p(1.0, 0.15)],
+    };
+    ui.painter().add(egui::Shape::line(pts, st));
+    ui.painter().circle_filled(p(0.0, 0.85), 2.1, fg);
+    ui.painter().circle_filled(p(1.0, 0.15), 2.1, fg);
+    resp.on_hover_text(tip)
+}
+
+fn visual_arrow_tile(
+    ui: &mut egui::Ui,
+    selected: bool,
+    arrow: EdgeArrowStyle,
+    tip: &str,
+    width: f32,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 26.0), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let bg = if selected {
+        Color32::from_rgb(29, 78, 216)
+    } else if resp.hovered() {
+        Color32::from_rgb(238, 242, 255)
+    } else {
+        Color32::WHITE
+    };
+    let fg = if selected { Color32::WHITE } else { Color32::from_rgb(30, 41, 59) };
+    ui.painter().rect_filled(rect, 4.0, bg);
+    ui.painter().rect_stroke(
+        rect,
+        4.0,
+        Stroke::new(1.0_f32, if selected { bg } else { Color32::from_rgb(180, 188, 204) }),
+        egui::StrokeKind::Inside,
+    );
+    let cy = rect.center().y;
+    let x0 = rect.min.x + 7.0;
+    let x1 = rect.max.x - 7.0;
+    let st = Stroke::new(1.6_f32, fg);
+    ui.painter().line_segment([egui::Pos2::new(x0, cy), egui::Pos2::new(x1, cy)], st);
+    match arrow {
+        EdgeArrowStyle::OneWay => {
+            let tri = vec![egui::Pos2::new(x1, cy), egui::Pos2::new(x1 - 5.5, cy - 3.5), egui::Pos2::new(x1 - 5.5, cy + 3.5)];
+            ui.painter().add(egui::Shape::convex_polygon(tri, fg, Stroke::NONE));
+        }
+        EdgeArrowStyle::TwoWay => {
+            let t1 = vec![egui::Pos2::new(x1, cy), egui::Pos2::new(x1 - 5.0, cy - 3.2), egui::Pos2::new(x1 - 5.0, cy + 3.2)];
+            let t0 = vec![egui::Pos2::new(x0, cy), egui::Pos2::new(x0 + 5.0, cy - 3.2), egui::Pos2::new(x0 + 5.0, cy + 3.2)];
+            ui.painter().add(egui::Shape::convex_polygon(t1, fg, Stroke::NONE));
+            ui.painter().add(egui::Shape::convex_polygon(t0, fg, Stroke::NONE));
+        }
+        EdgeArrowStyle::None => {}
+        EdgeArrowStyle::Open => {
+            ui.painter().line_segment([egui::Pos2::new(x1 - 5.0, cy - 3.5), egui::Pos2::new(x1, cy)], st);
+            ui.painter().line_segment([egui::Pos2::new(x1 - 5.0, cy + 3.5), egui::Pos2::new(x1, cy)], st);
+        }
+        EdgeArrowStyle::Diamond => {
+            let dm = vec![
+                egui::Pos2::new(x1, cy),
+                egui::Pos2::new(x1 - 4.0, cy - 3.4),
+                egui::Pos2::new(x1 - 8.0, cy),
+                egui::Pos2::new(x1 - 4.0, cy + 3.4),
+            ];
+            ui.painter().add(egui::Shape::convex_polygon(dm, fg, Stroke::NONE));
+        }
+    }
+    resp.on_hover_text(tip)
 }
 
 fn render_color_swatches(ui: &mut egui::Ui) -> Option<Color32> {
@@ -708,7 +993,11 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                 });
             }
 
-            inspector_card(ui, "Colors", |ui| {
+            inspector_card(ui, "Style Presets & Colors", |ui| {
+                if render_node_style_presets(ui, node) {
+                    changed = true;
+                }
+                ui.add_space(5.0);
                 if let Some(sw) = render_color_swatches(ui) {
                     if ui.input(|i| i.modifiers.shift) {
                         node.style.stroke = from_color32(sw);
@@ -792,14 +1081,14 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                 let gap = ui.spacing().item_spacing.x;
                 let bw = ((ui.available_width() - gap * 4.0) / 5.0).floor().max(32.0);
                 ui.horizontal(|ui| {
-                    for (lbl, val) in [
-                        ("Auto", PortDensity::Auto),
-                        ("1", PortDensity::Fixed(1)),
-                        ("3", PortDensity::Fixed(3)),
-                        ("5", PortDensity::Fixed(5)),
-                        ("7", PortDensity::Fixed(7)),
+                    for (tip, val) in [
+                        ("Auto ports", PortDensity::Auto),
+                        ("1 port per side", PortDensity::Fixed(1)),
+                        ("3 ports per side", PortDensity::Fixed(3)),
+                        ("5 ports per side", PortDensity::Fixed(5)),
+                        ("7 ports per side", PortDensity::Fixed(7)),
                     ] {
-                        if seg_btn(ui, node.port_density == val, lbl, bw).clicked() {
+                        if visual_port_density_tile(ui, node.port_density == val, val, tip, bw).clicked() {
                             node.port_density = val;
                             node.rebuild_ports();
                             changed = true;
@@ -1197,25 +1486,18 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
 
             inspector_card(ui, "Routing", |ui| {
                 let gap = ui.spacing().item_spacing.x;
-                let bw = ((ui.available_width() - gap) / 2.0).floor().max(64.0);
+                let bw = ((ui.available_width() - gap * 3.0) / 4.0).floor().max(40.0);
                 ui.horizontal(|ui| {
-                    if seg_btn(ui, edge.kind == EdgeKind::Bezier, "Bezier", bw).clicked() {
-                        edge.kind = EdgeKind::Bezier;
-                        changed = true;
-                    }
-                    if seg_btn(ui, edge.kind == EdgeKind::SmoothStep, "Smooth", bw).clicked() {
-                        edge.kind = EdgeKind::SmoothStep;
-                        changed = true;
-                    }
-                });
-                ui.horizontal(|ui| {
-                    if seg_btn(ui, edge.kind == EdgeKind::Orthogonal, "Ortho", bw).clicked() {
-                        edge.kind = EdgeKind::Orthogonal;
-                        changed = true;
-                    }
-                    if seg_btn(ui, edge.kind == EdgeKind::Straight, "Straight", bw).clicked() {
-                        edge.kind = EdgeKind::Straight;
-                        changed = true;
+                    for (kind, tip) in [
+                        (EdgeKind::Bezier, "Bezier curve"),
+                        (EdgeKind::SmoothStep, "Smooth rounded elbow"),
+                        (EdgeKind::Orthogonal, "90-degree orthogonal"),
+                        (EdgeKind::Straight, "Straight line"),
+                    ] {
+                        if visual_route_tile(ui, edge.kind == kind, kind, tip, bw).clicked() {
+                            edge.kind = kind;
+                            changed = true;
+                        }
                     }
                 });
                 ui.add_space(4.0);
@@ -1234,12 +1516,6 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                             }
                         });
                     });
-                } else {
-                    ui.label(
-                        RichText::new("Drag edge midpoint handles to override auto-route")
-                            .small()
-                            .weak(),
-                    );
                 }
             });
 
@@ -1247,14 +1523,14 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                 let gap = ui.spacing().item_spacing.x;
                 let bw = ((ui.available_width() - gap * 4.0) / 5.0).floor().max(32.0);
                 ui.horizontal(|ui| {
-                    for (lbl, arr) in [
-                        ("->", EdgeArrowStyle::OneWay),
-                        ("<->", EdgeArrowStyle::TwoWay),
-                        ("---", EdgeArrowStyle::None),
-                        (">", EdgeArrowStyle::Open),
-                        ("<>", EdgeArrowStyle::Diamond),
+                    for (tip, arr) in [
+                        ("One-way arrow", EdgeArrowStyle::OneWay),
+                        ("Two-way arrow", EdgeArrowStyle::TwoWay),
+                        ("No arrowhead", EdgeArrowStyle::None),
+                        ("Open chevron", EdgeArrowStyle::Open),
+                        ("Diamond head", EdgeArrowStyle::Diamond),
                     ] {
-                        if seg_btn(ui, edge.arrow == arr, lbl, bw).clicked() {
+                        if visual_arrow_tile(ui, edge.arrow == arr, arr, tip, bw).clicked() {
                             edge.arrow = arr;
                             changed = true;
                         }
