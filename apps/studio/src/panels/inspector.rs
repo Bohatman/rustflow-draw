@@ -478,11 +478,13 @@ fn inspector_tab_btn(
     label: &str,
     width: f32,
 ) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::click());
+    let show_text = width >= 46.0;
+    let h = if show_text { 36.0 } else { 28.0 };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, h), Sense::click());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let painter = ui.painter();
+    let painter = ui.painter().with_clip_rect(rect);
     let bg = if selected {
         Color32::from_rgb(29, 78, 216)
     } else if resp.hovered() {
@@ -504,9 +506,8 @@ fn inspector_tab_btn(
             egui::StrokeKind::Inside,
         );
     }
-    let show_text = width >= 54.0;
     let ic_center = if show_text {
-        egui::Pos2::new(rect.min.x + 12.0, rect.center().y)
+        egui::Pos2::new(rect.center().x, rect.min.y + 12.0)
     } else {
         rect.center()
     };
@@ -544,10 +545,10 @@ fn inspector_tab_btn(
     }
     if show_text {
         painter.text(
-            egui::Pos2::new(rect.min.x + 22.0, rect.center().y),
-            Align2::LEFT_CENTER,
+            egui::Pos2::new(rect.center().x, rect.max.y - 8.5),
+            Align2::CENTER_CENTER,
             label,
-            FontId::proportional(10.5),
+            FontId::proportional(9.5),
             fg,
         );
     }
