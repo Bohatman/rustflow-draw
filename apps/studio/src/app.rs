@@ -270,6 +270,7 @@ pub struct BohatDrawApp {
     pub last_drive_autosave_at: f64,
     pub autosave_to_drive: bool,
     pub recovered_draft: Option<String>,
+    pub pending_fit_view: bool,
     pub splash_hidden: bool,
     pub show_mermaid_modal: bool,
     pub mermaid_text: String,
@@ -785,6 +786,7 @@ impl BohatDrawApp {
             } else {
                 None
             },
+            pending_fit_view: false,
             splash_hidden: false,
             show_mermaid_modal: false,
             mermaid_text: "flowchart LR\n  U((User)) -->|HTTPS| GW[API Gateway]\n  GW --> SVC(Core Service)\n  SVC -.->|Async| Q[Message Queue]\n  SVC --> DB[(Primary DB)]\n".to_string(),
@@ -2756,6 +2758,7 @@ impl BohatDrawApp {
                 self.bridge.scene = scene;
                 self.bridge.selection.clear();
                 self.fit_view();
+                self.pending_fit_view = true;
                 self.bridge.sync_active_page_to_document();
                 self.undo_stack.clear();
                 self.redo_stack.clear();
@@ -2786,6 +2789,7 @@ impl BohatDrawApp {
                 self.bridge.scene = scene;
                 self.bridge.selection.clear();
                 self.fit_view();
+                self.pending_fit_view = true;
                 self.bridge.sync_active_page_to_document();
                 self.show_mermaid_modal = false;
                 self.mermaid_error = None;
@@ -2801,6 +2805,7 @@ impl BohatDrawApp {
     pub fn restore_recovered_draft(&mut self) {
         if let Some(json) = self.recovered_draft.take() {
             self.load_diagram_text("Recovered Draft", &json);
+            self.pending_fit_view = true;
             self.mark_dirty();
             self.set_status("Restored unsaved local draft");
         }
@@ -3127,6 +3132,7 @@ impl BohatDrawApp {
                 self.bridge.scene.normalize_layer_order();
                 self.bridge.selection.clear();
                 self.fit_view();
+                self.pending_fit_view = true;
                 self.bridge.sync_active_page_to_document();
                 self.undo_stack.clear();
                 self.redo_stack.clear();

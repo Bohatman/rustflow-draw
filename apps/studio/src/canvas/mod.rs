@@ -113,6 +113,10 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
     let canvas_rect = response.rect;
     app.bridge.viewport.screen_width = canvas_rect.width().max(1.0);
     app.bridge.viewport.screen_height = canvas_rect.height().max(1.0);
+    if app.pending_fit_view {
+        app.pending_fit_view = false;
+        app.fit_view();
+    }
 
     handle_canvas_input(app, ui, &response, canvas_rect);
 

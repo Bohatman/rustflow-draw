@@ -101,9 +101,15 @@ impl EngineBridge {
     }
 
     pub fn load_active_page_from_document(&mut self) {
+        let prev_w = self.viewport.screen_width;
+        let prev_h = self.viewport.screen_height;
         let page = self.document.active_page();
         self.scene = page.scene.clone();
         self.viewport = page.viewport.clone();
+        if prev_w > 1.0 && prev_h > 1.0 {
+            self.viewport.screen_width = prev_w;
+            self.viewport.screen_height = prev_h;
+        }
         self.history = page.history.clone();
         self.selection = page.selection.clone();
     }
