@@ -1549,12 +1549,11 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         ui.add_space(3.0);
                         let (frac, lbl, col) = if st.overloaded {
                             let handled = st.incoming_tps.min(st.effective_capacity);
-                            let over = (st.incoming_tps - st.effective_capacity).max(0.0);
                             (
                                 1.0,
                                 format!(
-                                    "{:.0}/{:.0} {su} (+{:.0} slow)",
-                                    handled, st.effective_capacity, over
+                                    "{:.0}/{:.0} {su} (Full - Slow)",
+                                    handled, st.effective_capacity
                                 ),
                                 Color32::from_rgb(220, 38, 38),
                             )

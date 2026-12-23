@@ -1752,20 +1752,19 @@ pub(super) fn draw_node(
                 } else if load.overloaded {
                     let effective_in = (load.incoming_tps - load.redirected_tps).max(load.incoming_tps);
                     let handled = effective_in.min(load.effective_capacity);
-                    let over = (effective_in - load.effective_capacity).max(0.0);
                     (
                         3u8,
-                        format!("{:.0}/{:.0} +{:.0}", handled, load.effective_capacity, over),
+                        format!("{:.0}/{:.0} {u}", handled, load.effective_capacity),
                         1.0_f32,
                         Color32::from_rgb(248, 113, 113),
                         Color32::from_rgba_unmultiplied(127, 29, 29, 242),
                         Color32::from_rgb(248, 113, 113),
                     )
                 } else if load.redirected_tps > 0.1 {
-                    let handled = (load.incoming_tps - load.redirected_tps).max(0.0);
+                    let handled = (load.incoming_tps - load.redirected_tps).max(0.0).min(load.effective_capacity);
                     (
                         2u8,
-                        format!("{:.0}/{:.0} +{:.0}", handled, load.effective_capacity, load.redirected_tps),
+                        format!("{:.0}/{:.0} {u}", handled, load.effective_capacity),
                         1.0_f32,
                         Color32::from_rgb(251, 191, 36),
                         Color32::from_rgba_unmultiplied(120, 53, 15, 240),
