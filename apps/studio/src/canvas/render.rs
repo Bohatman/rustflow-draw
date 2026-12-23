@@ -1244,7 +1244,7 @@ pub(super) fn draw_node(
                     inner.center(),
                     Align2::CENTER_CENTER,
                     format!("[IMG] Drop or Upload\n{}", node.title),
-                    FontId::proportional((11.5 * app.bridge.viewport.zoom).clamp(8.5, 18.0)),
+                    FontId::proportional((11.5 * app.bridge.viewport.zoom).round().clamp(8.0, 18.0)),
                     Color32::from_rgb(70, 82, 104),
                 );
             }
@@ -1445,16 +1445,23 @@ pub(super) fn draw_node(
             | ShapeKind::SketchPad
     ) {
         let zoom = app.bridge.viewport.zoom;
-        let font_size = (node.text_style.font_size * zoom).clamp(2.5, 96.0);
-        let draw_text = font_size >= 3.0;
+        let raw_font = node.text_style.font_size * zoom;
+        let draw_text = raw_font >= 5.5;
+        let font_size = if raw_font > 24.0 {
+            ((raw_font * 0.5).round() * 2.0).clamp(6.0, 96.0)
+        } else {
+            raw_font.round().clamp(6.0, 24.0)
+        };
         let max_chars = ((srect.width() / (font_size * 0.56).max(1.0)).floor() as usize).max(4);
-        let label = if node.title.chars().count() > max_chars {
+        let label = if !draw_text {
+            String::new()
+        } else if node.title.chars().count() > max_chars {
             let truncated: String = node.title.chars().take(max_chars.saturating_sub(1)).collect();
             format!("{truncated}...")
         } else {
             node.title.clone()
         };
-        let has_body = node_supports_body(&node.shape) && !node.body.trim().is_empty();
+        let has_body = draw_text && node_supports_body(&node.shape) && !node.body.trim().is_empty();
         let (title_pos, _) = node_title_screen_pos(srect, node, zoom);
         let title_align = match node.text_style.position {
             rustflow_core::NodeTextPosition::Left => Align2::RIGHT_CENTER,
@@ -1469,7 +1476,11 @@ pub(super) fn draw_node(
                 Pos2::new(srect.center().x, icon_center_y),
                 Vec2::splat(icon_sz),
             );
-            draw_symbol_icon(painter, icon_rect, icon);
+            if icon_sz >= 10.0 {
+                draw_symbol_icon(painter, icon_rect, icon);
+            } else {
+                painter.rect_filled(icon_rect.shrink(1.0), 2.0, crate::theme::symbol_icon_accent(icon));
+            }
             let title_y = title_pos.y;
             if !editing_title_inline && draw_text {
                 painter.text(
@@ -1480,8 +1491,9 @@ pub(super) fn draw_node(
                     to_color32(node.text_style.color),
                 );
             }
-            let body_font = (font_size * 0.80).clamp(2.5, 72.0);
-            if has_body && body_font >= 3.0 {
+            let raw_body_font = raw_font * 0.80;
+            let body_font = raw_body_font.round().clamp(6.0, 72.0);
+            if has_body && raw_body_font >= 6.0 {
                 let body_max_chars = ((srect.width() - (14.0 * zoom).clamp(2.0, 24.0)) / (body_font * 0.54).max(1.0)).floor().max(6.0) as usize;
                 let mut by = title_y + font_size * 0.58 + (2.5 * zoom).clamp(0.5, 6.0);
                 let line_h = body_font + (2.5 * zoom).clamp(0.8, 8.0);
@@ -1520,8 +1532,9 @@ pub(super) fn draw_node(
                     to_color32(node.text_style.color),
                 );
             }
-            let body_font = (font_size * 0.82).clamp(2.5, 72.0);
-            if body_font >= 3.0 {
+            let raw_body_font = raw_font * 0.82;
+            let body_font = raw_body_font.round().clamp(6.0, 72.0);
+            if raw_body_font >= 6.0 {
                 let body_max_chars = ((srect.width() - (16.0 * zoom).clamp(2.0, 26.0)) / (body_font * 0.54).max(1.0)).floor().max(6.0) as usize;
                 let mut by = title_y + body_font + (6.0 * zoom).clamp(1.0, 12.0);
                 let line_h = body_font + (3.0 * zoom).clamp(1.0, 8.0);
@@ -1774,7 +1787,7 @@ pub(super) fn draw_node(
             };
             let galley = painter.layout_no_wrap(
                 badge_text,
-                FontId::proportional((9.5 * app.bridge.viewport.zoom.sqrt()).clamp(8.5, 11.5)),
+                FontId::proportional((9.5 * app.bridge.viewport.zoom.sqrt()).round().clamp(8.0, 12.0)),
                 Color32::WHITE,
             );
             let pad = Vec2::new(5.5, 2.0);
@@ -3444,7 +3457,7 @@ pub(super) fn draw_edge(
             };
             let galley = painter.layout_no_wrap(
                 txt,
-                FontId::proportional((9.5 * app.bridge.viewport.zoom.sqrt()).clamp(8.0, 11.5)),
+                FontId::proportional((9.5 * app.bridge.viewport.zoom.sqrt()).round().clamp(8.0, 12.0)),
                 Color32::WHITE,
             );
             let pad = Vec2::new(5.0, 2.0);
@@ -3513,8 +3526,13 @@ pub(super) fn draw_edge(
         let ls = edge.label_style.clone();
         let label_text = edge.label.clone();
         let zoom = app.bridge.viewport.zoom.max(0.05);
-        let font_px = (ls.font_size * zoom).clamp(2.5, 96.0);
-        if font_px >= 3.0 {
+        let raw_font_px = ls.font_size * zoom;
+        if raw_font_px >= 5.5 {
+        let font_px = if raw_font_px > 24.0 {
+            ((raw_font_px * 0.5).round() * 2.0).clamp(6.0, 96.0)
+        } else {
+            raw_font_px.round().clamp(6.0, 24.0)
+        };
         if matches!(ls.placement, rustflow_core::EdgeLabelPlacement::AlongPath) {
             let fast = app.is_interacting();
             draw_curved_edge_label(

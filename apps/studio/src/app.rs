@@ -266,6 +266,7 @@ pub struct BohatDrawApp {
     pub capacity_sim: CapacitySimState,
     pub is_dirty: bool,
     pub last_edit_at: f64,
+    pub last_zoom_at: f64,
     pub last_local_autosave_at: f64,
     pub last_drive_autosave_at: f64,
     pub autosave_to_drive: bool,
@@ -778,6 +779,7 @@ impl BohatDrawApp {
             capacity_sim: CapacitySimState::default(),
             is_dirty: false,
             last_edit_at: 0.0,
+            last_zoom_at: 0.0,
             last_local_autosave_at: 0.0,
             last_drive_autosave_at: 0.0,
             autosave_to_drive: false,
@@ -1782,6 +1784,8 @@ impl BohatDrawApp {
             || self.dragging_edge_end.is_some()
             || self.marquee_screen.is_some()
             || self.dragging_stencil.is_some()
+            || self.target_zoom.is_some()
+            || (self.last_time - self.last_zoom_at) < 0.25
     }
 
     #[allow(dead_code)]
@@ -2564,6 +2568,7 @@ impl BohatDrawApp {
         let cx = self.bridge.viewport.screen_width * 0.5;
         let cy = self.bridge.viewport.screen_height * 0.5;
         let nz = (self.bridge.viewport.zoom * factor).clamp(0.15, 4.0);
+        self.last_zoom_at = self.last_time;
         self.bridge.zoom_at(nz, cx, cy);
     }
 

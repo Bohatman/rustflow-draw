@@ -709,6 +709,7 @@ pub(super) fn handle_canvas_input(
         }
         if (touch.zoom_delta - 1.0).abs() > 0.002 {
             app.target_zoom = None;
+            app.last_zoom_at = app.last_time;
             let new_zoom = (app.bridge.viewport.zoom * touch.zoom_delta).clamp(0.15, 4.0);
             app.bridge.zoom_at(
                 new_zoom,
@@ -785,6 +786,7 @@ pub(super) fn handle_canvas_input(
     if response.hovered() {
         if (zoom_delta - 1.0).abs() > 0.001 {
             if let Some(pos) = pointer_pos {
+                app.last_zoom_at = app.last_time;
                 let new_zoom = app.bridge.viewport.zoom * zoom_delta;
                 app.bridge.zoom_at(
                     new_zoom,

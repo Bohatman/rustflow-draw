@@ -1397,13 +1397,15 @@ fn draw_edges_3d(
                         egui::StrokeKind::Inside,
                     );
                 }
-                painter.text(
-                    mid_s,
-                    Align2::CENTER_CENTER,
-                    &edge.label,
-                    FontId::proportional(font_px),
-                    text_col,
-                );
+                if font_px >= 5.5 {
+                    painter.text(
+                        mid_s,
+                        Align2::CENTER_CENTER,
+                        &edge.label,
+                        FontId::proportional(font_px.round().clamp(6.0, 72.0)),
+                        text_col,
+                    );
+                }
             }
         }
     }
@@ -1991,13 +1993,15 @@ fn draw_node_3d(
 
             if !editing_title && !node.title.trim().is_empty() {
                 if let Some((tpos, fsz)) = node_title_screen_pos_3d(canvas_rect, app, node) {
-                    painter.text(
-                        tpos,
-                        title_align,
-                        &node.title,
-                        FontId::proportional(fsz),
-                        text_col,
-                    );
+                    if fsz >= 5.5 {
+                        painter.text(
+                            tpos,
+                            title_align,
+                            &node.title,
+                            FontId::proportional(fsz.round().clamp(6.0, 72.0)),
+                            text_col,
+                        );
+                    }
                 }
             }
             if !matches!(node.style.status_effect, NodeStatusEffect::None) {
@@ -2008,13 +2012,15 @@ fn draw_node_3d(
         } else if node.shape.is_isometric_25d() && !matches!(node.shape, ShapeKind::IsoPlatform) {
             if !editing_title && !node.title.trim().is_empty() {
                 if let Some((tpos, fsz)) = node_title_screen_pos_3d(canvas_rect, app, node) {
-                    painter.text(
-                        tpos,
-                        title_align,
-                        &node.title,
-                        FontId::proportional(fsz),
-                        text_col,
-                    );
+                    if fsz >= 5.5 {
+                        painter.text(
+                            tpos,
+                            title_align,
+                            &node.title,
+                            FontId::proportional(fsz.round().clamp(6.0, 72.0)),
+                            text_col,
+                        );
+                    }
                 }
             }
             if !matches!(node.style.status_effect, NodeStatusEffect::None) {
@@ -2027,29 +2033,34 @@ fn draw_node_3d(
             if !editing_title && !node.title.trim().is_empty() {
                 let (base_tpos, fsz) = node_title_screen_pos_3d(canvas_rect, app, node)
                     .unwrap_or((top_c, font_size));
-                let title_pos = if has_body && matches!(node.text_style.position, rustflow_core::NodeTextPosition::Auto) {
-                    Pos2::new(base_tpos.x, base_tpos.y - fsz * 0.55)
-                } else {
-                    base_tpos
-                };
-                painter.text(
-                    title_pos,
-                    title_align,
-                    &node.title,
-                    FontId::proportional(fsz),
-                    text_col,
-                );
+                if fsz >= 5.5 {
+                    let title_pos = if has_body && matches!(node.text_style.position, rustflow_core::NodeTextPosition::Auto) {
+                        Pos2::new(base_tpos.x, base_tpos.y - fsz * 0.55)
+                    } else {
+                        base_tpos
+                    };
+                    painter.text(
+                        title_pos,
+                        title_align,
+                        &node.title,
+                        FontId::proportional(fsz.round().clamp(6.0, 72.0)),
+                        text_col,
+                    );
+                }
             }
             if has_body {
-                let body_fsz = (font_size * 0.80).clamp(2.5, 72.0);
-                let first_line = node.body.lines().next().unwrap_or("");
-                painter.text(
-                    Pos2::new(top_c.x, top_c.y + font_size * 0.65),
-                    Align2::CENTER_CENTER,
-                    first_line,
-                    FontId::proportional(body_fsz),
-                    Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 195),
-                );
+                let raw_body_fsz = font_size * 0.80;
+                if raw_body_fsz >= 6.0 {
+                    let body_fsz = raw_body_fsz.round().clamp(6.0, 72.0);
+                    let first_line = node.body.lines().next().unwrap_or("");
+                    painter.text(
+                        Pos2::new(top_c.x, top_c.y + font_size * 0.65),
+                        Align2::CENTER_CENTER,
+                        first_line,
+                        FontId::proportional(body_fsz),
+                        Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 195),
+                    );
+                }
             }
             if !matches!(node.style.status_effect, NodeStatusEffect::None) {
                 let badge_pos = top_s
