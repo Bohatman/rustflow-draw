@@ -1723,9 +1723,10 @@ pub(super) fn draw_node(
             );
         }
         if show_badge {
+            let u = load.unit.label();
             let (badge_text, bg_col, border_col) = if emit_tps > 0.1 && load.effective_capacity <= 0.1 {
                 (
-                    format!("{:.0} TPS ->", emit_tps),
+                    format!("{:.0} {u} ->", emit_tps),
                     Color32::from_rgba_unmultiplied(29, 78, 216, 236),
                     Color32::from_rgb(147, 197, 253),
                 )
@@ -1733,7 +1734,7 @@ pub(super) fn draw_node(
                 let effective_in = (load.incoming_tps - load.redirected_tps).max(load.incoming_tps);
                 (
                     format!(
-                        "{:.0}/{:.0} TPS ! {:.1}x",
+                        "{:.0}/{:.0} {u} ! {:.1}x",
                         effective_in, load.effective_capacity, load.speed_multiplier
                     ),
                     Color32::from_rgba_unmultiplied(185, 28, 28, 242),
@@ -1742,7 +1743,7 @@ pub(super) fn draw_node(
             } else if load.redirected_tps > 0.1 {
                 (
                     format!(
-                        "{:.0}/{:.0} (+{:.0}->)",
+                        "{:.0}/{:.0} {u} (+{:.0}->)",
                         (load.incoming_tps - load.redirected_tps).max(0.0),
                         load.effective_capacity,
                         load.redirected_tps
@@ -1752,7 +1753,7 @@ pub(super) fn draw_node(
                 )
             } else if load.effective_capacity > 0.1 {
                 (
-                    format!("{:.0}/{:.0} TPS", load.incoming_tps, load.effective_capacity),
+                    format!("{:.0}/{:.0} {u}", load.incoming_tps, load.effective_capacity),
                     if load.warning {
                         Color32::from_rgba_unmultiplied(180, 83, 9, 236)
                     } else {
@@ -1766,7 +1767,7 @@ pub(super) fn draw_node(
                 )
             } else {
                 (
-                    format!("{:.0} TPS", load.incoming_tps),
+                    format!("{:.0} {u}", load.incoming_tps),
                     Color32::from_rgba_unmultiplied(30, 64, 175, 232),
                     Color32::from_rgb(147, 197, 253),
                 )
@@ -3411,12 +3412,13 @@ pub(super) fn draw_edge(
             if !edge.label.trim().is_empty() {
                 mid_s.y += 16.0;
             }
+            let eu = el.unit.label();
             let txt = if el.overloaded {
-                format!("{:.0} TPS ! {:.1}x", el.tps, el.speed_multiplier)
+                format!("{:.0} {eu} ! {:.1}x", el.tps, el.speed_multiplier)
             } else if el.is_redirect {
-                format!("Redirect {:.0} TPS", el.tps)
+                format!("Redirect {:.0} {eu}", el.tps)
             } else {
-                format!("{:.0} TPS", el.tps)
+                format!("{:.0} {eu}", el.tps)
             };
             let bg = if el.overloaded {
                 Color32::from_rgba_unmultiplied(185, 28, 28, 232)

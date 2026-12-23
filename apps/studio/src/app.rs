@@ -170,6 +170,7 @@ pub struct NodeLoadState {
     pub handled_tps: f32,
     pub redirected_tps: f32,
     pub effective_capacity: f32,
+    pub unit: rustflow_core::FlowUnit,
     pub overloaded: bool,
     pub warning: bool,
     pub speed_multiplier: f32,
@@ -178,6 +179,7 @@ pub struct NodeLoadState {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct EdgeLoadState {
     pub tps: f32,
+    pub unit: rustflow_core::FlowUnit,
     pub is_redirect: bool,
     pub overloaded: bool,
     pub speed_multiplier: f32,
@@ -1276,9 +1278,10 @@ impl BohatDrawApp {
             return;
         }
 
-        // Build adjacency + effective capacities (capacity_tps * instance_count)
+        // Build adjacency + effective capacities (capacity_tps * instance_count) & units
         let mut cap_map: HashMap<NodeId, f32> = HashMap::new();
         let mut emit_map: HashMap<NodeId, f32> = HashMap::new();
+        let mut unit_map: HashMap<NodeId, rustflow_core::FlowUnit> = HashMap::new();
         let mut redirect_map: HashMap<NodeId, bool> = HashMap::new();
         let mut outgoing: HashMap<NodeId, Vec<(EdgeId, NodeId)>> = HashMap::new();
         let mut incoming_edges: HashMap<NodeId, Vec<EdgeId>> = HashMap::new();
@@ -1294,6 +1297,7 @@ impl BohatDrawApp {
                 0.0
             };
             cap_map.insert(n.id, eff_cap);
+            unit_map.insert(n.id, n.flow_rule.flow_unit);
             if n.flow_rule.emit_tps > 0.0 {
                 emit_map.insert(n.id, n.flow_rule.emit_tps);
             }
@@ -1335,6 +1339,7 @@ impl BohatDrawApp {
                 }
                 let is_pure_source = emit_map.contains_key(&src) && !node_in.contains_key(&src);
                 let src_cap = cap_map.get(&src).copied().unwrap_or(0.0);
+                let src_unit = unit_map.get(&src).copied().unwrap_or_default();
                 let src_can_redir = redirect_map.get(&src).copied().unwrap_or(true);
                 let outs = outgoing.get(&src).cloned().unwrap_or_default();
 
@@ -1394,9 +1399,15 @@ impl BohatDrawApp {
                             break;
                         }
                         let dst_cap = cap_map.get(&dst).copied().unwrap_or(0.0);
-                        let dst_used = node_in.get(&dst).copied().unwrap_or(0.0);
-                        let spare = if dst_cap > 0.0 {
-                            (dst_cap - dst_used).max(0.0)
+                        let dst_unit = unit_map.get(&dst).copied().unwrap_or(src_unit);
+                        let dst_cap_in_src = if dst_cap > 0.0 {
+                            dst_unit.convert_to(dst_cap, src_unit)
+                        } else {
+                            0.0
+                        };
+                        let dst_used = dst_unit.convert_to(node_in.get(&dst).copied().unwrap_or(0.0), src_unit);
+                        let spare = if dst_cap_in_src > 0.0 {
+                            (dst_cap_in_src - dst_used).max(0.0)
                         } else {
                             remaining
                         };
@@ -1430,12 +1441,14 @@ impl BohatDrawApp {
                     if amt <= 0.01 {
                         continue;
                     }
+                    let dst_unit = unit_map.get(&dst).copied().unwrap_or(src_unit);
+                    let amt_in_dst = src_unit.convert_to(amt, dst_unit);
                     *edge_tps.entry(eid).or_insert(0.0) += amt;
                     if is_r {
                         edge_redir.insert(eid, true);
                     }
-                    *node_in.entry(dst).or_insert(0.0) += amt;
-                    *next_frontier.entry(dst).or_insert(0.0) += amt;
+                    *node_in.entry(dst).or_insert(0.0) += amt_in_dst;
+                    *next_frontier.entry(dst).or_insert(0.0) += amt_in_dst;
                 }
             }
             frontier = next_frontier;
@@ -1454,6 +1467,7 @@ impl BohatDrawApp {
             } else {
                 1.0
             };
+            let node_unit = unit_map.get(&nid).copied().unwrap_or_default();
             self.capacity_sim.nodes.insert(
                 nid,
                 NodeLoadState {
@@ -1461,6 +1475,7 @@ impl BohatDrawApp {
                     handled_tps: handled,
                     redirected_tps: redir,
                     effective_capacity: eff_cap,
+                    unit: node_unit,
                     overloaded,
                     warning,
                     speed_multiplier,
@@ -1478,10 +1493,12 @@ impl BohatDrawApp {
             let src_state = self.capacity_sim.nodes.get(&e.source_node).copied().unwrap_or_default();
             let speed_mul = dst_state.speed_multiplier.min(src_state.speed_multiplier).clamp(0.18, 1.0);
             let overloaded = dst_state.overloaded || speed_mul < 0.99;
+            let edge_unit = unit_map.get(&e.source_node).copied().unwrap_or_default();
             self.capacity_sim.edges.insert(
                 e.id,
                 EdgeLoadState {
                     tps,
+                    unit: edge_unit,
                     is_redirect: edge_redir.get(&e.id).copied().unwrap_or(false),
                     overloaded,
                     speed_multiplier: speed_mul,

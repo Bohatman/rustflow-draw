@@ -23,7 +23,8 @@ pub use plugin::{
 };
 pub use scene::{
     BorderStyle, ColorRgba, Edge, EdgeAnchor, EdgeAnimation, EdgeArrowStyle, EdgeId, EdgeKind,
-    EdgeLabelPlacement, EdgeLabelStyle, FlowDispatchMode, FolderTreeItem, GroupId, LayerRow, Node,
+    EdgeLabelPlacement, EdgeLabelStyle, FlowDispatchMode, FlowUnit, FolderTreeItem, GroupId,
+    LayerRow, Node,
     NodeFlowRule, NodeHitEffect,
     NodeId, NodeStatusEffect, NodeStyle, NodeTextPosition, PageId, PenStyle, Port, PortDensity,
     PortDirection, PortId, PortSide, QuickConnectDirection, SceneGraph, ShapeKind, SketchStroke,

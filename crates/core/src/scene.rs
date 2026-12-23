@@ -768,6 +768,72 @@ pub enum FlowDispatchMode {
 /// Opt-in linked flow animation rule on a node (off by default).
 /// Lets incoming animated edges trigger outgoing edges with configurable IN/OUT ratios,
 /// dispatch mode (Broadcast vs RoundRobin), speed syncing/scaling, and hit-effect chaining.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum FlowUnit {
+    #[default]
+    Tps,
+    Rps,
+    Qps,
+    MsgS,
+    Mbps,
+    Gbps,
+    Iops,
+    JobsM,
+    Users,
+}
+
+impl FlowUnit {
+    pub const ALL: [FlowUnit; 9] = [
+        FlowUnit::Tps,
+        FlowUnit::Rps,
+        FlowUnit::Qps,
+        FlowUnit::MsgS,
+        FlowUnit::Mbps,
+        FlowUnit::Gbps,
+        FlowUnit::Iops,
+        FlowUnit::JobsM,
+        FlowUnit::Users,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FlowUnit::Tps => "TPS",
+            FlowUnit::Rps => "RPS",
+            FlowUnit::Qps => "QPS",
+            FlowUnit::MsgS => "msg/s",
+            FlowUnit::Mbps => "Mbps",
+            FlowUnit::Gbps => "Gbps",
+            FlowUnit::Iops => "IOPS",
+            FlowUnit::JobsM => "jobs/m",
+            FlowUnit::Users => "users",
+        }
+    }
+
+    /// Conversion multiplier to a common base unit for compatible families (e.g. Gbps <-> Mbps).
+    pub fn to_base_scale(self) -> f32 {
+        match self {
+            FlowUnit::Gbps => 1000.0,
+            _ => 1.0,
+        }
+    }
+
+    pub fn family(self) -> u8 {
+        match self {
+            FlowUnit::Mbps | FlowUnit::Gbps => 1,
+            _ => 0,
+        }
+    }
+
+    /// Converts `value` from `self` into `target` if they are in the same unit family (e.g. Gbps -> Mbps).
+    pub fn convert_to(self, value: f32, target: FlowUnit) -> f32 {
+        if self == target || self.family() != target.family() {
+            value
+        } else {
+            value * (self.to_base_scale() / target.to_base_scale())
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct NodeFlowRule {
     #[serde(default)]
@@ -782,13 +848,16 @@ pub struct NodeFlowRule {
     pub sync_speed: bool,
     #[serde(default = "default_flow_speed_mul")]
     pub out_speed_multiplier: f32,
-    /// Traffic emitted by this symbol in requests/sec (TPS). `0.0` = pass-through.
+    /// Traffic emitted by this symbol in `flow_unit`. `0.0` = pass-through.
     #[serde(default)]
     pub emit_tps: f32,
-    /// Maximum capacity per instance in TPS (`0.0` = unlimited). Multiplied by `node.instance_count`.
+    /// Maximum capacity per instance in `flow_unit` (`0.0` = unlimited). Multiplied by `node.instance_count`.
     #[serde(default)]
     pub capacity_tps: f32,
-    /// When incoming TPS exceeds capacity, redirect excess traffic to another connected node if available.
+    /// Unit label for emit/capacity simulation (TPS, RPS, QPS, msg/s, Mbps, Gbps, IOPS, jobs/m, users).
+    #[serde(default)]
+    pub flow_unit: FlowUnit,
+    /// When incoming traffic exceeds capacity, redirect excess traffic to another connected node if available.
     #[serde(default = "default_true")]
     pub redirect_overflow: bool,
 }
@@ -804,6 +873,7 @@ impl Default for NodeFlowRule {
             out_speed_multiplier: 1.0,
             emit_tps: 0.0,
             capacity_tps: 0.0,
+            flow_unit: FlowUnit::Tps,
             redirect_overflow: true,
         }
     }
