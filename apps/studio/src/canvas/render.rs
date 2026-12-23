@@ -1745,11 +1745,12 @@ pub(super) fn draw_node(
                 )
             } else if load.overloaded {
                 let effective_in = (load.incoming_tps - load.redirected_tps).max(load.incoming_tps);
+                let handled = effective_in.min(load.effective_capacity);
                 let over = (effective_in - load.effective_capacity).max(0.0);
                 (
                     format!(
-                        "{:.0}/{:.0} {u} (+{:.0} over) - Slow",
-                        effective_in, load.effective_capacity, over
+                        "{:.0}/{:.0} {u} (+{:.0} slow)",
+                        handled, load.effective_capacity, over
                     ),
                     Color32::from_rgba_unmultiplied(185, 28, 28, 242),
                     Color32::from_rgb(252, 165, 165),
