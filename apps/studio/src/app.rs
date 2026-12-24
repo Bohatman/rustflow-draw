@@ -1659,12 +1659,22 @@ impl BohatDrawApp {
 
             let mut best_node: Option<NodeId> = None;
             let mut best_val = 0.0_f32;
+            let mut best_hops = 0usize;
             for (&nid, &val) in &e2e_ms {
                 if let Some(st) = self.capacity_sim.nodes.get_mut(&nid) {
                     st.e2e_latency_ms = val;
                 }
-                if val > best_val + 0.01 {
+                let h = e2e_hops.get(&nid).copied().unwrap_or(0);
+                let better = if val > best_val + 0.01 {
+                    true
+                } else if (val - best_val).abs() <= 0.01 && best_node.is_some() {
+                    h > best_hops || (h == best_hops && nid < best_node.unwrap_or(u64::MAX))
+                } else {
+                    false
+                };
+                if better {
                     best_val = val;
+                    best_hops = h;
                     best_node = Some(nid);
                 }
             }
