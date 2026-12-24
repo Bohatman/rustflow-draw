@@ -1680,7 +1680,26 @@ impl BohatDrawApp {
             }
 
             self.capacity_sim.max_e2e_ms = best_val;
-            if let Some(mut cur) = best_node {
+            // Mark ALL terminal/tied nodes that achieve the slowest E2E latency (within 0.05ms)
+            // so symmetric parallel branches all highlight cleanly on the critical path!
+            let mut tied_best: Vec<NodeId> = e2e_ms
+                .iter()
+                .filter(|&(&nid, &val)| {
+                    best_val > 0.01
+                        && (val - best_val).abs() <= 0.05
+                        && e2e_hops.get(&nid).copied().unwrap_or(0) >= best_hops
+                })
+                .map(|(&nid, _)| nid)
+                .collect();
+            if tied_best.is_empty() {
+                if let Some(bn) = best_node {
+                    tied_best.push(bn);
+                }
+            }
+            tied_best.sort_unstable();
+            let mut max_hops = 0usize;
+            for start_node in tied_best {
+                let mut cur = start_node;
                 let mut visited = std::collections::HashSet::new();
                 let mut hops = 0usize;
                 while visited.insert(cur) {
@@ -1714,8 +1733,9 @@ impl BohatDrawApp {
                         break;
                     }
                 }
-                self.capacity_sim.critical_hops = hops;
+                max_hops = max_hops.max(hops);
             }
+            self.capacity_sim.critical_hops = max_hops;
         }
     }
 

@@ -1965,8 +1965,14 @@ pub(super) fn draw_node(
             painter.rect_filled(bar_fill, CornerRadius::same(2), accent_col);
         }
 
-        // Per-symbol & E2E Latency badge (shown when symbol has latency, or when hovered/selected and has E2E latency)
+        // Per-symbol & E2E Latency badge:
+        // Show on any symbol with its own latency, on all terminal destination symbols receiving E2E latency,
+        // or when hovered/selected/critical-path highlighted!
+        let is_destination_node = load.e2e_latency_ms > 0.1
+            && app.bridge.scene.edges().iter().any(|e| e.target_node == node.id && e.source_node != node.id)
+            && !app.bridge.scene.edges().iter().any(|e| e.source_node == node.id && e.target_node != node.id);
         let show_lat_badge = load.effective_latency_ms > 0.1
+            || is_destination_node
             || ((is_selected || is_hovered || (app.capacity_sim.highlight_critical_path && load.on_critical_path))
                 && load.e2e_latency_ms > 0.1);
         if show_lat_badge {
