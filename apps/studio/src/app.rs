@@ -174,6 +174,10 @@ pub struct NodeLoadState {
     pub overloaded: bool,
     pub warning: bool,
     pub speed_multiplier: f32,
+    pub base_latency_ms: f32,
+    pub effective_latency_ms: f32,
+    pub e2e_latency_ms: f32,
+    pub on_critical_path: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -183,12 +187,20 @@ pub struct EdgeLoadState {
     pub is_redirect: bool,
     pub overloaded: bool,
     pub speed_multiplier: f32,
+    pub latency_ms: f32,
+    pub on_critical_path: bool,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct CapacitySimState {
     pub nodes: HashMap<NodeId, NodeLoadState>,
     pub edges: HashMap<EdgeId, EdgeLoadState>,
+    pub has_latency: bool,
+    pub max_e2e_ms: f32,
+    pub critical_hops: usize,
+    pub critical_nodes: std::collections::HashSet<NodeId>,
+    pub critical_edges: std::collections::HashSet<EdgeId>,
+    pub highlight_critical_path: bool,
 }
 
 pub struct BohatDrawApp {
@@ -1269,15 +1281,24 @@ impl BohatDrawApp {
 
     pub fn has_any_capacity_sim(&self) -> bool {
         self.bridge.scene.nodes().iter().any(|n| {
-            n.visible && (n.flow_rule.emit_tps > 0.0 || n.flow_rule.capacity_tps > 0.0)
-        })
+            n.visible
+                && (n.flow_rule.emit_tps > 0.0
+                    || n.flow_rule.capacity_tps > 0.0
+                    || n.flow_rule.latency_ms > 0.0)
+        }) || self.bridge.scene.edges().iter().any(|e| e.latency_ms > 0.0)
     }
 
     /// Computes live TPS load, automatic overflow redirect to sibling/downstream nodes,
-    /// overload warnings, and backpressure slowdown (`speed_multiplier < 1.0`).
+    /// overload warnings, backpressure slowdown (`speed_multiplier < 1.0`),
+    /// and per-symbol + end-to-end (E2E) critical-path latency.
     pub fn recompute_capacity_sim(&mut self) {
         self.capacity_sim.nodes.clear();
         self.capacity_sim.edges.clear();
+        self.capacity_sim.has_latency = false;
+        self.capacity_sim.max_e2e_ms = 0.0;
+        self.capacity_sim.critical_hops = 0;
+        self.capacity_sim.critical_nodes.clear();
+        self.capacity_sim.critical_edges.clear();
         if !self.has_any_capacity_sim() {
             return;
         }
@@ -1493,6 +1514,17 @@ impl BohatDrawApp {
                 1.0
             };
             let node_unit = unit_map.get(&nid).copied().unwrap_or_default();
+            let base_lat = self
+                .bridge
+                .scene
+                .get_node(nid)
+                .map(|n| n.flow_rule.latency_ms.max(0.0))
+                .unwrap_or(0.0);
+            let eff_lat = if base_lat > 0.0 {
+                base_lat / speed_multiplier.clamp(0.18, 1.0)
+            } else {
+                0.0
+            };
             self.capacity_sim.nodes.insert(
                 nid,
                 NodeLoadState {
@@ -1504,6 +1536,10 @@ impl BohatDrawApp {
                     overloaded,
                     warning,
                     speed_multiplier,
+                    base_latency_ms: base_lat,
+                    effective_latency_ms: eff_lat,
+                    e2e_latency_ms: eff_lat,
+                    on_critical_path: false,
                 },
             );
         }
@@ -1511,13 +1547,18 @@ impl BohatDrawApp {
         // Propagate downstream backpressure slowdown to edges feeding overloaded nodes
         for e in self.bridge.scene.edges() {
             let tps = edge_tps.get(&e.id).copied().unwrap_or(0.0);
-            if tps <= 0.01 {
+            let elat = e.latency_ms.max(0.0);
+            if tps <= 0.01 && elat <= 0.01 {
                 continue;
             }
             let dst_state = self.capacity_sim.nodes.get(&e.target_node).copied().unwrap_or_default();
             let src_state = self.capacity_sim.nodes.get(&e.source_node).copied().unwrap_or_default();
-            let speed_mul = dst_state.speed_multiplier.min(src_state.speed_multiplier).clamp(0.18, 1.0);
-            let overloaded = dst_state.overloaded || speed_mul < 0.99;
+            let speed_mul = if tps > 0.01 {
+                dst_state.speed_multiplier.min(src_state.speed_multiplier).clamp(0.18, 1.0)
+            } else {
+                1.0
+            };
+            let overloaded = tps > 0.01 && (dst_state.overloaded || speed_mul < 0.99);
             let edge_unit = unit_map.get(&e.source_node).copied().unwrap_or_default();
             self.capacity_sim.edges.insert(
                 e.id,
@@ -1527,15 +1568,20 @@ impl BohatDrawApp {
                     is_redirect: edge_redir.get(&e.id).copied().unwrap_or(false),
                     overloaded,
                     speed_multiplier: speed_mul,
+                    latency_ms: elat,
+                    on_critical_path: false,
                 },
             );
             // If a redirected downstream node is overloaded, also slow down the upstream node that redirected to it
-            if dst_state.overloaded {
+            if tps > 0.01 && dst_state.overloaded {
                 if let Some(st) = self.capacity_sim.nodes.get_mut(&e.source_node) {
                     if st.redirected_tps > 0.01 {
                         st.speed_multiplier = st.speed_multiplier.min(dst_state.speed_multiplier);
                         st.warning = true;
                         st.overloaded = true;
+                        if st.base_latency_ms > 0.0 {
+                            st.effective_latency_ms = st.base_latency_ms / st.speed_multiplier.clamp(0.18, 1.0);
+                        }
                     }
                 }
             }
@@ -1546,11 +1592,119 @@ impl BohatDrawApp {
                 if nst.overloaded {
                     for eid in eids {
                         if let Some(est) = self.capacity_sim.edges.get_mut(&eid) {
-                            est.speed_multiplier = est.speed_multiplier.min(nst.speed_multiplier);
-                            est.overloaded = true;
+                            if est.tps > 0.01 {
+                                est.speed_multiplier = est.speed_multiplier.min(nst.speed_multiplier);
+                                est.overloaded = true;
+                            }
                         }
                     }
                 }
+            }
+        }
+
+        // Compute End-to-End (E2E) cumulative latency & slowest critical path (cycle-safe DAG relaxation)
+        let any_latency = self.capacity_sim.nodes.values().any(|n| n.effective_latency_ms > 0.01)
+            || self.bridge.scene.edges().iter().any(|e| e.latency_ms > 0.01);
+        if any_latency {
+            self.capacity_sim.has_latency = true;
+            let mut e2e_ms: HashMap<NodeId, f32> = HashMap::new();
+            let mut e2e_hops: HashMap<NodeId, usize> = HashMap::new();
+            let mut pred: HashMap<NodeId, (NodeId, EdgeId)> = HashMap::new();
+
+            for (&nid, st) in &self.capacity_sim.nodes {
+                e2e_ms.insert(nid, st.effective_latency_ms);
+                e2e_hops.insert(nid, if st.effective_latency_ms > 0.01 { 1 } else { 0 });
+            }
+
+            let lat_edges: Vec<(EdgeId, NodeId, NodeId, f32)> = self
+                .bridge
+                .scene
+                .edges()
+                .iter()
+                .filter(|e| {
+                    e.source_node != e.target_node
+                        && cap_map.contains_key(&e.source_node)
+                        && cap_map.contains_key(&e.target_node)
+                })
+                .map(|e| (e.id, e.source_node, e.target_node, e.latency_ms.max(0.0)))
+                .collect();
+
+            for _pass in 0..16 {
+                let mut changed = false;
+                for &(eid, src, dst, elat) in &lat_edges {
+                    let src_e2e = e2e_ms.get(&src).copied().unwrap_or(0.0);
+                    let src_hops = e2e_hops.get(&src).copied().unwrap_or(0);
+                    if src_hops >= 16 || (src_e2e <= 0.01 && elat <= 0.01) {
+                        continue;
+                    }
+                    let dst_self = self
+                        .capacity_sim
+                        .nodes
+                        .get(&dst)
+                        .map(|n| n.effective_latency_ms)
+                        .unwrap_or(0.0);
+                    let cand = src_e2e + elat + dst_self;
+                    let cur = e2e_ms.get(&dst).copied().unwrap_or(0.0);
+                    if cand > cur + 0.01 {
+                        e2e_ms.insert(dst, cand);
+                        e2e_hops.insert(dst, src_hops + 1);
+                        pred.insert(dst, (src, eid));
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+
+            let mut best_node: Option<NodeId> = None;
+            let mut best_val = 0.0_f32;
+            for (&nid, &val) in &e2e_ms {
+                if let Some(st) = self.capacity_sim.nodes.get_mut(&nid) {
+                    st.e2e_latency_ms = val;
+                }
+                if val > best_val + 0.01 {
+                    best_val = val;
+                    best_node = Some(nid);
+                }
+            }
+
+            self.capacity_sim.max_e2e_ms = best_val;
+            if let Some(mut cur) = best_node {
+                let mut visited = std::collections::HashSet::new();
+                let mut hops = 0usize;
+                while visited.insert(cur) {
+                    self.capacity_sim.critical_nodes.insert(cur);
+                    if let Some(st) = self.capacity_sim.nodes.get_mut(&cur) {
+                        st.on_critical_path = true;
+                    }
+                    hops += 1;
+                    if let Some(&(prev_n, prev_e)) = pred.get(&cur) {
+                        self.capacity_sim.critical_edges.insert(prev_e);
+                        self.capacity_sim
+                            .edges
+                            .entry(prev_e)
+                            .and_modify(|e| e.on_critical_path = true)
+                            .or_insert_with(|| EdgeLoadState {
+                                tps: 0.0,
+                                unit: rustflow_core::FlowUnit::Tps,
+                                is_redirect: false,
+                                overloaded: false,
+                                speed_multiplier: 1.0,
+                                latency_ms: self
+                                    .bridge
+                                    .scene
+                                    .get_edge(prev_e)
+                                    .map(|e| e.latency_ms.max(0.0))
+                                    .unwrap_or(0.0),
+                                on_critical_path: true,
+                            });
+                        cur = prev_n;
+                    } else {
+                        break;
+                    }
+                }
+                self.capacity_sim.critical_hops = hops;
             }
         }
     }

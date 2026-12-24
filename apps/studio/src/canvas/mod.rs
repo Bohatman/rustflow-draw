@@ -649,8 +649,109 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         }
     }
 
-    // Subtle frosted ice-blue floating Connection Mode pill with inline Cancel + X
     let show_connect_pill = app.tap_connecting && app.connecting_from.is_some();
+    // Floating End-to-End (E2E) Latency HUD at top-center whenever any symbol or wire defines latency_ms
+    if app.capacity_sim.has_latency && app.capacity_sim.max_e2e_ms > 0.1 && !show_connect_pill {
+        let max_ms = app.capacity_sim.max_e2e_ms;
+        let hops = app.capacity_sim.critical_hops;
+        let is_dark = matches!(app.theme_mode, rustflow_core::ThemeMode::Dark);
+        let accent = if max_ms >= 300.0 {
+            Color32::from_rgb(239, 68, 68)
+        } else if max_ms >= 100.0 {
+            Color32::from_rgb(245, 158, 11)
+        } else {
+            Color32::from_rgb(16, 185, 129)
+        };
+        let hud_bg = if is_dark {
+            Color32::from_rgba_unmultiplied(15, 23, 42, 238)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 244)
+        };
+        let text_col = if is_dark {
+            Color32::from_rgb(241, 245, 249)
+        } else {
+            Color32::from_rgb(15, 23, 42)
+        };
+        let ms_str = if max_ms >= 1000.0 {
+            format!("{:.2}s", max_ms / 1000.0)
+        } else {
+            format!("{:.0}ms", max_ms)
+        };
+        egui::Area::new(egui::Id::new("e2e_latency_hud"))
+            .order(egui::Order::Foreground)
+            .anchor(
+                egui::Align2::CENTER_TOP,
+                Vec2::new(
+                    canvas_rect.center().x - ui.ctx().screen_rect().center().x,
+                    canvas_rect.min.y + 10.0 - ui.ctx().screen_rect().min.y,
+                ),
+            )
+            .show(ui.ctx(), |ui| {
+                egui::Frame::new()
+                    .fill(hud_bg)
+                    .stroke(Stroke::new(1.2_f32, accent))
+                    .corner_radius(egui::CornerRadius::same(14))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 2],
+                        blur: 10,
+                        spread: 0,
+                        color: Color32::from_black_alpha(26),
+                    })
+                    .inner_margin(egui::Margin::symmetric(12, 5))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 7.0;
+                            let (cr, _) = ui.allocate_exact_size(Vec2::splat(13.0), Sense::hover());
+                            let p = ui.painter();
+                            let c = cr.center();
+                            p.circle_stroke(c, 5.2, Stroke::new(1.5_f32, accent));
+                            p.line_segment([c, Pos2::new(c.x, c.y - 3.2)], Stroke::new(1.3_f32, text_col));
+                            p.line_segment([c, Pos2::new(c.x + 2.8, c.y + 0.8)], Stroke::new(1.3_f32, text_col));
+                            ui.label(
+                                egui::RichText::new(format!("E2E {ms_str}"))
+                                    .size(12.0)
+                                    .strong()
+                                    .color(accent),
+                            );
+                            if hops > 1 {
+                                ui.label(
+                                    egui::RichText::new(format!("({hops} hops)"))
+                                        .size(10.5)
+                                        .color(if is_dark {
+                                            Color32::from_rgb(148, 163, 184)
+                                        } else {
+                                            Color32::from_rgb(100, 116, 139)
+                                        }),
+                                );
+                            }
+                            let hl = app.capacity_sim.highlight_critical_path;
+                            let btn = egui::Button::new(
+                                egui::RichText::new("Path")
+                                    .size(10.5)
+                                    .strong()
+                                    .color(if hl { Color32::WHITE } else { text_col }),
+                            )
+                            .fill(if hl {
+                                Color32::from_rgb(124, 58, 237)
+                            } else if is_dark {
+                                Color32::from_rgb(30, 41, 59)
+                            } else {
+                                Color32::from_rgb(241, 245, 249)
+                            })
+                            .corner_radius(8.0);
+                            if ui
+                                .add(btn)
+                                .on_hover_text("Highlight the slowest End-to-End critical path")
+                                .clicked()
+                            {
+                                app.capacity_sim.highlight_critical_path = !hl;
+                            }
+                        });
+                    });
+            });
+    }
+
+    // Subtle frosted ice-blue floating Connection Mode pill with inline Cancel + X
     if show_connect_pill {
         let mut cancel_connect = false;
         let pill_y = canvas_rect.min.y + 10.0;

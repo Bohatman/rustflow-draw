@@ -860,6 +860,9 @@ pub struct NodeFlowRule {
     /// When incoming traffic exceeds capacity, redirect excess traffic to another connected node if available.
     #[serde(default = "default_true")]
     pub redirect_overflow: bool,
+    /// Per-symbol processing / response latency in milliseconds (`0.0` = unset).
+    #[serde(default)]
+    pub latency_ms: f32,
 }
 
 impl Default for NodeFlowRule {
@@ -875,6 +878,7 @@ impl Default for NodeFlowRule {
             capacity_tps: 0.0,
             flow_unit: FlowUnit::Tps,
             redirect_overflow: true,
+            latency_ms: 0.0,
         }
     }
 }
@@ -1319,6 +1323,9 @@ pub struct Edge {
     pub animation: EdgeAnimation,
     #[serde(default)]
     pub hit_effect: NodeHitEffect,
+    /// Per-edge network / wire latency in milliseconds (`0.0` = unset).
+    #[serde(default)]
+    pub latency_ms: f32,
     pub z_index: i32,
 }
 
@@ -1342,6 +1349,7 @@ impl Edge {
             line_style: BorderStyle::Solid,
             animation: EdgeAnimation::None,
             hit_effect: NodeHitEffect::None,
+            latency_ms: 0.0,
             z_index: 0,
         }
     }

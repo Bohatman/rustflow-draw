@@ -212,6 +212,22 @@ fn ensure_bg_tile_texture(
     app.bg_tile_tex.as_ref().map(|(_, _, h)| h.id())
 }
 
+fn format_latency_ms(ms: f32) -> String {
+    if !ms.is_finite() || ms <= 0.0 {
+        return "0ms".to_string();
+    }
+    if ms >= 1000.0 {
+        let s = ms / 1000.0;
+        if (s - s.round()).abs() < 0.05 {
+            format!("{:.0}s", s)
+        } else {
+            format!("{:.1}s", s)
+        }
+    } else {
+        format!("{:.0}ms", ms)
+    }
+}
+
 fn format_compact_load(v: f32) -> String {
     if !v.is_finite() || v <= 0.0 {
         return "0".to_string();
@@ -1948,6 +1964,72 @@ pub(super) fn draw_node(
             let bar_fill = EguiRect::from_min_size(bar_track.min, Vec2::new(fw, bar_h));
             painter.rect_filled(bar_fill, CornerRadius::same(2), accent_col);
         }
+
+        // Per-symbol & E2E Latency badge (shown when symbol has latency, or when hovered/selected and has E2E latency)
+        let show_lat_badge = load.effective_latency_ms > 0.1
+            || ((is_selected || is_hovered || (app.capacity_sim.highlight_critical_path && load.on_critical_path))
+                && load.e2e_latency_ms > 0.1);
+        if show_lat_badge {
+            let z = app.bridge.viewport.zoom.clamp(0.35, 1.8);
+            let font_px = (8.4 * z).round().clamp(6.5, 11.0);
+            let lat_txt = if load.effective_latency_ms > 0.1 && load.e2e_latency_ms > load.effective_latency_ms + 0.5 {
+                format!(
+                    "{} | E2E {}",
+                    format_latency_ms(load.effective_latency_ms),
+                    format_latency_ms(load.e2e_latency_ms)
+                )
+            } else if load.effective_latency_ms > 0.1 {
+                format_latency_ms(load.effective_latency_ms)
+            } else {
+                format!("E2E {}", format_latency_ms(load.e2e_latency_ms))
+            };
+            let ref_ms = load.e2e_latency_ms.max(load.effective_latency_ms);
+            let (lat_accent, lat_bg) = if ref_ms >= 300.0 {
+                (Color32::from_rgb(248, 113, 113), Color32::from_rgba_unmultiplied(127, 29, 29, 236))
+            } else if ref_ms >= 100.0 {
+                (Color32::from_rgb(251, 191, 36), Color32::from_rgba_unmultiplied(120, 53, 15, 236))
+            } else {
+                (Color32::from_rgb(52, 211, 153), Color32::from_rgba_unmultiplied(6, 78, 59, 236))
+            };
+            let galley = painter.layout_no_wrap(lat_txt, FontId::proportional(font_px), Color32::WHITE);
+            let icon_w = (9.5 * z).clamp(7.0, 11.5);
+            let pad_x = (4.5 * z).clamp(3.0, 5.5);
+            let pad_y = (2.0 * z).clamp(1.5, 2.8);
+            let lsz = Vec2::new(pad_x + icon_w + 2.5 + galley.size().x + pad_x, galley.size().y + pad_y * 2.0);
+
+            let (lx, ly, l_below) = if let Some((cap_r, cap_below)) = cap_pill_drawn {
+                (cap_r.max.x + 4.0, cap_r.center().y - lsz.y * 0.5, cap_below)
+            } else {
+                let node_cy = node.bounds.center().y;
+                let has_top_w = app.bridge.scene.edges().iter().any(|e| {
+                    let oid = if e.source_node == node.id { Some(e.target_node) } else if e.target_node == node.id { Some(e.source_node) } else { None };
+                    oid.and_then(|id| app.bridge.scene.get_node(id)).is_some_and(|o| o.bounds.center().y < node_cy - 12.0)
+                });
+                let has_bot_w = app.bridge.scene.edges().iter().any(|e| {
+                    let oid = if e.source_node == node.id { Some(e.target_node) } else if e.target_node == node.id { Some(e.source_node) } else { None };
+                    oid.and_then(|id| app.bridge.scene.get_node(id)).is_some_and(|o| o.bounds.center().y > node_cy + 12.0)
+                });
+                let below = has_top_w && !has_bot_w;
+                let y = if below { srect.max.y + 6.0 } else { srect.min.y - lsz.y - 6.0 };
+                (srect.min.x, y, below)
+            };
+            let lrect = EguiRect::from_min_size(Pos2::new(lx, ly), lsz);
+            cap_pill_drawn = Some((lrect, l_below));
+            let border_c = if app.capacity_sim.highlight_critical_path && load.on_critical_path {
+                Color32::from_rgb(167, 139, 250)
+            } else {
+                lat_accent
+            };
+            painter.rect_filled(lrect, CornerRadius::same(6), lat_bg);
+            painter.rect_stroke(lrect, CornerRadius::same(6), Stroke::new(1.0_f32, border_c), egui::StrokeKind::Inside);
+            // Crisp vector clock icon
+            let cc = Pos2::new(lrect.min.x + pad_x + icon_w * 0.45, lrect.center().y);
+            let cr = (icon_w * 0.40).clamp(2.8, 4.4);
+            painter.circle_stroke(cc, cr, Stroke::new(1.15_f32, lat_accent));
+            painter.line_segment([cc, Pos2::new(cc.x, cc.y - cr * 0.62)], Stroke::new(1.1_f32, Color32::WHITE));
+            painter.line_segment([cc, Pos2::new(cc.x + cr * 0.55, cc.y + cr * 0.15)], Stroke::new(1.1_f32, Color32::WHITE));
+            painter.galley(Pos2::new(lrect.min.x + pad_x + icon_w + 2.5, lrect.min.y + pad_y), galley, Color32::WHITE);
+        }
     }
 
     if node.flow_rule.enabled {
@@ -3042,6 +3124,15 @@ pub(super) fn draw_edge(
     };
 
     let cap_edge_load = app.capacity_sim.edges.get(&edge.id).copied();
+    if app.capacity_sim.highlight_critical_path && cap_edge_load.is_some_and(|el| el.on_critical_path) {
+        draw_stroked_polyline(
+            painter,
+            &screen_pts,
+            Stroke::new(width + 6.0, Color32::from_rgba_unmultiplied(139, 92, 246, 90)),
+            BorderStyle::Solid,
+            0.0,
+        );
+    }
     let h = edge.id.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     let edge_phase = ((h >> 32) as u32 as f32) / (u32::MAX as f32);
     let base_speed_factor = 0.86 + (((h & 0xFFFF) as u32 as f32) / 65535.0) * 0.28;
@@ -3543,7 +3634,7 @@ pub(super) fn draw_edge(
             }
         }
         EdgeAnimation::None => {
-            if let Some(el) = cap_edge_load {
+            if let Some(el) = cap_edge_load.filter(|el| el.tps > 0.01) {
                 let wire_col = if el.overloaded {
                     Color32::from_rgb(220, 38, 38)
                 } else if el.is_redirect {
@@ -3645,33 +3736,47 @@ pub(super) fn draw_edge(
         }
     }
     }
-    // Live TPS pill on edge when capacity simulation is active on this wire
-    // Keep overloaded & redirect pills always visible; hide healthy normal pills on short wires or zoomed-out views to prevent clutter
+    // Live TPS / Network Latency pill on edge when capacity or latency simulation is active on this wire
+    // Keep overloaded, redirect & latency pills visible; hide healthy normal TPS pills on short wires or zoomed-out views
     if let Some(el) = cap_edge_load {
+        let has_tps = el.tps > 0.01;
+        let has_lat = el.latency_ms > 0.1;
         let screen_wire_len: f32 = screen_pts.windows(2).map(|w| w[0].distance(w[1])).sum();
         let show_edge_pill = el.overloaded
             || el.is_redirect
-            || is_selected
-            || (app.bridge.viewport.zoom >= 0.52 && screen_wire_len >= 76.0);
-        if show_edge_pill {
+            || has_lat
+            || (has_tps && (is_selected || (app.bridge.viewport.zoom >= 0.52 && screen_wire_len >= 76.0)));
+        if show_edge_pill && (has_tps || has_lat) {
         if let Some(mid_w) = rustflow_renderer::sample_polyline_at(&world_pts, 0.5) {
             let zoom = app.bridge.viewport.zoom.max(0.05);
             let z = zoom.clamp(0.35, 1.8);
             let eu = el.unit.label();
             let font_id = FontId::proportional((8.5 * z).round().clamp(6.5, 11.0));
-            let (edge_icon, left_txt, right_txt, accent, bg) = if el.overloaded {
+            let lat_suffix = if has_lat {
+                format!(" +{}", format_latency_ms(el.latency_ms))
+            } else {
+                String::new()
+            };
+            let (edge_icon, left_txt, right_txt, accent, bg) = if !has_tps && has_lat {
+                let (ac, bgc) = if el.latency_ms >= 100.0 {
+                    (Color32::from_rgb(251, 191, 36), Color32::from_rgba_unmultiplied(120, 53, 15, 236))
+                } else {
+                    (Color32::from_rgb(167, 139, 250), Color32::from_rgba_unmultiplied(30, 27, 75, 232))
+                };
+                (3u8, format!("+{}", format_latency_ms(el.latency_ms)), None, ac, bgc)
+            } else if el.overloaded {
                 let degraded = (el.tps * el.speed_multiplier).round();
                 (
                     2u8,
                     format_compact_load(el.tps),
-                    Some(format!("{} {eu}", format_compact_load(degraded))),
+                    Some(format!("{} {eu}{lat_suffix}", format_compact_load(degraded))),
                     Color32::from_rgb(248, 113, 113),
                     Color32::from_rgba_unmultiplied(127, 29, 29, 238),
                 )
             } else if el.is_redirect {
                 (
                     1u8,
-                    format!("{} {eu}", format_compact_load(el.tps)),
+                    format!("{} {eu}{lat_suffix}", format_compact_load(el.tps)),
                     None,
                     Color32::from_rgb(251, 191, 36),
                     Color32::from_rgba_unmultiplied(120, 53, 15, 236),
@@ -3679,7 +3784,7 @@ pub(super) fn draw_edge(
             } else {
                 (
                     0u8,
-                    format!("{} {eu}", format_compact_load(el.tps)),
+                    format!("{} {eu}{lat_suffix}", format_compact_load(el.tps)),
                     None,
                     Color32::from_rgb(56, 189, 248),
                     Color32::from_rgba_unmultiplied(15, 23, 42, 224),
@@ -3806,6 +3911,13 @@ pub(super) fn draw_edge(
             let text_mid_y = pill.min.y + pad.y + text_h * 0.5;
             let eic = Pos2::new(pill.min.x + pad.x + icon_w * 0.45, text_mid_y);
             match edge_icon {
+                3 => {
+                    // Vector clock icon for wire network latency
+                    let cr = (icon_w * 0.38).clamp(2.6, 4.0);
+                    painter.circle_stroke(eic, cr, Stroke::new(1.15_f32, accent));
+                    painter.line_segment([eic, Pos2::new(eic.x, eic.y - cr * 0.6)], Stroke::new(1.1_f32, Color32::WHITE));
+                    painter.line_segment([eic, Pos2::new(eic.x + cr * 0.55, eic.y + cr * 0.15)], Stroke::new(1.1_f32, Color32::WHITE));
+                }
                 2 => {
                     // Red warning triangle for degraded/slow edge
                     painter.add(egui::Shape::convex_polygon(

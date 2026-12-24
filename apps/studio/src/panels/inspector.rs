@@ -1543,6 +1543,26 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         .color(Color32::from_rgb(15, 118, 110)),
                     );
                 }
+                ui.add_space(3.0);
+                ui.horizontal(|ui| {
+                    ui.label("Latency");
+                    flow_changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut node.flow_rule.latency_ms)
+                                .range(0.0..=60_000.0)
+                                .speed(1.0)
+                                .suffix(" ms"),
+                        )
+                        .on_hover_text("Symbol processing / response time in milliseconds (degrades automatically when overloaded)")
+                        .changed();
+                    for (lbl, v) in [("10", 10.0_f32), ("50", 50.0_f32), ("200", 200.0_f32)] {
+                        let active = (node.flow_rule.latency_ms - v).abs() < 0.5;
+                        if ui.selectable_label(active, lbl).clicked() {
+                            node.flow_rule.latency_ms = if active { 0.0 } else { v };
+                            flow_changed = true;
+                        }
+                    }
+                });
                 if let Some(st) = load_now {
                     let su = st.unit.label();
                     if st.incoming_tps > 0.1 || st.effective_capacity > 0.1 {
@@ -1593,6 +1613,28 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                             )
                         };
                         draw_visual_meter_bar(ui, frac, &lbl, col);
+                    }
+                    if st.effective_latency_ms > 0.1 || st.e2e_latency_ms > 0.1 {
+                        ui.add_space(3.0);
+                        let lat_col = if st.e2e_latency_ms >= 300.0 {
+                            Color32::from_rgb(220, 38, 38)
+                        } else if st.e2e_latency_ms >= 100.0 {
+                            Color32::from_rgb(217, 119, 6)
+                        } else {
+                            Color32::from_rgb(16, 185, 129)
+                        };
+                        let self_txt = if st.base_latency_ms > 0.1 && (st.effective_latency_ms - st.base_latency_ms).abs() > 0.5 {
+                            format!("Self {:.0}->{:.0}ms", st.base_latency_ms, st.effective_latency_ms)
+                        } else {
+                            format!("Self {:.0}ms", st.effective_latency_ms)
+                        };
+                        let lat_lbl = if st.e2e_latency_ms > st.effective_latency_ms + 0.5 {
+                            format!("{self_txt}  |  E2E {:.0}ms", st.e2e_latency_ms)
+                        } else {
+                            format!("{self_txt}  (E2E {:.0}ms)", st.e2e_latency_ms)
+                        };
+                        let frac = (st.e2e_latency_ms / 400.0).clamp(0.08, 1.0);
+                        draw_visual_meter_bar(ui, frac, &lat_lbl, lat_col);
                     }
                 }
                 ui.add_space(6.0);
@@ -1841,6 +1883,28 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                     ] {
                         if visual_arrow_tile(ui, edge.arrow == arr, arr, tip, bw).clicked() {
                             edge.arrow = arr;
+                            changed = true;
+                        }
+                    }
+                });
+            });
+
+            inspector_card(ui, "Network Latency", |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Wire");
+                    changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut edge.latency_ms)
+                                .range(0.0..=60_000.0)
+                                .speed(1.0)
+                                .suffix(" ms"),
+                        )
+                        .on_hover_text("Network / hop latency added by this link to End-to-End response time")
+                        .changed();
+                    for (lbl, v) in [("5ms", 5.0_f32), ("25ms", 25.0_f32), ("100ms", 100.0_f32)] {
+                        let active = (edge.latency_ms - v).abs() < 0.5;
+                        if ui.selectable_label(active, lbl).clicked() {
+                            edge.latency_ms = if active { 0.0 } else { v };
                             changed = true;
                         }
                     }
