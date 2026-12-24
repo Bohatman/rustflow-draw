@@ -40,6 +40,8 @@ pub struct KmPost {
     pub author_email: String,
     pub author_name: String,
     #[serde(default)]
+    pub author_handle: String,
+    #[serde(default)]
     pub author_avatar: Option<String>,
     #[serde(default)]
     pub drive_file_id: Option<String>,
@@ -72,6 +74,7 @@ pub struct KmPostView {
     pub status: String,
     pub author_id: String,
     pub author_name: String,
+    pub author_handle: String,
     pub author_avatar: Option<String>,
     pub drive_file_id: Option<String>,
     pub claps: u64,
@@ -88,6 +91,11 @@ impl KmPost {
                 || (!self.author_email.is_empty()
                     && s.user.email.eq_ignore_ascii_case(&self.author_email))
         });
+        let handle = if !self.author_handle.trim().is_empty() {
+            self.author_handle.clone()
+        } else {
+            derive_author_handle(&self.author_name, &self.author_email, &self.author_id)
+        };
         KmPostView {
             id: self.id.clone(),
             slug: self.slug.clone(),
@@ -99,6 +107,7 @@ impl KmPost {
             status: self.status.clone(),
             author_id: self.author_id.clone(),
             author_name: self.author_name.clone(),
+            author_handle: handle,
             author_avatar: self.author_avatar.clone(),
             drive_file_id: self.drive_file_id.clone(),
             claps: self.claps,
@@ -187,6 +196,7 @@ fn default_seed_posts() -> Vec<KmPost> {
             author_id: "bohat-editorial".to_string(),
             author_email: String::new(),
             author_name: "Bohat Draw Engineering".to_string(),
+            author_handle: "bohat".to_string(),
             author_avatar: None,
             drive_file_id: None,
             claps: 42,
@@ -206,6 +216,7 @@ fn default_seed_posts() -> Vec<KmPost> {
             author_id: "bohat-editorial".to_string(),
             author_email: String::new(),
             author_name: "Bohat Draw Engineering".to_string(),
+            author_handle: "bohat".to_string(),
             author_avatar: None,
             drive_file_id: None,
             claps: 29,
@@ -214,6 +225,46 @@ fn default_seed_posts() -> Vec<KmPost> {
             updated_at: now.saturating_sub(86400 * 7),
         },
     ]
+}
+
+pub fn derive_author_handle(name: &str, email: &str, author_id: &str) -> String {
+    let raw = email
+        .split('@')
+        .next()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(name);
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if (ch == '.' || ch == '-' || ch == '_' || ch.is_whitespace())
+            && !prev_dash
+            && !out.is_empty()
+        {
+            out.push('-');
+            prev_dash = true;
+        }
+        if out.len() >= 32 {
+            break;
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        let short: String = author_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .take(10)
+            .collect();
+        if short.is_empty() {
+            "author".to_string()
+        } else {
+            format!("user-{short}")
+        }
+    } else {
+        trimmed
+    }
 }
 
 fn gen_short_id() -> String {
@@ -323,11 +374,45 @@ pub async fn km_index_page() -> impl IntoResponse {
     Html(KM_HTML)
 }
 
-/// `GET /km/{slug}` — Serves the Medium-style page with dynamic SEO / OpenGraph tags for the article.
+/// `GET /km/{slug}` — Serves either an individual story or a personal author blog (`/km/@handle`).
 pub async fn km_article_page(
     State(state): State<Arc<AppState>>,
     Path(slug): Path<String>,
 ) -> impl IntoResponse {
+    if let Some(handle_raw) = slug.strip_prefix('@') {
+        let handle = handle_raw.trim().to_ascii_lowercase();
+        let posts = state.km.posts.read().await;
+        let author_name = posts
+            .iter()
+            .find(|p| {
+                let h = if !p.author_handle.is_empty() {
+                    p.author_handle.as_str()
+                } else {
+                    ""
+                };
+                h.eq_ignore_ascii_case(&handle)
+                    || derive_author_handle(&p.author_name, &p.author_email, &p.author_id)
+                        .eq_ignore_ascii_case(&handle)
+            })
+            .map(|p| p.author_name.clone())
+            .unwrap_or_else(|| format!("@{handle}"));
+        drop(posts);
+        let safe_title = html_escape(&format!("{author_name} (@{handle}) — Bohat Draw Personal Blog"));
+        let safe_desc = html_escape(&format!(
+            "Personal architecture docs, engineering stories, and live interactive diagrams published by {author_name} on Bohat Draw."
+        ));
+        let html = KM_HTML
+            .replace(
+                "<title>Bohat Draw KM — Engineering Stories &amp; Architecture Notes</title>",
+                &format!("<title>{safe_title}</title>"),
+            )
+            .replace(
+                "content=\"Engineering stories, architecture guides, and live interactive 2D/3D diagrams by Bohat Draw creators.\"",
+                &format!("content=\"{safe_desc}\""),
+            );
+        return Html(html);
+    }
+
     let posts = state.km.posts.read().await;
     let found = posts
         .iter()
@@ -539,6 +624,7 @@ pub async fn create_post(
         author_id: sess.user.id.clone(),
         author_email: sess.user.email.clone(),
         author_name: sess.user.name.clone(),
+        author_handle: derive_author_handle(&sess.user.name, &sess.user.email, &sess.user.id),
         author_avatar: sess.user.avatar_url.clone(),
         drive_file_id: req.drive_file_id.filter(|s| !s.trim().is_empty()),
         claps: 0,
@@ -701,4 +787,80 @@ pub async fn clap_post(
     };
     state.km.persist().await;
     Json(serde_json::json!({ "claps": new_claps })).into_response()
+}
+
+/// `GET /api/km/authors/{handle}` — Personal blog profile & all published (or own) stories for an author.
+pub async fn get_author_blog(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(handle_raw): Path<String>,
+) -> impl IntoResponse {
+    let handle = handle_raw
+        .trim()
+        .trim_start_matches('@')
+        .to_ascii_lowercase();
+    let viewer = optional_session(&state, &headers).await;
+    let is_admin = viewer
+        .as_ref()
+        .is_some_and(|s| state.is_admin_email(&s.user.email));
+
+    let posts = state.km.posts.read().await;
+    let mut items: Vec<KmPostView> = posts
+        .iter()
+        .filter(|p| {
+            let h = if !p.author_handle.is_empty() {
+                p.author_handle.clone()
+            } else {
+                derive_author_handle(&p.author_name, &p.author_email, &p.author_id)
+            };
+            if !h.eq_ignore_ascii_case(&handle) {
+                return false;
+            }
+            let is_owner = viewer.as_ref().is_some_and(|s| {
+                (!p.author_id.is_empty() && s.user.id == p.author_id)
+                    || (!p.author_email.is_empty()
+                        && s.user.email.eq_ignore_ascii_case(&p.author_email))
+            });
+            p.status == "published" || is_owner || is_admin
+        })
+        .map(|p| p.to_view(viewer.as_ref(), is_admin))
+        .collect();
+    items.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+
+    let viewer_is_self = viewer.as_ref().is_some_and(|s| {
+        derive_author_handle(&s.user.name, &s.user.email, &s.user.id)
+            .eq_ignore_ascii_case(&handle)
+    });
+    let author_name = items
+        .first()
+        .map(|p| p.author_name.clone())
+        .or_else(|| {
+            if viewer_is_self {
+                viewer.as_ref().map(|s| s.user.name.clone())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| format!("@{handle}"));
+    let author_avatar = items
+        .first()
+        .and_then(|p| p.author_avatar.clone())
+        .or_else(|| {
+            if viewer_is_self {
+                viewer.as_ref().and_then(|s| s.user.avatar_url.clone())
+            } else {
+                None
+            }
+        });
+    let total_claps: u64 = items.iter().map(|p| p.claps).sum();
+
+    Json(serde_json::json!({
+        "handle": handle,
+        "name": author_name,
+        "avatar": author_avatar,
+        "isSelf": viewer_is_self,
+        "postCount": items.len(),
+        "totalClaps": total_claps,
+        "posts": items,
+    }))
 }

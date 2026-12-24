@@ -1182,3 +1182,78 @@ pub fn can_install_pwa() -> bool {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn trigger_pwa_install() {}
+
+#[cfg(target_arch = "wasm32")]
+pub fn open_url_in_new_tab(url: &str) {
+    if let Some(win) = web_sys::window() {
+        let _ = win.open_with_url_and_target(url, "_blank");
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn open_url_in_new_tab(_url: &str) {}
+
+#[cfg(target_arch = "wasm32")]
+pub fn publish_doc_to_personal_blog(
+    title: String,
+    subtitle: String,
+    body_markdown: String,
+    drive_file_id: Option<String>,
+    ctx: egui::Context,
+) {
+    use wasm_bindgen::JsCast;
+    wasm_bindgen_futures::spawn_local(async move {
+        let Some(win) = web_sys::window() else { return };
+        let payload = serde_json::json!({
+            "title": title,
+            "subtitle": subtitle,
+            "tags": ["Architecture", "Doc"],
+            "body_markdown": body_markdown,
+            "status": "published",
+            "drive_file_id": drive_file_id,
+        });
+        let Ok(body_str) = serde_json::to_string(&payload) else { return };
+        let opts = web_sys::RequestInit::new();
+        opts.set_method("POST");
+        opts.set_credentials(web_sys::RequestCredentials::Include);
+        opts.set_body(&wasm_bindgen::JsValue::from_str(&body_str));
+        let Ok(headers) = web_sys::Headers::new() else { return };
+        let _ = headers.set("Content-Type", "application/json");
+        opts.set_headers(&headers);
+        let Ok(req) = web_sys::Request::new_with_str_and_init("/api/km/posts", &opts) else {
+            return;
+        };
+        let Ok(resp_val) = wasm_bindgen_futures::JsFuture::from(win.fetch_with_request(&req)).await else {
+            return;
+        };
+        let Ok(resp) = resp_val.dyn_into::<web_sys::Response>() else { return };
+        if resp.status() == 401 {
+            let _ = win.open_with_url_and_target("/api/auth/google/login?next=/km", "_blank");
+            return;
+        }
+        if !resp.ok() {
+            return;
+        }
+        let Ok(text_promise) = resp.text() else { return };
+        let Ok(text_val) = wasm_bindgen_futures::JsFuture::from(text_promise).await else { return };
+        let Some(text) = text_val.as_string() else { return };
+        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Some(slug) = json.get("slug").and_then(|v| v.as_str()) {
+                let origin = win.location().origin().unwrap_or_default();
+                let full_url = format!("{origin}/km/{slug}");
+                ctx.copy_text(full_url.clone());
+                let _ = win.open_with_url_and_target(&full_url, "_blank");
+            }
+        }
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn publish_doc_to_personal_blog(
+    _title: String,
+    _subtitle: String,
+    _body_markdown: String,
+    _drive_file_id: Option<String>,
+    _ctx: egui::Context,
+) {
+}

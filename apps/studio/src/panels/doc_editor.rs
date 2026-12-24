@@ -72,6 +72,8 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
     let mut add_new_doc = false;
     let mut add_new_diagram = false;
     let mut export_md = false;
+    let mut publish_to_blog = false;
+    let mut open_my_blog = false;
 
     let preview_id = egui::Id::new("confluence_doc_preview_mode");
     let mut is_preview = ui.data(|d| d.get_temp::<bool>(preview_id).unwrap_or(false));
@@ -125,6 +127,41 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
+
+                    // 1-Click Publish Doc Page to Personal Blog (/km/@username)
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Publish Blog")
+                                    .size(11.0)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            )
+                            .fill(Color32::from_rgb(22, 163, 74))
+                            .corner_radius(6.0),
+                        )
+                        .on_hover_text("Publish this Doc Page to your personal blog (/km/@username) & copy share link")
+                        .clicked()
+                    {
+                        publish_to_blog = true;
+                    }
+
+                    if app.inventory.user.is_some() {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("My Blog")
+                                        .size(11.0)
+                                        .color(brand_blue),
+                                )
+                                .corner_radius(6.0),
+                            )
+                            .on_hover_text("Open your personal blog page (/km/@username)")
+                            .clicked()
+                        {
+                            open_my_blog = true;
+                        }
+                    }
 
                     // Edit / Publish View vector icon button
                     if doc_icon_btn(
@@ -1911,6 +1948,67 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         let md = doc_to_markdown(&doc, &diagram_pages);
         ui.ctx().copy_text(md);
         app.set_status("Copied document as Markdown");
+    }
+    if publish_to_blog {
+        let mut md = doc_to_markdown(&doc, &diagram_pages);
+        if let Some(fid) = app.inventory.active_file_id.as_deref() {
+            if !fid.is_empty() && !md.contains("{{diagram:") {
+                md.push_str(&format!("\n\n{{{{diagram:drive={fid}}}}}\n"));
+            }
+        }
+        let title = if doc.title.trim().is_empty() {
+            doc_title_space.clone()
+        } else {
+            doc.title.trim().to_string()
+        };
+        let subtitle = doc.subtitle.trim().to_string();
+        if app.inventory.user.is_none() {
+            app.set_status("Sign in with Google first to publish to your personal blog (/km)");
+            crate::platform::open_url_in_new_tab("/api/auth/google/login?next=/km");
+        } else {
+            crate::platform::publish_doc_to_personal_blog(
+                title,
+                subtitle,
+                md,
+                app.inventory.active_file_id.clone(),
+                ui.ctx().clone(),
+            );
+            app.set_status("Publishing Doc Page to your personal blog — link will open & copy automatically!");
+        }
+    }
+    if open_my_blog {
+        if let Some(u) = app.inventory.user.as_ref() {
+            let raw = u
+                .email
+                .split('@')
+                .next()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&u.name);
+            let mut handle = String::new();
+            let mut prev_dash = false;
+            for ch in raw.chars() {
+                if ch.is_ascii_alphanumeric() {
+                    handle.push(ch.to_ascii_lowercase());
+                    prev_dash = false;
+                } else if (ch == '.' || ch == '-' || ch == '_' || ch.is_whitespace())
+                    && !prev_dash
+                    && !handle.is_empty()
+                {
+                    handle.push('-');
+                    prev_dash = true;
+                }
+                if handle.len() >= 32 {
+                    break;
+                }
+            }
+            let clean = handle.trim_matches('-');
+            let url = if clean.is_empty() {
+                "/km".to_string()
+            } else {
+                format!("/km/@{clean}")
+            };
+            crate::platform::open_url_in_new_tab(&url);
+        }
     }
     if add_new_doc {
         let idx = app.bridge.document.pages().len() + 1;

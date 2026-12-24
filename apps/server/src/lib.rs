@@ -374,6 +374,7 @@ pub fn build_router_with_state(config: &ServerConfig, state: Arc<AppState>) -> R
         .route("/km", get(km::km_index_page))
         .route("/km/{slug}", get(km::km_article_page))
         .route("/api/km/posts", get(km::list_posts).post(km::create_post))
+        .route("/api/km/authors/{handle}", get(km::get_author_blog))
         .route(
             "/api/km/posts/{id}",
             get(km::get_post).put(km::update_post).delete(km::delete_post),
