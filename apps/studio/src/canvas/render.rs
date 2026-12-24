@@ -1780,14 +1780,19 @@ pub(super) fn draw_node(
             );
         }
         if show_badge {
+            let raw_zoom = app.bridge.viewport.zoom;
             let u = load.unit.label();
+            let compact_mode = raw_zoom < 0.65 && !is_selected && !is_hovered;
+            let dot_only_mode = raw_zoom < 0.42 && !is_selected && !is_hovered;
+            let u_sp = if compact_mode { "" } else { " " };
+            let u_txt = if compact_mode { "" } else { u };
             // Visual telemetry pill: vector icon + compact numbers + live mini progress bar
             // icon_kind: 0=source(arrow), 1=healthy(check), 2=redirect(branch), 3=overload(triangle)
             let (icon_kind, badge_text, fill_frac, accent_col, bg_col, border_col) =
                 if emit_tps > 0.1 && load.effective_capacity <= 0.1 {
                     (
                         0u8,
-                        format!("{} {u}", format_compact_load(emit_tps)),
+                        format!("{}{u_sp}{u_txt}", format_compact_load(emit_tps)),
                         1.0_f32,
                         Color32::from_rgb(96, 165, 250),
                         Color32::from_rgba_unmultiplied(23, 37, 84, 238),
@@ -1798,7 +1803,7 @@ pub(super) fn draw_node(
                     let handled = effective_in.min(load.effective_capacity);
                     (
                         3u8,
-                        format!("{}/{} {u}", format_compact_load(handled), format_compact_load(load.effective_capacity)),
+                        format!("{}/{}{u_sp}{u_txt}", format_compact_load(handled), format_compact_load(load.effective_capacity)),
                         1.0_f32,
                         Color32::from_rgb(248, 113, 113),
                         Color32::from_rgba_unmultiplied(127, 29, 29, 242),
@@ -1808,7 +1813,7 @@ pub(super) fn draw_node(
                     let handled = (load.incoming_tps - load.redirected_tps).max(0.0).min(load.effective_capacity);
                     (
                         2u8,
-                        format!("{}/{} {u}", format_compact_load(handled), format_compact_load(load.effective_capacity)),
+                        format!("{}/{}{u_sp}{u_txt}", format_compact_load(handled), format_compact_load(load.effective_capacity)),
                         1.0_f32,
                         Color32::from_rgb(251, 191, 36),
                         Color32::from_rgba_unmultiplied(120, 53, 15, 240),
@@ -1818,7 +1823,7 @@ pub(super) fn draw_node(
                     let frac = (load.incoming_tps / load.effective_capacity).clamp(0.0, 1.0);
                     (
                         if load.warning { 3u8 } else { 1u8 },
-                        format!("{}/{} {u}", format_compact_load(load.incoming_tps), format_compact_load(load.effective_capacity)),
+                        format!("{}/{}{u_sp}{u_txt}", format_compact_load(load.incoming_tps), format_compact_load(load.effective_capacity)),
                         frac,
                         if load.warning {
                             Color32::from_rgb(251, 191, 36)
@@ -1839,7 +1844,7 @@ pub(super) fn draw_node(
                 } else {
                     (
                         1u8,
-                        format!("{} {u}", format_compact_load(load.incoming_tps)),
+                        format!("{}{u_sp}{u_txt}", format_compact_load(load.incoming_tps)),
                         0.6_f32,
                         Color32::from_rgb(56, 189, 248),
                         Color32::from_rgba_unmultiplied(15, 23, 42, 232),
@@ -1847,21 +1852,6 @@ pub(super) fn draw_node(
                     )
                 };
 
-            let z = app.bridge.viewport.zoom.clamp(0.35, 1.8);
-            let font_px = (8.8 * z).round().clamp(6.5, 11.5);
-            let galley = painter.layout_no_wrap(
-                badge_text,
-                FontId::proportional(font_px),
-                Color32::WHITE,
-            );
-            let icon_w = (10.0 * z).clamp(7.0, 12.0);
-            let pad_x = (4.5 * z).clamp(3.0, 6.0);
-            let pad_top = (2.0 * z).clamp(1.5, 3.0);
-            let bar_h = (2.2 * z).clamp(1.5, 3.0);
-            let pill_sz = Vec2::new(
-                pad_x + icon_w + 2.5 + galley.size().x + pad_x,
-                pad_top + galley.size().y + 2.0 + bar_h + 2.0,
-            );
             // Smart Top vs Bottom placement: avoid side where wires connect to this node!
             let node_cy = node.bounds.center().y;
             let mut has_top_wire = false;
@@ -1886,83 +1876,111 @@ pub(super) fn draw_node(
                 }
             }
             let place_below = has_top_wire && !has_bot_wire;
-            let pill_y = if place_below {
-                srect.max.y + 6.0
+            let z = raw_zoom.clamp(0.25, 1.8);
+            let gap_y = (5.5 * z).clamp(2.5, 6.5);
+
+            if dot_only_mode {
+                // Far zoom-out LOD: sleek micro load bar tucked against the card (zero oversized text overlap!)
+                let bar_w = (srect.width() * 0.55).clamp(14.0, 44.0);
+                let bar_h = 4.5_f32;
+                let pill_y = if place_below {
+                    srect.max.y + gap_y
+                } else {
+                    srect.min.y - bar_h - gap_y
+                };
+                let pill_rect = EguiRect::from_min_size(Pos2::new(srect.min.x, pill_y), Vec2::new(bar_w, bar_h));
+                cap_pill_drawn = Some((pill_rect, place_below));
+                painter.rect_filled(pill_rect, CornerRadius::same(2), bg_col);
+                let fw = (bar_w * fill_frac).max(3.5);
+                painter.rect_filled(EguiRect::from_min_size(pill_rect.min, Vec2::new(fw, bar_h)), CornerRadius::same(2), accent_col);
             } else {
-                srect.min.y - pill_sz.y - 6.0
-            };
-            let pill_rect = EguiRect::from_min_size(Pos2::new(srect.min.x, pill_y), pill_sz);
-            cap_pill_drawn = Some((pill_rect, place_below));
-            painter.rect_filled(pill_rect, CornerRadius::same(6), bg_col);
-            painter.rect_stroke(
-                pill_rect,
-                CornerRadius::same(6),
-                Stroke::new(1.0_f32, border_col),
-                egui::StrokeKind::Inside,
-            );
+                let font_px = (9.0 * z).round().clamp(5.5, 11.5);
+                let galley = painter.layout_no_wrap(
+                    badge_text,
+                    FontId::proportional(font_px),
+                    Color32::WHITE,
+                );
+                let icon_w = (9.5 * z).clamp(5.5, 12.0);
+                let pad_x = (4.2 * z).clamp(2.2, 6.0);
+                let pad_top = (2.0 * z).clamp(1.2, 3.0);
+                let bar_h = (2.2 * z).clamp(1.5, 3.0);
+                let pill_sz = Vec2::new(
+                    pad_x + icon_w + 2.0 + galley.size().x + pad_x,
+                    pad_top + galley.size().y + 1.8 + bar_h + 1.8,
+                );
+                let pill_y = if place_below {
+                    srect.max.y + gap_y
+                } else {
+                    srect.min.y - pill_sz.y - gap_y
+                };
+                let pill_rect = EguiRect::from_min_size(Pos2::new(srect.min.x, pill_y), pill_sz);
+                cap_pill_drawn = Some((pill_rect, place_below));
+                painter.rect_filled(pill_rect, CornerRadius::same((5.0 * z).clamp(3.0, 6.0) as u8), bg_col);
+                painter.rect_stroke(
+                    pill_rect,
+                    CornerRadius::same((5.0 * z).clamp(3.0, 6.0) as u8),
+                    Stroke::new(1.0_f32, border_col),
+                    egui::StrokeKind::Inside,
+                );
 
-            // Draw crisp vector status icon on the left
-            let ic = Pos2::new(
-                pill_rect.min.x + pad_x + icon_w * 0.45,
-                pill_rect.min.y + pad_top + galley.size().y * 0.5,
-            );
-            match icon_kind {
-                0 => {
-                    // Source play/emit triangle
-                    painter.add(egui::Shape::convex_polygon(
-                        vec![
-                            Pos2::new(ic.x - 3.5, ic.y - 4.0),
-                            Pos2::new(ic.x + 4.5, ic.y),
-                            Pos2::new(ic.x - 3.5, ic.y + 4.0),
-                        ],
-                        accent_col,
-                        Stroke::NONE,
-                    ));
+                // Draw crisp vector status icon on the left
+                let ic = Pos2::new(
+                    pill_rect.min.x + pad_x + icon_w * 0.45,
+                    pill_rect.min.y + pad_top + galley.size().y * 0.5,
+                );
+                let isc = (icon_w / 10.0).clamp(0.6, 1.1);
+                match icon_kind {
+                    0 => {
+                        painter.add(egui::Shape::convex_polygon(
+                            vec![
+                                Pos2::new(ic.x - 3.2 * isc, ic.y - 3.8 * isc),
+                                Pos2::new(ic.x + 4.2 * isc, ic.y),
+                                Pos2::new(ic.x - 3.2 * isc, ic.y + 3.8 * isc),
+                            ],
+                            accent_col,
+                            Stroke::NONE,
+                        ));
+                    }
+                    1 => {
+                        painter.circle_filled(ic, 3.0 * isc, accent_col);
+                    }
+                    2 => {
+                        painter.line_segment([Pos2::new(ic.x - 3.6 * isc, ic.y + 2.2 * isc), Pos2::new(ic.x + 3.2 * isc, ic.y - 2.2 * isc)], Stroke::new(1.4_f32, accent_col));
+                        painter.line_segment([Pos2::new(ic.x + 0.4 * isc, ic.y - 2.2 * isc), Pos2::new(ic.x + 3.2 * isc, ic.y - 2.2 * isc)], Stroke::new(1.4_f32, accent_col));
+                        painter.line_segment([Pos2::new(ic.x + 3.2 * isc, ic.y - 2.2 * isc), Pos2::new(ic.x + 3.2 * isc, ic.y + 0.5 * isc)], Stroke::new(1.4_f32, accent_col));
+                    }
+                    _ => {
+                        painter.add(egui::Shape::convex_polygon(
+                            vec![
+                                Pos2::new(ic.x, ic.y - 4.2 * isc),
+                                Pos2::new(ic.x + 4.2 * isc, ic.y + 3.2 * isc),
+                                Pos2::new(ic.x - 4.2 * isc, ic.y + 3.2 * isc),
+                            ],
+                            accent_col,
+                            Stroke::NONE,
+                        ));
+                        painter.line_segment(
+                            [Pos2::new(ic.x, ic.y - 1.8 * isc), Pos2::new(ic.x, ic.y + 0.9 * isc)],
+                            Stroke::new(1.1_f32, bg_col),
+                        );
+                    }
                 }
-                1 => {
-                    // Healthy dot + ring
-                    painter.circle_filled(ic, 3.2, accent_col);
-                }
-                2 => {
-                    // Redirect split arrow
-                    painter.line_segment([Pos2::new(ic.x - 4.0, ic.y + 2.5), Pos2::new(ic.x + 3.5, ic.y - 2.5)], Stroke::new(1.5_f32, accent_col));
-                    painter.line_segment([Pos2::new(ic.x + 0.5, ic.y - 2.5), Pos2::new(ic.x + 3.5, ic.y - 2.5)], Stroke::new(1.5_f32, accent_col));
-                    painter.line_segment([Pos2::new(ic.x + 3.5, ic.y - 2.5), Pos2::new(ic.x + 3.5, ic.y + 0.5)], Stroke::new(1.5_f32, accent_col));
-                }
-                _ => {
-                    // Warning / Overload triangle
-                    painter.add(egui::Shape::convex_polygon(
-                        vec![
-                            Pos2::new(ic.x, ic.y - 4.5),
-                            Pos2::new(ic.x + 4.5, ic.y + 3.5),
-                            Pos2::new(ic.x - 4.5, ic.y + 3.5),
-                        ],
-                        accent_col,
-                        Stroke::NONE,
-                    ));
-                    painter.line_segment(
-                        [Pos2::new(ic.x, ic.y - 2.0), Pos2::new(ic.x, ic.y + 1.0)],
-                        Stroke::new(1.2_f32, bg_col),
-                    );
-                }
+
+                painter.galley(
+                    Pos2::new(pill_rect.min.x + pad_x + icon_w + 2.0, pill_rect.min.y + pad_top),
+                    galley,
+                    Color32::WHITE,
+                );
+
+                let bar_track = EguiRect::from_min_max(
+                    Pos2::new(pill_rect.min.x + 4.0, pill_rect.max.y - bar_h - 2.0),
+                    Pos2::new(pill_rect.max.x - 4.0, pill_rect.max.y - 2.0),
+                );
+                painter.rect_filled(bar_track, CornerRadius::same(2), Color32::from_rgba_unmultiplied(0, 0, 0, 95));
+                let fw = (bar_track.width() * fill_frac).max(3.0);
+                let bar_fill = EguiRect::from_min_size(bar_track.min, Vec2::new(fw, bar_h));
+                painter.rect_filled(bar_fill, CornerRadius::same(2), accent_col);
             }
-
-            // Compact number text
-            painter.galley(
-                Pos2::new(pill_rect.min.x + pad_x + icon_w + 3.0, pill_rect.min.y + pad_top),
-                galley,
-                Color32::WHITE,
-            );
-
-            // Mini visual load bar along the bottom inside the pill
-            let bar_track = EguiRect::from_min_max(
-                Pos2::new(pill_rect.min.x + 5.0, pill_rect.max.y - bar_h - 2.5),
-                Pos2::new(pill_rect.max.x - 5.0, pill_rect.max.y - 2.5),
-            );
-            painter.rect_filled(bar_track, CornerRadius::same(2), Color32::from_rgba_unmultiplied(0, 0, 0, 95));
-            let fw = (bar_track.width() * fill_frac).max(3.0);
-            let bar_fill = EguiRect::from_min_size(bar_track.min, Vec2::new(fw, bar_h));
-            painter.rect_filled(bar_fill, CornerRadius::same(2), accent_col);
         }
 
         // Per-symbol & E2E Latency badge:
@@ -1976,19 +1994,10 @@ pub(super) fn draw_node(
             || ((is_selected || is_hovered || (app.capacity_sim.highlight_critical_path && load.on_critical_path))
                 && load.e2e_latency_ms > 0.1);
         if show_lat_badge {
-            let z = app.bridge.viewport.zoom.clamp(0.35, 1.8);
-            let font_px = (8.4 * z).round().clamp(6.5, 11.0);
-            let lat_txt = if load.effective_latency_ms > 0.1 && load.e2e_latency_ms > load.effective_latency_ms + 0.5 {
-                format!(
-                    "{} | E2E {}",
-                    format_latency_ms(load.effective_latency_ms),
-                    format_latency_ms(load.e2e_latency_ms)
-                )
-            } else if load.effective_latency_ms > 0.1 {
-                format_latency_ms(load.effective_latency_ms)
-            } else {
-                format!("E2E {}", format_latency_ms(load.e2e_latency_ms))
-            };
+            let raw_zoom = app.bridge.viewport.zoom;
+            let z = raw_zoom.clamp(0.25, 1.8);
+            let compact_lat = raw_zoom < 0.65 && !is_selected && !is_hovered;
+            let dot_only_lat = raw_zoom < 0.42 && !is_selected && !is_hovered;
             let ref_ms = load.e2e_latency_ms.max(load.effective_latency_ms);
             let (lat_accent, lat_bg) = if ref_ms >= 300.0 {
                 (Color32::from_rgb(248, 113, 113), Color32::from_rgba_unmultiplied(127, 29, 29, 236))
@@ -1997,48 +2006,78 @@ pub(super) fn draw_node(
             } else {
                 (Color32::from_rgb(52, 211, 153), Color32::from_rgba_unmultiplied(6, 78, 59, 236))
             };
-            let galley = painter.layout_no_wrap(lat_txt, FontId::proportional(font_px), Color32::WHITE);
-            let icon_w = (9.5 * z).clamp(7.0, 11.5);
-            let pad_x = (4.5 * z).clamp(3.0, 5.5);
-            let pad_y = (2.0 * z).clamp(1.5, 2.8);
-            let lsz = Vec2::new(pad_x + icon_w + 2.5 + galley.size().x + pad_x, galley.size().y + pad_y * 2.0);
+            let gap_y = (5.5 * z).clamp(2.5, 6.5);
+            let gap_x = (4.0 * z).clamp(2.0, 5.0);
 
-            let (lx, ly, l_below) = if let Some((cap_r, cap_below)) = cap_pill_drawn {
-                (cap_r.max.x + 4.0, cap_r.center().y - lsz.y * 0.5, cap_below)
+            if dot_only_lat {
+                // Far zoom-out LOD: crisp color-coded latency dot right beside the status bar
+                let dot_d = 5.5_f32;
+                let (lx, ly, l_below) = if let Some((cap_r, cap_below)) = cap_pill_drawn {
+                    (cap_r.max.x + gap_x, cap_r.center().y - dot_d * 0.5, cap_below)
+                } else {
+                    (srect.min.x, srect.min.y - dot_d - gap_y, false)
+                };
+                let lrect = EguiRect::from_min_size(Pos2::new(lx, ly), Vec2::splat(dot_d));
+                cap_pill_drawn = Some((lrect, l_below));
+                painter.circle_filled(lrect.center(), dot_d * 0.5, lat_accent);
             } else {
-                let node_cy = node.bounds.center().y;
-                let has_top_w = app.bridge.scene.edges().iter().any(|e| {
-                    let oid = if e.source_node == node.id { Some(e.target_node) } else if e.target_node == node.id { Some(e.source_node) } else { None };
-                    oid.and_then(|id| app.bridge.scene.get_node(id)).is_some_and(|o| o.bounds.center().y < node_cy - 12.0)
-                });
-                let has_bot_w = app.bridge.scene.edges().iter().any(|e| {
-                    let oid = if e.source_node == node.id { Some(e.target_node) } else if e.target_node == node.id { Some(e.source_node) } else { None };
-                    oid.and_then(|id| app.bridge.scene.get_node(id)).is_some_and(|o| o.bounds.center().y > node_cy + 12.0)
-                });
-                let below = has_top_w && !has_bot_w;
-                let y = if below { srect.max.y + 6.0 } else { srect.min.y - lsz.y - 6.0 };
-                (srect.min.x, y, below)
-            };
-            let lrect = EguiRect::from_min_size(Pos2::new(lx, ly), lsz);
-            cap_pill_drawn = Some((lrect, l_below));
-            let border_c = if app.capacity_sim.highlight_critical_path && load.on_critical_path {
-                Color32::from_rgb(167, 139, 250)
-            } else {
-                lat_accent
-            };
-            painter.rect_filled(lrect, CornerRadius::same(6), lat_bg);
-            painter.rect_stroke(lrect, CornerRadius::same(6), Stroke::new(1.0_f32, border_c), egui::StrokeKind::Inside);
-            // Crisp vector clock icon
-            let cc = Pos2::new(lrect.min.x + pad_x + icon_w * 0.45, lrect.center().y);
-            let cr = (icon_w * 0.40).clamp(2.8, 4.4);
-            painter.circle_stroke(cc, cr, Stroke::new(1.15_f32, lat_accent));
-            painter.line_segment([cc, Pos2::new(cc.x, cc.y - cr * 0.62)], Stroke::new(1.1_f32, Color32::WHITE));
-            painter.line_segment([cc, Pos2::new(cc.x + cr * 0.55, cc.y + cr * 0.15)], Stroke::new(1.1_f32, Color32::WHITE));
-            painter.galley(Pos2::new(lrect.min.x + pad_x + icon_w + 2.5, lrect.min.y + pad_y), galley, Color32::WHITE);
+                let font_px = (8.6 * z).round().clamp(5.5, 11.0);
+                let lat_txt = if compact_lat {
+                    format_latency_ms(ref_ms)
+                } else if load.effective_latency_ms > 0.1 && load.e2e_latency_ms > load.effective_latency_ms + 0.5 {
+                    format!(
+                        "{} | E2E {}",
+                        format_latency_ms(load.effective_latency_ms),
+                        format_latency_ms(load.e2e_latency_ms)
+                    )
+                } else if load.effective_latency_ms > 0.1 {
+                    format_latency_ms(load.effective_latency_ms)
+                } else {
+                    format!("E2E {}", format_latency_ms(load.e2e_latency_ms))
+                };
+                let galley = painter.layout_no_wrap(lat_txt, FontId::proportional(font_px), Color32::WHITE);
+                let icon_w = (9.0 * z).clamp(5.5, 11.5);
+                let pad_x = (4.0 * z).clamp(2.2, 5.5);
+                let pad_y = (1.8 * z).clamp(1.2, 2.8);
+                let lsz = Vec2::new(pad_x + icon_w + 2.0 + galley.size().x + pad_x, galley.size().y + pad_y * 2.0);
+
+                let (lx, ly, l_below) = if let Some((cap_r, cap_below)) = cap_pill_drawn {
+                    (cap_r.max.x + gap_x, cap_r.center().y - lsz.y * 0.5, cap_below)
+                } else {
+                    let node_cy = node.bounds.center().y;
+                    let has_top_w = app.bridge.scene.edges().iter().any(|e| {
+                        let oid = if e.source_node == node.id { Some(e.target_node) } else if e.target_node == node.id { Some(e.source_node) } else { None };
+                        oid.and_then(|id| app.bridge.scene.get_node(id)).is_some_and(|o| o.bounds.center().y < node_cy - 12.0)
+                    });
+                    let has_bot_w = app.bridge.scene.edges().iter().any(|e| {
+                        let oid = if e.source_node == node.id { Some(e.target_node) } else if e.target_node == node.id { Some(e.source_node) } else { None };
+                        oid.and_then(|id| app.bridge.scene.get_node(id)).is_some_and(|o| o.bounds.center().y > node_cy + 12.0)
+                    });
+                    let below = has_top_w && !has_bot_w;
+                    let y = if below { srect.max.y + gap_y } else { srect.min.y - lsz.y - gap_y };
+                    (srect.min.x, y, below)
+                };
+                let lrect = EguiRect::from_min_size(Pos2::new(lx, ly), lsz);
+                cap_pill_drawn = Some((lrect, l_below));
+                let border_c = if app.capacity_sim.highlight_critical_path && load.on_critical_path {
+                    Color32::from_rgb(167, 139, 250)
+                } else {
+                    lat_accent
+                };
+                let cr_box = (5.0 * z).clamp(3.0, 6.0) as u8;
+                painter.rect_filled(lrect, CornerRadius::same(cr_box), lat_bg);
+                painter.rect_stroke(lrect, CornerRadius::same(cr_box), Stroke::new(1.0_f32, border_c), egui::StrokeKind::Inside);
+                let cc = Pos2::new(lrect.min.x + pad_x + icon_w * 0.45, lrect.center().y);
+                let cr = (icon_w * 0.40).clamp(2.2, 4.4);
+                painter.circle_stroke(cc, cr, Stroke::new(1.1_f32, lat_accent));
+                painter.line_segment([cc, Pos2::new(cc.x, cc.y - cr * 0.62)], Stroke::new(1.0_f32, Color32::WHITE));
+                painter.line_segment([cc, Pos2::new(cc.x + cr * 0.55, cc.y + cr * 0.15)], Stroke::new(1.0_f32, Color32::WHITE));
+                painter.galley(Pos2::new(lrect.min.x + pad_x + icon_w + 2.0, lrect.min.y + pad_y), galley, Color32::WHITE);
+            }
         }
     }
 
-    if node.flow_rule.enabled {
+    if node.flow_rule.enabled && (app.bridge.viewport.zoom >= 0.48 || is_selected || is_hovered) {
         let rule = node.flow_rule;
         let cur = app.linked_flow.counters.get(&node.id).copied().unwrap_or(0);
         let dispatch_tag = match rule.dispatch {
@@ -3743,21 +3782,28 @@ pub(super) fn draw_edge(
     }
     }
     // Live TPS / Network Latency pill on edge when capacity or latency simulation is active on this wire
-    // Keep overloaded, redirect & latency pills visible; hide healthy normal TPS pills on short wires or zoomed-out views
+    // Zoom-out LOD: hide edge text pills at far zoom (< 42%) unless selected; compact unit labels below 65%
     if let Some(el) = cap_edge_load {
         let has_tps = el.tps > 0.01;
         let has_lat = el.latency_ms > 0.1;
+        let raw_zoom = app.bridge.viewport.zoom;
         let screen_wire_len: f32 = screen_pts.windows(2).map(|w| w[0].distance(w[1])).sum();
-        let show_edge_pill = el.overloaded
-            || el.is_redirect
-            || has_lat
-            || (has_tps && (is_selected || (app.bridge.viewport.zoom >= 0.52 && screen_wire_len >= 76.0)));
+        let show_edge_pill = if raw_zoom < 0.42 && !is_selected {
+            false
+        } else {
+            el.overloaded
+                || el.is_redirect
+                || has_lat
+                || (has_tps && (is_selected || (raw_zoom >= 0.52 && screen_wire_len >= 76.0)))
+        };
         if show_edge_pill && (has_tps || has_lat) {
         if let Some(mid_w) = rustflow_renderer::sample_polyline_at(&world_pts, 0.5) {
-            let zoom = app.bridge.viewport.zoom.max(0.05);
+            let zoom = raw_zoom.max(0.05);
             let z = zoom.clamp(0.35, 1.8);
-            let eu = el.unit.label();
-            let font_id = FontId::proportional((8.5 * z).round().clamp(6.5, 11.0));
+            let compact_edge = raw_zoom < 0.65 && !is_selected;
+            let eu_sp = if compact_edge { "" } else { " " };
+            let eu_txt = if compact_edge { "" } else { el.unit.label() };
+            let font_id = FontId::proportional((8.6 * z).round().clamp(5.5, 11.0));
             let lat_suffix = if has_lat {
                 format!(" +{}", format_latency_ms(el.latency_ms))
             } else {
@@ -3775,14 +3821,14 @@ pub(super) fn draw_edge(
                 (
                     2u8,
                     format_compact_load(el.tps),
-                    Some(format!("{} {eu}{lat_suffix}", format_compact_load(degraded))),
+                    Some(format!("{}{eu_sp}{eu_txt}{lat_suffix}", format_compact_load(degraded))),
                     Color32::from_rgb(248, 113, 113),
                     Color32::from_rgba_unmultiplied(127, 29, 29, 238),
                 )
             } else if el.is_redirect {
                 (
                     1u8,
-                    format!("{} {eu}{lat_suffix}", format_compact_load(el.tps)),
+                    format!("{}{eu_sp}{eu_txt}{lat_suffix}", format_compact_load(el.tps)),
                     None,
                     Color32::from_rgb(251, 191, 36),
                     Color32::from_rgba_unmultiplied(120, 53, 15, 236),
@@ -3790,7 +3836,7 @@ pub(super) fn draw_edge(
             } else {
                 (
                     0u8,
-                    format!("{} {eu}{lat_suffix}", format_compact_load(el.tps)),
+                    format!("{}{eu_sp}{eu_txt}{lat_suffix}", format_compact_load(el.tps)),
                     None,
                     Color32::from_rgb(56, 189, 248),
                     Color32::from_rgba_unmultiplied(15, 23, 42, 224),
