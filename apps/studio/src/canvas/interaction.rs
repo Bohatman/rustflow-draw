@@ -2888,8 +2888,8 @@ pub(super) fn render_selection_floating_bar(app: &mut BohatDrawApp, ui: &mut egu
         return;
     }
 
-    let bar_w = if has_nodes { 216.0 } else { 228.0 };
-    let bar_h = 28.0;
+    let bar_w = if has_nodes { 232.0 } else { 278.0 };
+    let bar_h = 32.0;
     let px = (sr.center().x - bar_w * 0.5)
         .clamp(canvas_rect.min.x + 8.0, (canvas_rect.max.x - bar_w - 8.0).max(canvas_rect.min.x + 8.0));
     let above_y = sr.min.y - bar_h - 12.0;
@@ -2913,6 +2913,7 @@ pub(super) fn render_selection_floating_bar(app: &mut BohatDrawApp, ui: &mut egu
 
     egui::Area::new(egui::Id::new("selection_quick_toolbar"))
         .order(egui::Order::Foreground)
+        .constrain_to(canvas_rect.shrink(4.0))
         .fixed_pos(Pos2::new(px, py))
         .show(ui.ctx(), |ui| {
             egui::Frame::new()
@@ -3014,6 +3015,7 @@ pub(super) fn render_selection_floating_bar(app: &mut BohatDrawApp, ui: &mut egu
                                 app.delete_selection();
                             }
                         } else if let Some(&eid) = app.bridge.selection.selected_edges.first() {
+                            ui.spacing_mut().item_spacing.x = 3.0;
                             let cur_anim = app.bridge.scene.get_edge(eid).map(|e| match e.animation {
                                 EdgeAnimation::None => 0u8,
                                 EdgeAnimation::MarchingAnts { .. } => 1u8,
@@ -3023,8 +3025,110 @@ pub(super) fn render_selection_floating_bar(app: &mut BohatDrawApp, ui: &mut egu
                                 EdgeAnimation::ErrorPacket { .. } => 5u8,
                                 EdgeAnimation::WarningIssue { .. } => 6u8,
                             }).unwrap_or(0);
-                            for (mode, lbl) in [(0u8, "Static"), (1, "Ants"), (2, "Pulse"), (3, "Packets"), (4, "Beam"), (5, "Error"), (6, "Issue")] {
-                                if ui.selectable_label(cur_anim == mode, lbl).clicked() {
+                            let anim_items: [(u8, &str, Color32); 7] = [
+                                (0, "Static (No Flow)", Color32::from_rgb(71, 85, 105)),
+                                (1, "Marching Ants", Color32::from_rgb(37, 99, 235)),
+                                (2, "Pulse Particles", Color32::from_rgb(14, 165, 233)),
+                                (3, "Data Packets", Color32::from_rgb(16, 185, 129)),
+                                (4, "Neon Beam", Color32::from_rgb(99, 102, 241)),
+                                (5, "Error", Color32::from_rgb(220, 38, 38)),
+                                (6, "Warning / Issue", Color32::from_rgb(217, 119, 6)),
+                            ];
+                            for (mode, tip, accent) in anim_items {
+                                let active = cur_anim == mode;
+                                let (r, resp) = ui.allocate_exact_size(Vec2::new(26.0, 24.0), Sense::click());
+                                let p = ui.painter();
+                                let btn_bg = if active {
+                                    accent
+                                } else if resp.hovered() {
+                                    if is_dark { Color32::from_rgb(50, 58, 76) } else { Color32::from_rgb(239, 246, 255) }
+                                } else if is_dark {
+                                    Color32::from_rgb(42, 48, 62)
+                                } else {
+                                    Color32::from_rgb(248, 250, 252)
+                                };
+                                let btn_border = if active {
+                                    accent
+                                } else if resp.hovered() {
+                                    accent
+                                } else if is_dark {
+                                    Color32::from_rgb(66, 76, 98)
+                                } else {
+                                    Color32::from_rgb(218, 224, 234)
+                                };
+                                p.rect_filled(r, 5.0, btn_bg);
+                                p.rect_stroke(r, 5.0, Stroke::new(1.0_f32, btn_border), egui::StrokeKind::Inside);
+
+                                let fg = if active {
+                                    Color32::WHITE
+                                } else if matches!(mode, 5 | 6) {
+                                    accent
+                                } else if is_dark {
+                                    Color32::from_rgb(226, 232, 240)
+                                } else {
+                                    Color32::from_rgb(30, 41, 59)
+                                };
+                                let c = r.center();
+                                let x0 = r.min.x + 5.0;
+                                let x1 = r.max.x - 5.0;
+                                match mode {
+                                    0 => {
+                                        // Solid line
+                                        p.line_segment([Pos2::new(x0, c.y), Pos2::new(x1, c.y)], Stroke::new(1.8_f32, fg));
+                                    }
+                                    1 => {
+                                        // Dashed ants
+                                        p.line_segment([Pos2::new(x0, c.y), Pos2::new(x0 + 4.0, c.y)], Stroke::new(1.8_f32, fg));
+                                        p.line_segment([Pos2::new(c.x - 2.0, c.y), Pos2::new(c.x + 2.0, c.y)], Stroke::new(1.8_f32, fg));
+                                        p.line_segment([Pos2::new(x1 - 4.0, c.y), Pos2::new(x1, c.y)], Stroke::new(1.8_f32, fg));
+                                    }
+                                    2 => {
+                                        // Pulse particles: thin line + 2 bright dots
+                                        p.line_segment([Pos2::new(x0, c.y), Pos2::new(x1, c.y)], Stroke::new(1.1_f32, fg.gamma_multiply(0.55)));
+                                        let dot_col = if active { Color32::WHITE } else { accent };
+                                        p.circle_filled(Pos2::new(c.x - 3.5, c.y), 2.5, dot_col);
+                                        p.circle_filled(Pos2::new(c.x + 4.0, c.y), 2.5, dot_col);
+                                    }
+                                    3 => {
+                                        // Data packets: thin line + 2 capsules
+                                        p.line_segment([Pos2::new(x0, c.y), Pos2::new(x1, c.y)], Stroke::new(1.0_f32, fg.gamma_multiply(0.45)));
+                                        let cap_col = if active { Color32::WHITE } else { accent };
+                                        p.rect_filled(EguiRect::from_center_size(Pos2::new(c.x - 3.5, c.y), Vec2::new(5.5, 3.6)), 1.5, cap_col);
+                                        p.rect_filled(EguiRect::from_center_size(Pos2::new(c.x + 4.0, c.y), Vec2::new(5.5, 3.6)), 1.5, cap_col);
+                                    }
+                                    4 => {
+                                        // Neon beam: glowing streak
+                                        let bcol = if active { Color32::WHITE } else { accent };
+                                        p.line_segment([Pos2::new(x0, c.y), Pos2::new(x1, c.y)], Stroke::new(4.2_f32, bcol.gamma_multiply(0.35)));
+                                        p.line_segment([Pos2::new(x0 + 1.0, c.y), Pos2::new(x1 - 1.0, c.y)], Stroke::new(1.8_f32, bcol));
+                                        p.circle_filled(Pos2::new(x1 - 1.5, c.y), 2.0, Color32::WHITE);
+                                    }
+                                    5 => {
+                                        // Error circle + X
+                                        p.circle_filled(c, 6.0, if active { Color32::WHITE } else { accent });
+                                        let xc = if active { accent } else { Color32::WHITE };
+                                        p.line_segment([Pos2::new(c.x - 2.6, c.y - 2.6), Pos2::new(c.x + 2.6, c.y + 2.6)], Stroke::new(1.5_f32, xc));
+                                        p.line_segment([Pos2::new(c.x + 2.6, c.y - 2.6), Pos2::new(c.x - 2.6, c.y + 2.6)], Stroke::new(1.5_f32, xc));
+                                    }
+                                    _ => {
+                                        // Warning triangle + !
+                                        let tri_col = if active { Color32::WHITE } else { accent };
+                                        let bang_col = if active { accent } else { Color32::WHITE };
+                                        p.add(egui::Shape::convex_polygon(
+                                            vec![
+                                                Pos2::new(c.x, c.y - 5.8),
+                                                Pos2::new(c.x + 6.2, c.y + 5.0),
+                                                Pos2::new(c.x - 6.2, c.y + 5.0),
+                                            ],
+                                            tri_col,
+                                            Stroke::NONE,
+                                        ));
+                                        p.line_segment([Pos2::new(c.x, c.y - 2.2), Pos2::new(c.x, c.y + 1.4)], Stroke::new(1.4_f32, bang_col));
+                                        p.circle_filled(Pos2::new(c.x, c.y + 3.2), 0.9, bang_col);
+                                    }
+                                }
+
+                                if resp.on_hover_text(tip).clicked() {
                                     app.push_undo();
                                     let eids = app.bridge.selection.selected_edges.clone();
                                     for id in eids {
@@ -3075,16 +3179,47 @@ pub(super) fn render_selection_floating_bar(app: &mut BohatDrawApp, ui: &mut egu
                                 }
                             }
                             ui.separator();
-                            if ui.small_button("Label").on_hover_text("Edit Label").clicked() {
+                            // Compact visual Label icon button ("Aa")
+                            let (lr, lresp) = ui.allocate_exact_size(Vec2::new(26.0, 24.0), Sense::click());
+                            let lp = ui.painter();
+                            let lbg = if lresp.hovered() {
+                                if is_dark { Color32::from_rgb(50, 58, 76) } else { Color32::from_rgb(239, 246, 255) }
+                            } else if is_dark {
+                                Color32::from_rgb(42, 48, 62)
+                            } else {
+                                Color32::from_rgb(248, 250, 252)
+                            };
+                            let lfg = if is_dark { Color32::from_rgb(226, 232, 240) } else { Color32::from_rgb(30, 41, 59) };
+                            lp.rect_filled(lr, 5.0, lbg);
+                            lp.rect_stroke(lr, 5.0, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+                            lp.text(lr.center(), egui::Align2::CENTER_CENTER, "Aa", egui::FontId::proportional(11.0), lfg);
+                            if lresp.on_hover_text("Edit Edge Label").clicked() {
                                 app.start_edge_inline_edit(eid);
                             }
-                            if ui
-                                .small_button(
-                                    egui::RichText::new("Del")
-                                        .color(Color32::from_rgb(220, 38, 38)),
-                                )
-                                .clicked()
-                            {
+                            // Compact visual Trash icon button (Delete)
+                            let (dr, dresp) = ui.allocate_exact_size(Vec2::new(26.0, 24.0), Sense::click());
+                            let dp = ui.painter();
+                            let red = Color32::from_rgb(220, 38, 38);
+                            let dbg = if dresp.hovered() {
+                                red
+                            } else if is_dark {
+                                Color32::from_rgb(58, 30, 36)
+                            } else {
+                                Color32::from_rgb(254, 242, 242)
+                            };
+                            let dfg = if dresp.hovered() { Color32::WHITE } else { red };
+                            dp.rect_filled(dr, 5.0, dbg);
+                            dp.rect_stroke(dr, 5.0, Stroke::new(1.0_f32, red.gamma_multiply(0.55)), egui::StrokeKind::Inside);
+                            let dc = dr.center();
+                            dp.line_segment([Pos2::new(dc.x - 5.0, dc.y - 3.5), Pos2::new(dc.x + 5.0, dc.y - 3.5)], Stroke::new(1.3_f32, dfg));
+                            dp.line_segment([Pos2::new(dc.x - 2.0, dc.y - 5.2), Pos2::new(dc.x + 2.0, dc.y - 5.2)], Stroke::new(1.3_f32, dfg));
+                            dp.rect_stroke(
+                                EguiRect::from_min_max(Pos2::new(dc.x - 3.8, dc.y - 3.0), Pos2::new(dc.x + 3.8, dc.y + 5.2)),
+                                1.0,
+                                Stroke::new(1.2_f32, dfg),
+                                egui::StrokeKind::Inside,
+                            );
+                            if dresp.on_hover_text("Delete Edge (Del)").clicked() {
                                 app.delete_selection();
                             }
                         }
