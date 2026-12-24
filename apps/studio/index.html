@@ -237,12 +237,13 @@
 
       function wakeEframe() {
         try {
-          // eframe's `on_keyup` unconditionally calls `runner.needs_repaint.repaint_asap()`
-          // (whereas `focus` is a no-op when already focused — which broke Cmd+V on macOS!).
-          var ev = new KeyboardEvent('keyup', { key: 'Unidentified', bubbles: true });
-          window.dispatchEvent(ev);
+          // Dispatch multiple benign events so eframe unconditionally schedules a repaint on macOS/Safari/Chrome
           var c = document.getElementById('bohat_canvas');
-          if (c) c.dispatchEvent(new KeyboardEvent('keyup', { key: 'Unidentified', bubbles: true }));
+          if (c) {
+            c.dispatchEvent(new PointerEvent('pointermove', { clientX: -1, clientY: -1, bubbles: true }));
+            c.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', code: 'ShiftLeft', bubbles: true }));
+          }
+          window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', code: 'ShiftLeft', bubbles: true }));
         } catch (_) {}
       }
 
@@ -268,15 +269,35 @@
             wakeEframe();
           }
         } else if (code === 'KeyV' || keyLow === 'v') {
+          // If the last copy came from inside Bohat Draw, trigger paste SYNCHRONOUSLY during keydown
+          // (just like Cmd+C!) so macOS Cmd+V never depends on an async timer or swallowed keyup.
+          if (window.__bohatSelfCopyActive) {
+            if (now - lastPasteMs > 120) {
+              lastPasteMs = now;
+              window.__bohatPendingPaste = '';
+              wakeEframe();
+            }
+            return;
+          }
           if (pasteFallbackTimer) clearTimeout(pasteFallbackTimer);
           pasteFallbackTimer = setTimeout(function() {
             pasteFallbackTimer = null;
             if (Date.now() - lastPasteMs > 80) {
               lastPasteMs = Date.now();
-              window.__bohatPendingPaste = '';
-              wakeEframe();
+              if (navigator.clipboard && navigator.clipboard.readText) {
+                navigator.clipboard.readText().then(function(t) {
+                  window.__bohatPendingPaste = t || '';
+                  wakeEframe();
+                }).catch(function() {
+                  window.__bohatPendingPaste = '';
+                  wakeEframe();
+                });
+              } else {
+                window.__bohatPendingPaste = '';
+                wakeEframe();
+              }
             }
-          }, 50);
+          }, 40);
         }
       }, true);
 
