@@ -992,6 +992,58 @@ pub fn draw_stencil_preview(painter: &Painter, rect: Rect, shape: &ShapeKind) {
             ];
             painter.add(egui::Shape::line(pts, Stroke::new(1.5_f32, Color32::from_rgb(37, 99, 235))));
         }
+        ShapeKind::Timeline => {
+            painter.rect_filled(r, 3.0, Color32::WHITE);
+            painter.rect_stroke(r, 3.0, stroke, egui::StrokeKind::Inside);
+            let ty = r.center().y;
+            let x0 = r.min.x + 4.0;
+            let x1 = r.max.x - 4.0;
+            painter.line_segment([Pos2::new(x0, ty), Pos2::new(x1, ty)], Stroke::new(1.4_f32, Color32::from_rgb(148, 163, 184)));
+            painter.line_segment([Pos2::new(x0, ty), Pos2::new(x0 + (x1 - x0) * 0.62, ty)], Stroke::new(1.8_f32, Color32::from_rgb(16, 185, 129)));
+            for (frac, col) in [(0.05_f32, Color32::from_rgb(16, 185, 129)), (0.38, Color32::from_rgb(16, 185, 129)), (0.68, Color32::from_rgb(59, 130, 246)), (0.95, Color32::from_rgb(148, 163, 184))] {
+                let px = x0 + (x1 - x0) * frac;
+                painter.circle_filled(Pos2::new(px, ty), 2.5, col);
+            }
+        }
+        ShapeKind::GanttChart => {
+            painter.rect_filled(r, 3.0, Color32::WHITE);
+            painter.rect_stroke(r, 3.0, stroke, egui::StrokeKind::Inside);
+            let iw = r.width() - 6.0;
+            for (row, (sx, sw, col)) in [
+                (0.24_f32, (0.04_f32, 0.42_f32, Color32::from_rgb(16, 185, 129))),
+                (0.50, (0.24, 0.48, Color32::from_rgb(59, 130, 246))),
+                (0.76, (0.50, 0.44, Color32::from_rgb(139, 92, 246))),
+            ].into_iter() {
+                let by = r.min.y + r.height() * row;
+                let bar = Rect::from_min_size(
+                    Pos2::new(r.min.x + 3.0 + iw * sx, by - 2.2),
+                    Vec2::new((iw * sw).max(4.0), 4.4),
+                );
+                painter.rect_filled(bar, 2.0, col);
+            }
+        }
+        ShapeKind::ChartGraph => {
+            painter.rect_filled(r, 3.0, Color32::WHITE);
+            painter.rect_stroke(r, 3.0, stroke, egui::StrokeKind::Inside);
+            let base_y = r.max.y - 3.5;
+            let iw = r.width() - 8.0;
+            let ih = r.height() - 8.0;
+            for (i, (hf, col)) in [
+                (0.45_f32, Color32::from_rgb(59, 130, 246)),
+                (0.85, Color32::from_rgb(16, 185, 129)),
+                (0.62, Color32::from_rgb(139, 92, 246)),
+                (0.95, Color32::from_rgb(245, 158, 11)),
+            ].into_iter().enumerate() {
+                let bw = (iw / 4.0) * 0.68;
+                let bx = r.min.x + 4.0 + (i as f32 + 0.16) * (iw / 4.0);
+                let bh = (ih * hf).max(3.0);
+                painter.rect_filled(
+                    Rect::from_min_max(Pos2::new(bx, base_y - bh), Pos2::new(bx + bw, base_y)),
+                    1.2,
+                    col,
+                );
+            }
+        }
         _ => {
             let cr = if matches!(shape, ShapeKind::RoundedRect | ShapeKind::ReactFlowCard) { 4.0 } else { 1.0 };
             painter.rect_filled(r, cr, fill);

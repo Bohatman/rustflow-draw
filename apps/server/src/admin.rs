@@ -933,6 +933,7 @@ struct AdminCatalog {
 const CATALOG_CATEGORIES: &[CatalogItem] = &[
     CatalogItem { id: "Isometric25D", label: "2.5D Isometric Models" },
     CatalogItem { id: "TeamAgileAi", label: "Team, Agile & AI Agents" },
+    CatalogItem { id: "ChartsTimelines", label: "Charts & Timelines" },
     CatalogItem { id: "Aws", label: "AWS Cloud" },
     CatalogItem { id: "Azure", label: "Microsoft Azure" },
     CatalogItem { id: "Microsoft", label: "Microsoft 365 & Products" },

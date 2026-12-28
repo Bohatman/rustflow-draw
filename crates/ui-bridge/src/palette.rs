@@ -12,6 +12,7 @@ pub enum StencilCategory {
     Microsoft,
     InfraDevOps,
     TeamAgileAi,
+    ChartsTimelines,
     Standard,
     Uml,
     Bpmn,
@@ -318,6 +319,14 @@ impl PaletteCatalog {
             icon_item("ai.prompt", "Prompt / Spec", StencilCategory::TeamAgileAi, "AI Agents", SymbolIcon::PromptTemplate, &["ai", "agent", "prompt", "system", "instruction", "context", "template", "llm"]),
             icon_item("ai.guardrail", "Guardrail / Eval", StencilCategory::TeamAgileAi, "AI Agents", SymbolIcon::Guardrail, &["ai", "agent", "guardrail", "safety", "eval", "policy", "judge", "verify"]),
 
+            // Charts & Timelines
+            shape_item("chart.timeline", "Timeline / Roadmap", StencilCategory::ChartsTimelines, ShapeKind::Timeline, 480.0, 190.0, &["timeline", "roadmap", "milestone", "history", "schedule", "plan", "agile", "phase"]),
+            shape_item("chart.gantt", "Gantt Schedule", StencilCategory::ChartsTimelines, ShapeKind::GanttChart, 480.0, 220.0, &["gantt", "timeline", "schedule", "sprint", "roadmap", "bars", "project", "plan"]),
+            shape_item("chart.bar", "Bar Graph", StencilCategory::ChartsTimelines, ShapeKind::ChartGraph, 340.0, 230.0, &["graph", "chart", "bar", "column", "metrics", "analytics", "data", "plot"]),
+            shape_item("chart.line", "Line Graph", StencilCategory::ChartsTimelines, ShapeKind::ChartGraph, 340.0, 230.0, &["graph", "chart", "line", "trend", "timeseries", "metrics", "analytics", "plot"]),
+            shape_item("chart.area", "Area Graph", StencilCategory::ChartsTimelines, ShapeKind::ChartGraph, 340.0, 230.0, &["graph", "chart", "area", "trend", "metrics", "analytics", "data", "plot"]),
+            shape_item("chart.pie", "Pie / Donut Chart", StencilCategory::ChartsTimelines, ShapeKind::ChartGraph, 300.0, 230.0, &["graph", "chart", "pie", "donut", "ring", "share", "breakdown", "analytics"]),
+
             // Standard System Icons
             icon_item("std.user", "User", StencilCategory::Standard, "", SymbolIcon::User, &["user", "person", "client", "actor"]),
             icon_item("std.users", "Users / Team", StencilCategory::Standard, "", SymbolIcon::Users, &["users", "group", "team", "clients"]),
@@ -438,12 +447,18 @@ impl PaletteCatalog {
             stencil.default_width,
             stencil.default_height,
         );
-        let mut node = Node::new_react_flow_card(node_id, stencil.label.clone(), bounds);
-        node.shape = stencil.shape.clone();
+        let mut node = Node::new_shape(node_id, stencil.label.clone(), bounds, stencil.shape.clone());
         node.icon = stencil.icon;
         if matches!(node.shape, ShapeKind::Actor) {
             node.style.stroke = rustflow_core::ColorRgba::new(0.18, 0.24, 0.34, 1.0);
             node.style.stroke_width = 2.2;
+        }
+        match stencil.id.as_str() {
+            "chart.bar" => node.chart_kind = rustflow_core::ChartKind::Bar,
+            "chart.line" => node.chart_kind = rustflow_core::ChartKind::Line,
+            "chart.area" => node.chart_kind = rustflow_core::ChartKind::Area,
+            "chart.pie" => node.chart_kind = rustflow_core::ChartKind::Donut,
+            _ => {}
         }
         Some(node)
     }

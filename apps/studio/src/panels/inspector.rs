@@ -2316,6 +2316,119 @@ fn render_text_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                     changed = true;
                 }
             }
+            if matches!(node.shape, ShapeKind::Timeline | ShapeKind::GanttChart) {
+                let is_gantt = matches!(node.shape, ShapeKind::GanttChart);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(if is_gantt { "Gantt Tasks" } else { "Timeline Milestones" }).strong());
+                    if ui.small_button("+ Add").clicked() {
+                        let idx = node.timeline_items.len() + 1;
+                        node.timeline_items.push(rustflow_core::TimelineItem {
+                            date: format!("P{idx}"),
+                            title: format!("Milestone {idx}"),
+                            detail: String::new(),
+                            progress: 0.0,
+                            start: ((idx - 1) as f32 * 0.18).min(0.75),
+                            span: 0.25,
+                            color: None,
+                        });
+                        changed = true;
+                    }
+                });
+                let mut remove_idx = None;
+                for (idx, item) in node.timeline_items.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        if !is_gantt {
+                            if ui.add(egui::TextEdit::singleline(&mut item.date).desired_width(42.0).hint_text("Date")).changed() {
+                                changed = true;
+                            }
+                        }
+                        if ui.add(egui::TextEdit::singleline(&mut item.title).desired_width(if is_gantt { 96.0 } else { 88.0 }).hint_text("Title")).changed() {
+                            changed = true;
+                        }
+                        let mut pct = (item.progress * 100.0).round();
+                        if ui.add(egui::DragValue::new(&mut pct).range(0.0..=100.0).suffix("%").speed(2.0)).changed() {
+                            item.progress = (pct / 100.0).clamp(0.0, 1.0);
+                            changed = true;
+                        }
+                        if ui.small_button("x").on_hover_text("Remove").clicked() {
+                            remove_idx = Some(idx);
+                        }
+                    });
+                    if is_gantt {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Start").size(10.0).weak());
+                            let mut st_pct = (item.start * 100.0).round();
+                            if ui.add(egui::DragValue::new(&mut st_pct).range(0.0..=95.0).suffix("%").speed(2.0)).changed() {
+                                item.start = (st_pct / 100.0).clamp(0.0, 0.95);
+                                changed = true;
+                            }
+                            ui.label(RichText::new("Len").size(10.0).weak());
+                            let mut sp_pct = (item.span * 100.0).round();
+                            if ui.add(egui::DragValue::new(&mut sp_pct).range(5.0..=100.0).suffix("%").speed(2.0)).changed() {
+                                item.span = (sp_pct / 100.0).clamp(0.05, 1.0);
+                                changed = true;
+                            }
+                        });
+                    }
+                }
+                if let Some(i) = remove_idx {
+                    if i < node.timeline_items.len() {
+                        node.timeline_items.remove(i);
+                        changed = true;
+                    }
+                }
+            }
+            if matches!(node.shape, ShapeKind::ChartGraph) {
+                ui.separator();
+                ui.label(RichText::new("Graph / Chart").strong());
+                ui.horizontal_wrapped(|ui| {
+                    for (ck, lbl) in [
+                        (rustflow_core::ChartKind::Bar, "Bar"),
+                        (rustflow_core::ChartKind::Line, "Line"),
+                        (rustflow_core::ChartKind::Area, "Area"),
+                        (rustflow_core::ChartKind::Pie, "Pie"),
+                        (rustflow_core::ChartKind::Donut, "Donut"),
+                    ] {
+                        if ui.selectable_label(node.chart_kind == ck, lbl).clicked() {
+                            node.chart_kind = ck;
+                            changed = true;
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Data Series").size(11.0).strong());
+                    if ui.small_button("+ Point").clicked() {
+                        let idx = node.chart_points.len() + 1;
+                        node.chart_points.push(rustflow_core::ChartDataPoint {
+                            label: format!("P{idx}"),
+                            value: 50.0,
+                            color: None,
+                        });
+                        changed = true;
+                    }
+                });
+                let mut remove_idx = None;
+                for (idx, pt) in node.chart_points.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        if ui.add(egui::TextEdit::singleline(&mut pt.label).desired_width(84.0).hint_text("Label")).changed() {
+                            changed = true;
+                        }
+                        if ui.add(egui::DragValue::new(&mut pt.value).speed(1.0)).changed() {
+                            changed = true;
+                        }
+                        if ui.small_button("x").on_hover_text("Remove").clicked() {
+                            remove_idx = Some(idx);
+                        }
+                    });
+                }
+                if let Some(i) = remove_idx {
+                    if i < node.chart_points.len() {
+                        node.chart_points.remove(i);
+                        changed = true;
+                    }
+                }
+            }
             if matches!(node.shape, ShapeKind::FolderTree) {
                 ui.separator();
                 ui.horizontal(|ui| {

@@ -91,6 +91,44 @@ pub struct FolderTreeItem {
     pub expanded: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ChartKind {
+    #[default]
+    Bar,
+    Line,
+    Area,
+    Pie,
+    Donut,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChartDataPoint {
+    pub label: String,
+    pub value: f32,
+    #[serde(default)]
+    pub color: Option<ColorRgba>,
+}
+
+fn default_timeline_span() -> f32 {
+    0.25
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TimelineItem {
+    pub date: String,
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub progress: f32,
+    #[serde(default)]
+    pub start: f32,
+    #[serde(default = "default_timeline_span")]
+    pub span: f32,
+    #[serde(default)]
+    pub color: Option<ColorRgba>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LayerRow {
     pub node_id: NodeId,
@@ -583,6 +621,10 @@ pub enum ShapeKind {
     IsoDisk,
     IsoLaptop,
     IsoCloud,
+    // Charts & Timelines
+    Timeline,
+    GanttChart,
+    ChartGraph,
     CustomSvg { view_box: Rect, path_data: String },
 }
 
@@ -990,6 +1032,12 @@ pub struct Node {
     #[serde(default)]
     pub tree_items: Vec<FolderTreeItem>,
     #[serde(default)]
+    pub chart_kind: ChartKind,
+    #[serde(default)]
+    pub chart_points: Vec<ChartDataPoint>,
+    #[serde(default)]
+    pub timeline_items: Vec<TimelineItem>,
+    #[serde(default)]
     pub image_data: Option<Vec<u8>>,
     #[serde(default)]
     pub sketch_strokes: Vec<SketchStroke>,
@@ -1027,6 +1075,9 @@ impl Node {
             port_density: PortDensity::Auto,
             collapsed: false,
             tree_items: Vec::new(),
+            chart_kind: ChartKind::Bar,
+            chart_points: Vec::new(),
+            timeline_items: Vec::new(),
             image_data: None,
             sketch_strokes: Vec::new(),
             sketch_ref_size: [0.0, 0.0],
@@ -1077,10 +1128,47 @@ impl Node {
             node.style.stroke = ColorRgba::new(0.76, 0.81, 0.88, 1.0);
             node.style.stroke_width = 1.5;
             node.style.corner_radius = 10.0;
+        } else if matches!(shape, ShapeKind::Timeline) {
+            node.timeline_items = Self::default_timeline_items();
+            node.style.corner_radius = 10.0;
+        } else if matches!(shape, ShapeKind::GanttChart) {
+            node.timeline_items = Self::default_gantt_items();
+            node.style.corner_radius = 10.0;
+        } else if matches!(shape, ShapeKind::ChartGraph) {
+            node.chart_points = Self::default_chart_points();
+            node.style.corner_radius = 10.0;
         }
         node.shape = shape;
         node.rebuild_ports();
         node
+    }
+
+    pub fn default_timeline_items() -> Vec<TimelineItem> {
+        vec![
+            TimelineItem { date: "Q1".into(), title: "Kickoff".into(), detail: "Spec & Scope".into(), progress: 1.0, start: 0.0, span: 0.25, color: None },
+            TimelineItem { date: "Q2".into(), title: "Beta".into(), detail: "Core Build".into(), progress: 1.0, start: 0.25, span: 0.25, color: None },
+            TimelineItem { date: "Q3".into(), title: "Launch".into(), detail: "GA Release".into(), progress: 0.65, start: 0.50, span: 0.25, color: None },
+            TimelineItem { date: "Q4".into(), title: "Scale".into(), detail: "Global Rollout".into(), progress: 0.0, start: 0.75, span: 0.25, color: None },
+        ]
+    }
+
+    pub fn default_gantt_items() -> Vec<TimelineItem> {
+        vec![
+            TimelineItem { date: "W1-W2".into(), title: "Discovery".into(), detail: String::new(), progress: 1.0, start: 0.0, span: 0.28, color: None },
+            TimelineItem { date: "W2-W4".into(), title: "Architecture".into(), detail: String::new(), progress: 0.85, start: 0.18, span: 0.34, color: None },
+            TimelineItem { date: "W4-W7".into(), title: "Core Build".into(), detail: String::new(), progress: 0.45, start: 0.42, span: 0.40, color: None },
+            TimelineItem { date: "W7-W8".into(), title: "QA & Launch".into(), detail: String::new(), progress: 0.0, start: 0.74, span: 0.26, color: None },
+        ]
+    }
+
+    pub fn default_chart_points() -> Vec<ChartDataPoint> {
+        vec![
+            ChartDataPoint { label: "Q1".into(), value: 42.0, color: None },
+            ChartDataPoint { label: "Q2".into(), value: 68.0, color: None },
+            ChartDataPoint { label: "Q3".into(), value: 54.0, color: None },
+            ChartDataPoint { label: "Q4".into(), value: 89.0, color: None },
+            ChartDataPoint { label: "Q5".into(), value: 76.0, color: None },
+        ]
     }
 
     pub fn rebuild_ports(&mut self) {

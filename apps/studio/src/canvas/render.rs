@@ -506,6 +506,9 @@ pub(super) fn draw_node(
                 | ShapeKind::Collapsible
                 | ShapeKind::ImageNode
                 | ShapeKind::SketchPad
+                | ShapeKind::Timeline
+                | ShapeKind::GanttChart
+                | ShapeKind::ChartGraph
         );
     if !skip_shadows && is_box_shadow_shape {
         let shadow_rect = srect.translate(Vec2::new(3.0, 4.0));
@@ -1708,6 +1711,378 @@ pub(super) fn draw_node(
                 }
             }
         }
+        ShapeKind::Timeline => {
+            extrude_rrect_25d(painter, srect, corner);
+            painter.rect_filled(srect, CornerRadius::same(corner as u8), fill);
+            draw_rect_border(painter, srect, corner, stroke, node.style.border_style, dash_offset);
+            let zoom = app.bridge.viewport.zoom;
+            let pad = (14.0 * zoom).clamp(4.0, 28.0);
+            let hdr_h = (28.0 * zoom).clamp(10.0, 48.0);
+            let title_sz = (13.0 * zoom).clamp(5.0, 26.0);
+            if title_sz >= 5.5 && !node.title.is_empty() {
+                painter.text(
+                    Pos2::new(srect.min.x + pad, srect.min.y + hdr_h * 0.56),
+                    Align2::LEFT_CENTER,
+                    &node.title,
+                    FontId::proportional(title_sz),
+                    to_color32(node.text_style.color),
+                );
+            }
+            let items = &node.timeline_items;
+            let n = items.len();
+            if n > 0 {
+                let track_y = srect.min.y + hdr_h + (srect.height() - hdr_h) * 0.44;
+                let x0 = srect.min.x + pad * 2.2;
+                let x1 = (srect.max.x - pad * 2.2).max(x0 + 8.0);
+                painter.line_segment(
+                    [Pos2::new(x0, track_y), Pos2::new(x1, track_y)],
+                    Stroke::new((3.0 * zoom).clamp(1.2, 6.0), Color32::from_rgb(203, 213, 225)),
+                );
+                let mut done_frac = 0.0_f32;
+                for (i, item) in items.iter().enumerate() {
+                    let pos_f = if n == 1 { 0.5 } else { i as f32 / (n - 1) as f32 };
+                    if item.progress > 0.01 {
+                        done_frac = done_frac.max(pos_f);
+                    }
+                }
+                if done_frac > 0.0 {
+                    painter.line_segment(
+                        [Pos2::new(x0, track_y), Pos2::new(x0 + (x1 - x0) * done_frac, track_y)],
+                        Stroke::new((3.4 * zoom).clamp(1.5, 7.0), Color32::from_rgb(16, 185, 129)),
+                    );
+                }
+                let node_r = (8.0 * zoom).clamp(3.0, 14.0);
+                let date_sz = (10.5 * zoom).clamp(5.0, 18.0);
+                let lbl_sz = (11.5 * zoom).clamp(5.0, 20.0);
+                let det_sz = (9.5 * zoom).clamp(5.0, 16.0);
+                let palette_cols = [
+                    Color32::from_rgb(16, 185, 129),
+                    Color32::from_rgb(59, 130, 246),
+                    Color32::from_rgb(139, 92, 246),
+                    Color32::from_rgb(245, 158, 11),
+                    Color32::from_rgb(236, 72, 153),
+                ];
+                for (i, item) in items.iter().enumerate() {
+                    let frac = if n == 1 { 0.5 } else { i as f32 / (n - 1) as f32 };
+                    let px = x0 + (x1 - x0) * frac;
+                    let dot_col = if let Some(c) = item.color {
+                        to_color32(c)
+                    } else if item.progress >= 0.99 {
+                        Color32::from_rgb(16, 185, 129)
+                    } else if item.progress > 0.01 {
+                        Color32::from_rgb(59, 130, 246)
+                    } else {
+                        palette_cols[i % palette_cols.len()].gamma_multiply(0.55)
+                    };
+                    if item.progress > 0.01 && item.progress < 0.99 {
+                        painter.circle_stroke(
+                            Pos2::new(px, track_y),
+                            node_r * 1.45,
+                            Stroke::new((1.6 * zoom).clamp(1.0, 3.0), Color32::from_rgba_unmultiplied(59, 130, 246, 110)),
+                        );
+                    }
+                    painter.circle_filled(Pos2::new(px, track_y), node_r, dot_col);
+                    painter.circle_stroke(Pos2::new(px, track_y), node_r, Stroke::new((1.8 * zoom).clamp(0.8, 3.0), Color32::WHITE));
+                    if date_sz >= 5.5 && !item.date.is_empty() {
+                        painter.text(
+                            Pos2::new(px, track_y - node_r - (8.0 * zoom).clamp(3.0, 14.0)),
+                            Align2::CENTER_BOTTOM,
+                            &item.date,
+                            FontId::proportional(date_sz),
+                            Color32::from_rgb(100, 116, 139),
+                        );
+                    }
+                    if lbl_sz >= 5.5 && !item.title.is_empty() {
+                        painter.text(
+                            Pos2::new(px, track_y + node_r + (7.0 * zoom).clamp(3.0, 14.0)),
+                            Align2::CENTER_TOP,
+                            &item.title,
+                            FontId::proportional(lbl_sz),
+                            to_color32(node.text_style.color),
+                        );
+                    }
+                    if det_sz >= 6.0 && !item.detail.is_empty() {
+                        painter.text(
+                            Pos2::new(px, track_y + node_r + lbl_sz + (10.0 * zoom).clamp(4.0, 18.0)),
+                            Align2::CENTER_TOP,
+                            &item.detail,
+                            FontId::proportional(det_sz),
+                            Color32::from_rgb(100, 116, 139),
+                        );
+                    }
+                }
+            }
+        }
+        ShapeKind::GanttChart => {
+            extrude_rrect_25d(painter, srect, corner);
+            painter.rect_filled(srect, CornerRadius::same(corner as u8), fill);
+            draw_rect_border(painter, srect, corner, stroke, node.style.border_style, dash_offset);
+            let zoom = app.bridge.viewport.zoom;
+            let pad = (12.0 * zoom).clamp(4.0, 24.0);
+            let hdr_h = (28.0 * zoom).clamp(10.0, 48.0);
+            let title_sz = (13.0 * zoom).clamp(5.0, 26.0);
+            if title_sz >= 5.5 && !node.title.is_empty() {
+                painter.text(
+                    Pos2::new(srect.min.x + pad, srect.min.y + hdr_h * 0.56),
+                    Align2::LEFT_CENTER,
+                    &node.title,
+                    FontId::proportional(title_sz),
+                    to_color32(node.text_style.color),
+                );
+            }
+            let label_w = (srect.width() * 0.28).clamp(36.0 * zoom, 150.0 * zoom);
+            let grid_x0 = srect.min.x + pad + label_w;
+            let grid_x1 = (srect.max.x - pad).max(grid_x0 + 12.0);
+            let grid_y0 = srect.min.y + hdr_h + (4.0 * zoom);
+            let grid_y1 = (srect.max.y - pad).max(grid_y0 + 12.0);
+            for c in 0..=4usize {
+                let gx = grid_x0 + (grid_x1 - grid_x0) * (c as f32 / 4.0);
+                painter.line_segment(
+                    [Pos2::new(gx, grid_y0), Pos2::new(gx, grid_y1)],
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(148, 163, 184, 70)),
+                );
+            }
+            let items = &node.timeline_items;
+            let n = items.len();
+            if n > 0 {
+                let row_h = (grid_y1 - grid_y0) / n as f32;
+                let bar_h = (row_h * 0.56).clamp(6.0, 28.0 * zoom);
+                let lbl_sz = (11.0 * zoom).clamp(5.0, 18.0);
+                let pct_sz = (9.5 * zoom).clamp(5.0, 15.0);
+                let palette_cols = [
+                    Color32::from_rgb(16, 185, 129),
+                    Color32::from_rgb(59, 130, 246),
+                    Color32::from_rgb(139, 92, 246),
+                    Color32::from_rgb(245, 158, 11),
+                    Color32::from_rgb(236, 72, 153),
+                ];
+                for (i, item) in items.iter().enumerate() {
+                    let cy = grid_y0 + row_h * (i as f32 + 0.5);
+                    if lbl_sz >= 5.5 {
+                        painter.text(
+                            Pos2::new(srect.min.x + pad, cy),
+                            Align2::LEFT_CENTER,
+                            &item.title,
+                            FontId::proportional(lbl_sz),
+                            to_color32(node.text_style.color),
+                        );
+                    }
+                    let s0 = item.start.clamp(0.0, 0.95);
+                    let sp = item.span.clamp(0.05, 1.0 - s0);
+                    let bx0 = grid_x0 + (grid_x1 - grid_x0) * s0;
+                    let bx1 = grid_x0 + (grid_x1 - grid_x0) * (s0 + sp);
+                    let bar_r = EguiRect::from_min_max(
+                        Pos2::new(bx0, cy - bar_h * 0.5),
+                        Pos2::new(bx1.max(bx0 + 6.0), cy + bar_h * 0.5),
+                    );
+                    let base_c = item.color.map(to_color32).unwrap_or(palette_cols[i % palette_cols.len()]);
+                    let track_c = Color32::from_rgba_unmultiplied(base_c.r(), base_c.g(), base_c.b(), 65);
+                    let br_rad = CornerRadius::same((bar_h * 0.35).clamp(2.0, 8.0) as u8);
+                    painter.rect_filled(bar_r, br_rad, track_c);
+                    let prog = item.progress.clamp(0.0, 1.0);
+                    if prog > 0.01 {
+                        let fill_r = EguiRect::from_min_max(
+                            bar_r.min,
+                            Pos2::new(bar_r.min.x + bar_r.width() * prog, bar_r.max.y),
+                        );
+                        painter.rect_filled(fill_r, br_rad, base_c);
+                    }
+                    painter.rect_stroke(bar_r, br_rad, Stroke::new(1.0_f32, base_c), egui::StrokeKind::Inside);
+                    if pct_sz >= 6.0 && bar_r.width() > 26.0 * zoom {
+                        let pct_txt = format!("{}%", (prog * 100.0).round() as i32);
+                        painter.text(
+                            bar_r.center(),
+                            Align2::CENTER_CENTER,
+                            pct_txt,
+                            FontId::proportional(pct_sz),
+                            if prog >= 0.45 { Color32::WHITE } else { to_color32(node.text_style.color) },
+                        );
+                    }
+                }
+            }
+        }
+        ShapeKind::ChartGraph => {
+            extrude_rrect_25d(painter, srect, corner);
+            painter.rect_filled(srect, CornerRadius::same(corner as u8), fill);
+            draw_rect_border(painter, srect, corner, stroke, node.style.border_style, dash_offset);
+            let zoom = app.bridge.viewport.zoom;
+            let pad = (12.0 * zoom).clamp(4.0, 24.0);
+            let hdr_h = (28.0 * zoom).clamp(10.0, 48.0);
+            let title_sz = (13.0 * zoom).clamp(5.0, 26.0);
+            if title_sz >= 5.5 && !node.title.is_empty() {
+                painter.text(
+                    Pos2::new(srect.min.x + pad, srect.min.y + hdr_h * 0.56),
+                    Align2::LEFT_CENTER,
+                    &node.title,
+                    FontId::proportional(title_sz),
+                    to_color32(node.text_style.color),
+                );
+            }
+            let pts = &node.chart_points;
+            let palette_cols = [
+                Color32::from_rgb(59, 130, 246),
+                Color32::from_rgb(16, 185, 129),
+                Color32::from_rgb(139, 92, 246),
+                Color32::from_rgb(245, 158, 11),
+                Color32::from_rgb(236, 72, 153),
+                Color32::from_rgb(14, 165, 233),
+            ];
+            let plot = EguiRect::from_min_max(
+                Pos2::new(srect.min.x + pad * 1.4, srect.min.y + hdr_h + (6.0 * zoom)),
+                Pos2::new(srect.max.x - pad, srect.max.y - pad * 2.0),
+            );
+            if !pts.is_empty() && plot.width() > 16.0 && plot.height() > 16.0 {
+                let lbl_sz = (10.0 * zoom).clamp(5.0, 16.0);
+                let val_sz = (9.5 * zoom).clamp(5.0, 15.0);
+                let max_v = pts.iter().map(|p| p.value.abs()).fold(1.0_f32, f32::max);
+                match node.chart_kind {
+                    rustflow_core::ChartKind::Pie | rustflow_core::ChartKind::Donut => {
+                        let total: f32 = pts.iter().map(|p| p.value.max(0.0)).sum::<f32>().max(0.001);
+                        let pie_area_w = plot.width() * 0.60;
+                        let rad = (pie_area_w.min(plot.height()) * 0.46).max(8.0);
+                        let pc = Pos2::new(plot.min.x + pie_area_w * 0.5, plot.center().y + (4.0 * zoom));
+                        let mut ang = -std::f32::consts::FRAC_PI_2;
+                        for (i, p) in pts.iter().enumerate() {
+                            let frac = p.value.max(0.0) / total;
+                            let sweep = frac * std::f32::consts::TAU;
+                            if sweep > 0.005 {
+                                let segs = ((sweep * 14.0).ceil() as usize).clamp(3, 36);
+                                let mut poly = Vec::with_capacity(segs + 2);
+                                poly.push(pc);
+                                for s in 0..=segs {
+                                    let a = ang + sweep * (s as f32 / segs as f32);
+                                    poly.push(Pos2::new(pc.x + rad * a.cos(), pc.y + rad * a.sin()));
+                                }
+                                let col = p.color.map(to_color32).unwrap_or(palette_cols[i % palette_cols.len()]);
+                                painter.add(egui::Shape::convex_polygon(poly, col, Stroke::new(1.0_f32, fill)));
+                            }
+                            ang += sweep;
+                        }
+                        if matches!(node.chart_kind, rustflow_core::ChartKind::Donut) {
+                            painter.circle_filled(pc, rad * 0.54, fill);
+                        }
+                        let lx = plot.min.x + pie_area_w + (6.0 * zoom);
+                        let row_step = (plot.height() / pts.len().max(1) as f32).min(20.0 * zoom);
+                        let mut ly = plot.center().y - (row_step * pts.len() as f32) * 0.5 + row_step * 0.5;
+                        for (i, p) in pts.iter().enumerate() {
+                            let col = p.color.map(to_color32).unwrap_or(palette_cols[i % palette_cols.len()]);
+                            painter.circle_filled(Pos2::new(lx + (4.0 * zoom), ly), (3.6 * zoom).clamp(2.0, 6.0), col);
+                            if lbl_sz >= 5.5 {
+                                let pct = ((p.value.max(0.0) / total) * 100.0).round() as i32;
+                                painter.text(
+                                    Pos2::new(lx + (11.0 * zoom), ly),
+                                    Align2::LEFT_CENTER,
+                                    format!("{} {}%", p.label, pct),
+                                    FontId::proportional(lbl_sz),
+                                    to_color32(node.text_style.color),
+                                );
+                            }
+                            ly += row_step;
+                        }
+                    }
+                    rustflow_core::ChartKind::Bar => {
+                        for g in 0..=3 {
+                            let gy = plot.min.y + plot.height() * (g as f32 / 3.0);
+                            painter.line_segment(
+                                [Pos2::new(plot.min.x, gy), Pos2::new(plot.max.x, gy)],
+                                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(148, 163, 184, 75)),
+                            );
+                        }
+                        let slot = plot.width() / pts.len() as f32;
+                        let bw = (slot * 0.58).max(4.0);
+                        for (i, p) in pts.iter().enumerate() {
+                            let cx = plot.min.x + slot * (i as f32 + 0.5);
+                            let bh = ((p.value.max(0.0) / max_v) * plot.height()).max(2.0);
+                            let col = p.color.map(to_color32).unwrap_or(palette_cols[i % palette_cols.len()]);
+                            let bar_r = EguiRect::from_min_max(
+                                Pos2::new(cx - bw * 0.5, plot.max.y - bh),
+                                Pos2::new(cx + bw * 0.5, plot.max.y),
+                            );
+                            painter.rect_filled(bar_r, CornerRadius::same((3.0 * zoom).clamp(1.0, 6.0) as u8), col);
+                            if val_sz >= 6.0 {
+                                painter.text(
+                                    Pos2::new(cx, bar_r.min.y - (3.0 * zoom)),
+                                    Align2::CENTER_BOTTOM,
+                                    format!("{:.0}", p.value),
+                                    FontId::proportional(val_sz),
+                                    Color32::from_rgb(100, 116, 139),
+                                );
+                            }
+                            if lbl_sz >= 5.5 {
+                                painter.text(
+                                    Pos2::new(cx, plot.max.y + (5.0 * zoom)),
+                                    Align2::CENTER_TOP,
+                                    &p.label,
+                                    FontId::proportional(lbl_sz),
+                                    to_color32(node.text_style.color),
+                                );
+                            }
+                        }
+                    }
+                    rustflow_core::ChartKind::Line | rustflow_core::ChartKind::Area => {
+                        for g in 0..=3 {
+                            let gy = plot.min.y + plot.height() * (g as f32 / 3.0);
+                            painter.line_segment(
+                                [Pos2::new(plot.min.x, gy), Pos2::new(plot.max.x, gy)],
+                                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(148, 163, 184, 75)),
+                            );
+                        }
+                        let line_col = palette_cols[0];
+                        let n = pts.len();
+                        let coords: Vec<Pos2> = pts
+                            .iter()
+                            .enumerate()
+                            .map(|(i, p)| {
+                                let fx = if n == 1 { 0.5 } else { i as f32 / (n - 1) as f32 };
+                                let px = plot.min.x + plot.width() * (0.06 + fx * 0.88);
+                                let py = plot.max.y - (p.value.max(0.0) / max_v) * plot.height();
+                                Pos2::new(px, py)
+                            })
+                            .collect();
+                        if matches!(node.chart_kind, rustflow_core::ChartKind::Area) && coords.len() >= 2 {
+                            let area_col = Color32::from_rgba_unmultiplied(line_col.r(), line_col.g(), line_col.b(), 48);
+                            for w in coords.windows(2) {
+                                painter.add(egui::Shape::convex_polygon(
+                                    vec![w[0], w[1], Pos2::new(w[1].x, plot.max.y), Pos2::new(w[0].x, plot.max.y)],
+                                    area_col,
+                                    Stroke::NONE,
+                                ));
+                            }
+                        }
+                        if coords.len() >= 2 {
+                            painter.add(egui::Shape::line(
+                                coords.clone(),
+                                Stroke::new((2.4 * zoom).clamp(1.2, 5.0), line_col),
+                            ));
+                        }
+                        let mr = (4.2 * zoom).clamp(2.0, 7.0);
+                        for (&pt, p) in coords.iter().zip(pts.iter()) {
+                            let c = p.color.map(to_color32).unwrap_or(line_col);
+                            painter.circle_filled(pt, mr, c);
+                            painter.circle_filled(pt, mr * 0.45, Color32::WHITE);
+                            if val_sz >= 6.0 {
+                                painter.text(
+                                    Pos2::new(pt.x, pt.y - mr - (3.0 * zoom)),
+                                    Align2::CENTER_BOTTOM,
+                                    format!("{:.0}", p.value),
+                                    FontId::proportional(val_sz),
+                                    Color32::from_rgb(100, 116, 139),
+                                );
+                            }
+                            if lbl_sz >= 5.5 {
+                                painter.text(
+                                    Pos2::new(pt.x, plot.max.y + (5.0 * zoom)),
+                                    Align2::CENTER_TOP,
+                                    &p.label,
+                                    FontId::proportional(lbl_sz),
+                                    to_color32(node.text_style.color),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
         _ => {
             extrude_rrect_25d(painter, srect, corner);
             painter.rect_filled(srect, CornerRadius::same(corner as u8), fill);
@@ -1725,6 +2100,9 @@ pub(super) fn draw_node(
             | ShapeKind::Collapsible
             | ShapeKind::ImageNode
             | ShapeKind::SketchPad
+            | ShapeKind::Timeline
+            | ShapeKind::GanttChart
+            | ShapeKind::ChartGraph
     ) {
         let zoom = app.bridge.viewport.zoom;
         let raw_font = node.text_style.font_size * zoom;

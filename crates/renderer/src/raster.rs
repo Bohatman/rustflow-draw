@@ -1018,6 +1018,9 @@ impl HeadlessFramebuffer {
                     | ShapeKind::Collapsible
                     | ShapeKind::ImageNode
                     | ShapeKind::SketchPad
+                    | ShapeKind::Timeline
+                    | ShapeKind::GanttChart
+                    | ShapeKind::ChartGraph
             );
             if is_box {
                 let shadow_poly = rounded_rect_polygon(tl.x + 3.0, tl.y + 4.0, w, h, corner_r);
@@ -1395,6 +1398,144 @@ impl HeadlessFramebuffer {
                         }
                     }
                 }
+                ShapeKind::Timeline => {
+                    let pad = (14.0 * vp.zoom).clamp(6.0, 28.0);
+                    let hdr_h = (28.0 * vp.zoom).clamp(14.0, 48.0);
+                    let title_px = (13.0 * vp.zoom).clamp(10.0, 26.0);
+                    if !node.title.is_empty() {
+                        self.draw_text_aa(tl.x + pad, tl.y + hdr_h * 0.56, &node.title, title_px, text_col, false);
+                    }
+                    let items = &node.timeline_items;
+                    let n = items.len();
+                    if n > 0 {
+                        let track_y = tl.y + hdr_h + (h - hdr_h) * 0.44;
+                        let x0 = tl.x + pad * 2.2;
+                        let x1 = (br.x - pad * 2.2).max(x0 + 8.0);
+                        self.draw_thick_line_aa(Point::new(x0, track_y), Point::new(x1, track_y), [203, 213, 225, 255], (3.0 * vp.zoom).round().max(2.0) as i32);
+                        let nr = (8.0 * vp.zoom).round().clamp(4.0, 14.0) as i32;
+                        for (i, item) in items.iter().enumerate() {
+                            let frac = if n == 1 { 0.5 } else { i as f32 / (n - 1) as f32 };
+                            let px = x0 + (x1 - x0) * frac;
+                            let col = if item.progress >= 0.99 { [16, 185, 129, 255] } else if item.progress > 0.01 { [59, 130, 246, 255] } else { [148, 163, 184, 255] };
+                            self.fill_circle_aa(px.round() as i32, track_y.round() as i32, nr, col);
+                            if !item.date.is_empty() {
+                                self.draw_text_aa(px, track_y - nr as f32 - 12.0 * vp.zoom, &item.date, (10.5 * vp.zoom).clamp(8.0, 18.0), [100, 116, 139, 255], true);
+                            }
+                            if !item.title.is_empty() {
+                                self.draw_text_aa(px, track_y + nr as f32 + 12.0 * vp.zoom, &item.title, (11.5 * vp.zoom).clamp(9.0, 20.0), text_col, true);
+                            }
+                        }
+                    }
+                }
+                ShapeKind::GanttChart => {
+                    let pad = (12.0 * vp.zoom).clamp(6.0, 24.0);
+                    let hdr_h = (28.0 * vp.zoom).clamp(14.0, 48.0);
+                    if !node.title.is_empty() {
+                        self.draw_text_aa(tl.x + pad, tl.y + hdr_h * 0.56, &node.title, (13.0 * vp.zoom).clamp(10.0, 26.0), text_col, false);
+                    }
+                    let label_w = (w * 0.28).clamp(40.0 * vp.zoom, 150.0 * vp.zoom);
+                    let gx0 = tl.x + pad + label_w;
+                    let gx1 = (br.x - pad).max(gx0 + 12.0);
+                    let gy0 = tl.y + hdr_h + 4.0 * vp.zoom;
+                    let gy1 = (br.y - pad).max(gy0 + 12.0);
+                    let items = &node.timeline_items;
+                    let n = items.len();
+                    if n > 0 {
+                        let row_h = (gy1 - gy0) / n as f32;
+                        let bar_h = (row_h * 0.56).clamp(6.0, 28.0 * vp.zoom);
+                        let pcols: [[u8; 4]; 5] = [[16, 185, 129, 255], [59, 130, 246, 255], [139, 92, 246, 255], [245, 158, 11, 255], [236, 72, 153, 255]];
+                        for (i, item) in items.iter().enumerate() {
+                            let rcy = gy0 + row_h * (i as f32 + 0.5);
+                            self.draw_text_aa(tl.x + pad, rcy, &item.title, (11.0 * vp.zoom).clamp(8.0, 18.0), text_col, false);
+                            let s0 = item.start.clamp(0.0, 0.95);
+                            let sp = item.span.clamp(0.05, 1.0 - s0);
+                            let bx0 = gx0 + (gx1 - gx0) * s0;
+                            let bw_px = ((gx1 - gx0) * sp).max(6.0);
+                            let bc = pcols[i % pcols.len()];
+                            let bar_poly = rounded_rect_polygon(bx0, rcy - bar_h * 0.5, bw_px, bar_h, 4.0);
+                            self.fill_polygon(&bar_poly, [bc[0], bc[1], bc[2], 70]);
+                            let prog = item.progress.clamp(0.0, 1.0);
+                            if prog > 0.01 {
+                                let fill_poly = rounded_rect_polygon(bx0, rcy - bar_h * 0.5, bw_px * prog, bar_h, 4.0);
+                                self.fill_polygon(&fill_poly, bc);
+                            }
+                        }
+                    }
+                }
+                ShapeKind::ChartGraph => {
+                    let pad = (12.0 * vp.zoom).clamp(6.0, 24.0);
+                    let hdr_h = (28.0 * vp.zoom).clamp(14.0, 48.0);
+                    if !node.title.is_empty() {
+                        self.draw_text_aa(tl.x + pad, tl.y + hdr_h * 0.56, &node.title, (13.0 * vp.zoom).clamp(10.0, 26.0), text_col, false);
+                    }
+                    let pts = &node.chart_points;
+                    let pcols: [[u8; 4]; 6] = [[59, 130, 246, 255], [16, 185, 129, 255], [139, 92, 246, 255], [245, 158, 11, 255], [236, 72, 153, 255], [14, 165, 233, 255]];
+                    let px0 = tl.x + pad * 1.4;
+                    let px1 = br.x - pad;
+                    let py0 = tl.y + hdr_h + 6.0 * vp.zoom;
+                    let py1 = br.y - pad * 2.0;
+                    let pw = px1 - px0;
+                    let ph = py1 - py0;
+                    if !pts.is_empty() && pw > 16.0 && ph > 16.0 {
+                        let max_v = pts.iter().map(|p| p.value.abs()).fold(1.0_f32, f32::max);
+                        match node.chart_kind {
+                            rustflow_core::ChartKind::Pie | rustflow_core::ChartKind::Donut => {
+                                let total: f32 = pts.iter().map(|p| p.value.max(0.0)).sum::<f32>().max(0.001);
+                                let rad = ((pw * 0.60).min(ph) * 0.46).max(8.0);
+                                let pcx = px0 + pw * 0.30;
+                                let pcy = py0 + ph * 0.5;
+                                let mut ang = -std::f32::consts::FRAC_PI_2;
+                                for (i, p) in pts.iter().enumerate() {
+                                    let sweep = (p.value.max(0.0) / total) * std::f32::consts::TAU;
+                                    if sweep > 0.01 {
+                                        let segs = ((sweep * 14.0).ceil() as usize).clamp(3, 32);
+                                        let mut poly = Vec::with_capacity(segs + 2);
+                                        poly.push(Point::new(pcx, pcy));
+                                        for s in 0..=segs {
+                                            let a = ang + sweep * (s as f32 / segs as f32);
+                                            poly.push(Point::new(pcx + rad * a.cos(), pcy + rad * a.sin()));
+                                        }
+                                        self.fill_polygon(&poly, pcols[i % pcols.len()]);
+                                    }
+                                    ang += sweep;
+                                }
+                                if matches!(node.chart_kind, rustflow_core::ChartKind::Donut) {
+                                    self.fill_circle_aa(pcx.round() as i32, pcy.round() as i32, (rad * 0.54).round() as i32, fill);
+                                }
+                            }
+                            rustflow_core::ChartKind::Bar => {
+                                let slot = pw / pts.len() as f32;
+                                let bw_px = (slot * 0.58).max(4.0);
+                                for (i, p) in pts.iter().enumerate() {
+                                    let bcx = px0 + slot * (i as f32 + 0.5);
+                                    let bh = ((p.value.max(0.0) / max_v) * ph).max(2.0);
+                                    let rpoly = rounded_rect_polygon(bcx - bw_px * 0.5, py1 - bh, bw_px, bh, 3.0);
+                                    self.fill_polygon(&rpoly, pcols[i % pcols.len()]);
+                                    self.draw_text_aa(bcx, py1 + 10.0 * vp.zoom, &p.label, (10.0 * vp.zoom).clamp(8.0, 16.0), text_col, true);
+                                }
+                            }
+                            rustflow_core::ChartKind::Line | rustflow_core::ChartKind::Area => {
+                                let n = pts.len();
+                                let coords: Vec<Point> = pts.iter().enumerate().map(|(i, p)| {
+                                    let fx = if n == 1 { 0.5 } else { i as f32 / (n - 1) as f32 };
+                                    Point::new(px0 + pw * (0.06 + fx * 0.88), py1 - (p.value.max(0.0) / max_v) * ph)
+                                }).collect();
+                                if matches!(node.chart_kind, rustflow_core::ChartKind::Area) && coords.len() >= 2 {
+                                    for w2 in coords.windows(2) {
+                                        self.fill_polygon(&[w2[0], w2[1], Point::new(w2[1].x, py1), Point::new(w2[0].x, py1)], [59, 130, 246, 48]);
+                                    }
+                                }
+                                if coords.len() >= 2 {
+                                    self.draw_polyline_aa(&coords, pcols[0], 2);
+                                }
+                                for (pt, p) in coords.iter().zip(pts.iter()) {
+                                    self.fill_circle_aa(pt.x.round() as i32, pt.y.round() as i32, 4, pcols[0]);
+                                    self.draw_text_aa(pt.x, py1 + 10.0 * vp.zoom, &p.label, (10.0 * vp.zoom).clamp(8.0, 16.0), text_col, true);
+                                }
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -1406,6 +1547,9 @@ impl HeadlessFramebuffer {
                 | ShapeKind::Collapsible
                 | ShapeKind::ImageNode
                 | ShapeKind::SketchPad
+                | ShapeKind::Timeline
+                | ShapeKind::GanttChart
+                | ShapeKind::ChartGraph
         ) {
             let font_px = (node.text_style.font_size * vp.zoom).clamp(10.0, 96.0);
             let max_text_w = (w - (14.0 * vp.zoom).clamp(8.0, 28.0)).max(24.0);

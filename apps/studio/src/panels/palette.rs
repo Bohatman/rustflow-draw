@@ -31,6 +31,7 @@ pub fn category_key(cat: StencilCategory) -> &'static str {
         StencilCategory::Gcp => "Gcp",
         StencilCategory::InfraDevOps => "InfraDevOps",
         StencilCategory::TeamAgileAi => "TeamAgileAi",
+        StencilCategory::ChartsTimelines => "ChartsTimelines",
         StencilCategory::Standard => "Standard",
         StencilCategory::Flowchart => "Flowchart",
         StencilCategory::Network => "Network",
@@ -70,6 +71,7 @@ fn category_bit(cat: StencilCategory) -> u16 {
         StencilCategory::Wireframes => 1 << 11,
         StencilCategory::CloudArchitecture => 1 << 12,
         StencilCategory::TeamAgileAi => 1 << 13,
+        StencilCategory::ChartsTimelines => 1 << 14,
     }
 }
 
@@ -126,9 +128,10 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                     let query = app.palette_search.trim().to_lowercase();
                     app.palette_selected_cats
                         .retain(|c| !is_category_disabled(&app.admin_config, *c));
-                    let all_cats_raw: [(StencilCategory, &str, &str, Option<Color32>); 13] = [
+                    let all_cats_raw: [(StencilCategory, &str, &str, Option<Color32>); 14] = [
                         (StencilCategory::Isometric25D, "2.5D Isometric Models", "2.5D", Some(Color32::from_rgb(99, 102, 241))),
                         (StencilCategory::TeamAgileAi, "Team, Agile & AI Agents", "AI/Team", Some(Color32::from_rgb(124, 58, 237))),
+                        (StencilCategory::ChartsTimelines, "Charts & Timelines", "Charts", Some(Color32::from_rgb(5, 150, 105))),
                         (StencilCategory::Aws, "AWS Cloud", "AWS", Some(Color32::from_rgb(237, 113, 0))),
                         (StencilCategory::Azure, "Microsoft Azure", "Azure", Some(Color32::from_rgb(0, 120, 212))),
                         (StencilCategory::Microsoft, "Microsoft 365 & Products", "M365", Some(Color32::from_rgb(98, 100, 167))),
@@ -839,9 +842,10 @@ pub fn render_palette_panel(app: &mut BohatDrawApp, ctx: &egui::Context) {
                             }
                         }
 
-                        let sections: [(StencilCategory, &'static str, Option<Color32>); 13] = [
+                        let sections: [(StencilCategory, &'static str, Option<Color32>); 14] = [
                             (StencilCategory::Isometric25D, "2.5D Isometric Models", Some(Color32::from_rgb(99, 102, 241))),
                             (StencilCategory::TeamAgileAi, "Team, Agile & AI Agents", Some(Color32::from_rgb(124, 58, 237))),
+                            (StencilCategory::ChartsTimelines, "Charts & Timelines", Some(Color32::from_rgb(5, 150, 105))),
                             (StencilCategory::Aws, "AWS Cloud", Some(Color32::from_rgb(237, 113, 0))),
                             (StencilCategory::Azure, "Microsoft Azure", Some(Color32::from_rgb(0, 120, 212))),
                             (StencilCategory::Microsoft, "Microsoft 365 & Products", Some(Color32::from_rgb(98, 100, 167))),
