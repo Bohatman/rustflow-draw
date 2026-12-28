@@ -1552,14 +1552,34 @@ pub fn symbol_icon_accent(icon: SymbolIcon) -> Color32 {
 }
 
 pub fn draw_symbol_icon(painter: &Painter, rect: Rect, icon: SymbolIcon) {
+    draw_symbol_icon_styled(painter, rect, icon, None, None, 1.0);
+}
+
+pub fn draw_symbol_icon_styled(
+    painter: &Painter,
+    rect: Rect,
+    icon: SymbolIcon,
+    custom_fill: Option<Color32>,
+    custom_border: Option<Stroke>,
+    opacity: f32,
+) {
     use rustflow_core::SymbolShape;
     let side = rect.width().min(rect.height()).max(14.0);
     let badge = Rect::from_center_size(rect.center(), Vec2::splat(side));
-    let accent = symbol_icon_accent(icon);
-    let border = Stroke::new(
-        (side * 0.015).clamp(1.0, 2.5),
-        Color32::from_rgba_unmultiplied(0, 0, 0, 65),
-    );
+    let op = opacity.clamp(0.08, 1.0);
+    let accent = match custom_fill {
+        Some(c) => c,
+        None => {
+            let ac = symbol_icon_accent(icon);
+            Color32::from_rgba_unmultiplied(ac.r(), ac.g(), ac.b(), (ac.a() as f32 * op).round() as u8)
+        }
+    };
+    let border = custom_border.unwrap_or_else(|| {
+        Stroke::new(
+            (side * 0.015).clamp(1.0, 2.5),
+            Color32::from_rgba_unmultiplied(0, 0, 0, (65.0 * op).round() as u8),
+        )
+    });
     let c = badge.center();
     let r = side * 0.5;
 

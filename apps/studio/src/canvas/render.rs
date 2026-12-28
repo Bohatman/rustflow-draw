@@ -1,6 +1,6 @@
 #![allow(unused_imports)]
 use crate::app::{BohatDrawApp, CanvasBgStyle, ResizeHandle};
-use crate::theme::{canvas_bg_color, draw_symbol_icon, symbol_icon_accent, to_color32};
+use crate::theme::{canvas_bg_color, draw_symbol_icon_styled, symbol_icon_accent, to_color32};
 use egui::{Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect as EguiRect, Sense, Stroke, Vec2};
 use rustflow_collab_protocol::ClientMsg;
 use rustflow_core::{
@@ -1540,10 +1540,29 @@ pub(super) fn draw_node(
                 Pos2::new(srect.center().x, icon_center_y),
                 Vec2::splat(icon_sz),
             );
-            if icon_sz >= 10.0 {
-                draw_symbol_icon(painter, icon_rect, icon);
+            let is_default_fill =
+                node.style.fill.r > 0.96 && node.style.fill.g > 0.96 && node.style.fill.b > 0.96;
+            let is_default_stroke = (node.style.stroke.r - 0.82).abs() < 0.03
+                && (node.style.stroke.g - 0.85).abs() < 0.03
+                && (node.style.stroke.b - 0.90).abs() < 0.03
+                && (node.style.stroke_width - 1.5).abs() < 0.1
+                && matches!(node.style.border_style, BorderStyle::Solid);
+            let custom_fill = if is_default_fill { None } else { Some(fill) };
+            let custom_border = if matches!(node.style.border_style, BorderStyle::None) {
+                Some(Stroke::NONE)
+            } else if is_default_stroke {
+                None
             } else {
-                painter.rect_filled(icon_rect.shrink(1.0), 2.0, crate::theme::symbol_icon_accent(icon));
+                Some(stroke)
+            };
+            if icon_sz >= 10.0 {
+                draw_symbol_icon_styled(painter, icon_rect, icon, custom_fill, custom_border, opacity);
+            } else {
+                let lod_col = custom_fill.unwrap_or_else(|| {
+                    let ac = crate::theme::symbol_icon_accent(icon);
+                    Color32::from_rgba_unmultiplied(ac.r(), ac.g(), ac.b(), (ac.a() as f32 * opacity).round() as u8)
+                });
+                painter.rect_filled(icon_rect.shrink(1.0), 2.0, lod_col);
             }
             let title_y = title_pos.y;
             if !editing_title_inline && draw_text {

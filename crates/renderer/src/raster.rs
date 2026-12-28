@@ -1416,7 +1416,19 @@ impl HeadlessFramebuffer {
                     .max(16.0);
                 let iy = tl.y + (4.0 * vp.zoom).clamp(2.0, 16.0);
                 let ix = cx - icon_sz * 0.5;
-                let badge_col = raster_icon_accent(icon);
+                let is_default_fill =
+                    node.style.fill.r > 0.96 && node.style.fill.g > 0.96 && node.style.fill.b > 0.96;
+                let badge_col = if is_default_fill {
+                    let ac = raster_icon_accent(icon);
+                    [ac[0], ac[1], ac[2], (ac[3] as f32 * node.style.opacity.clamp(0.08, 1.0)).round() as u8]
+                } else {
+                    [
+                        (node.style.fill.r * 255.0).round() as u8,
+                        (node.style.fill.g * 255.0).round() as u8,
+                        (node.style.fill.b * 255.0).round() as u8,
+                        (node.style.fill.a * node.style.opacity.clamp(0.08, 1.0) * 255.0).round() as u8,
+                    ]
+                };
                 let icx = ix + icon_sz * 0.5;
                 let icy = iy + icon_sz * 0.5;
                 let badge_poly = match icon.canonical_shape() {
@@ -1481,7 +1493,26 @@ impl HeadlessFramebuffer {
                 if let Some(&first) = badge_border.first() {
                     badge_border.push(first);
                 }
-                self.draw_polyline_aa(&badge_border, [0, 0, 0, 55], 1);
+                let is_default_stroke = (node.style.stroke.r - 0.82).abs() < 0.03
+                    && (node.style.stroke.g - 0.85).abs() < 0.03
+                    && (node.style.stroke.b - 0.90).abs() < 0.03
+                    && (node.style.stroke_width - 1.5).abs() < 0.1;
+                if !matches!(node.style.border_style, rustflow_core::BorderStyle::None) {
+                    let (bcol, bwid) = if is_default_stroke {
+                        ([0, 0, 0, (55.0 * node.style.opacity.clamp(0.08, 1.0)).round() as u8], 1)
+                    } else {
+                        (
+                            [
+                                (node.style.stroke.r * 255.0).round() as u8,
+                                (node.style.stroke.g * 255.0).round() as u8,
+                                (node.style.stroke.b * 255.0).round() as u8,
+                                (node.style.stroke.a * node.style.opacity.clamp(0.08, 1.0) * 255.0).round() as u8,
+                            ],
+                            (node.style.stroke_width * vp.zoom).round().max(1.0) as i32,
+                        )
+                    };
+                    self.draw_polyline_aa(&badge_border, bcol, bwid);
+                }
                 self.draw_symbol_icon_glyph(ix, iy, icon_sz, icon);
                 let title_lines = self.wrap_text_lines(&node.title, font_px, max_text_w.max(icon_sz * 1.4), 2);
                 let line_step = font_px * 1.2;

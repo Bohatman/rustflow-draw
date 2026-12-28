@@ -1494,14 +1494,21 @@ fn draw_node_3d(
     // - Symbol-icon nodes use their brand accent color
     // - 2.5D Isometric models use their signature 2.5D palette when fill is default white
     let is_default_white = node.style.fill.r > 0.94 && node.style.fill.g > 0.94 && node.style.fill.b > 0.94;
+    let is_default_stroke = (node.style.stroke.r - 0.82).abs() < 0.03
+        && (node.style.stroke.g - 0.85).abs() < 0.03
+        && (node.style.stroke.b - 0.90).abs() < 0.03;
     let base_fill = if let Some(icon) = node.icon {
-        let ac = symbol_icon_accent(icon);
-        ColorRgba::new(
-            ac.r() as f32 / 255.0,
-            ac.g() as f32 / 255.0,
-            ac.b() as f32 / 255.0,
-            1.0,
-        )
+        if is_default_white {
+            let ac = symbol_icon_accent(icon);
+            ColorRgba::new(
+                ac.r() as f32 / 255.0,
+                ac.g() as f32 / 255.0,
+                ac.b() as f32 / 255.0,
+                1.0,
+            )
+        } else {
+            node.style.fill
+        }
     } else if node.shape.is_isometric_25d() && is_default_white {
         let (r, g, b) = match node.shape {
             ShapeKind::IsoServer => (71.0, 85.0, 105.0),
@@ -1520,13 +1527,21 @@ fn draw_node_3d(
         node.style.fill
     };
     let stroke_col = if let Some(icon) = node.icon {
-        let ac = symbol_icon_accent(icon);
-        Color32::from_rgba_unmultiplied(
-            (ac.r() as f32 * 0.62) as u8,
-            (ac.g() as f32 * 0.62) as u8,
-            (ac.b() as f32 * 0.62) as u8,
-            220,
-        )
+        if is_default_stroke {
+            let ac = if is_default_white {
+                symbol_icon_accent(icon)
+            } else {
+                to_color32(node.style.fill)
+            };
+            Color32::from_rgba_unmultiplied(
+                (ac.r() as f32 * 0.62) as u8,
+                (ac.g() as f32 * 0.62) as u8,
+                (ac.b() as f32 * 0.62) as u8,
+                (220.0 * node.style.opacity.clamp(0.08, 1.0)) as u8,
+            )
+        } else {
+            color_with_opacity(node.style.stroke, node.style.opacity)
+        }
     } else if node.shape.is_isometric_25d() && is_default_white {
         Color32::from_rgba_unmultiplied(
             (base_fill.r * 255.0 * 0.55) as u8,
