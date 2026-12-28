@@ -1552,7 +1552,7 @@ pub fn symbol_icon_accent(icon: SymbolIcon) -> Color32 {
 }
 
 pub fn draw_symbol_icon(painter: &Painter, rect: Rect, icon: SymbolIcon) {
-    draw_symbol_icon_styled(painter, rect, icon, None, None, 1.0);
+    draw_symbol_icon_styled(painter, rect, icon, None, None, 1.0, 0.0);
 }
 
 pub fn draw_symbol_icon_styled(
@@ -1562,6 +1562,7 @@ pub fn draw_symbol_icon_styled(
     custom_fill: Option<Color32>,
     custom_border: Option<Stroke>,
     opacity: f32,
+    depth_25d: f32,
 ) {
     use rustflow_core::SymbolShape;
     let side = rect.width().min(rect.height()).max(14.0);
@@ -1582,9 +1583,33 @@ pub fn draw_symbol_icon_styled(
     });
     let c = badge.center();
     let r = side * 0.5;
+    let shade = |col: Color32, f: f32| -> Color32 {
+        Color32::from_rgba_unmultiplied(
+            (col.r() as f32 * f).clamp(0.0, 255.0).round() as u8,
+            (col.g() as f32 * f).clamp(0.0, 255.0).round() as u8,
+            (col.b() as f32 * f).clamp(0.0, 255.0).round() as u8,
+            col.a(),
+        )
+    };
+    let ext_steps: usize = if depth_25d > 0.5 {
+        ((depth_25d * 0.45).round() as usize).clamp(3, 12)
+    } else {
+        0
+    };
+    let dx_total = depth_25d * 0.65;
+    let dy_total = depth_25d * 0.52;
 
     match icon.canonical_shape() {
         SymbolShape::Cylinder | SymbolShape::Circle => {
+            for s in (1..=ext_steps).rev() {
+                let t = s as f32 / ext_steps as f32;
+                let off = Vec2::new(dx_total * t, dy_total * t);
+                let col = shade(accent, 0.84 - 0.16 * t);
+                painter.circle_filled(c + off, r, col);
+                if s == ext_steps {
+                    painter.circle_stroke(c + off, r, border);
+                }
+            }
             painter.circle_filled(c, r, accent);
             painter.circle_stroke(c, r, border);
             if matches!(icon.canonical_shape(), SymbolShape::Cylinder) {
@@ -1610,6 +1635,13 @@ pub fn draw_symbol_icon_styled(
                 Pos2::new(c.x, y1),
                 Pos2::new(x0 + inset * 0.5, y0 + side * 0.68),
             ];
+            for s in (1..=ext_steps).rev() {
+                let t = s as f32 / ext_steps as f32;
+                let off = Vec2::new(dx_total * t, dy_total * t);
+                let shifted: Vec<Pos2> = pts.iter().map(|&p| p + off).collect();
+                let st = if s == ext_steps { border } else { Stroke::NONE };
+                painter.add(egui::Shape::convex_polygon(shifted, shade(accent, 0.84 - 0.16 * t), st));
+            }
             painter.add(egui::Shape::convex_polygon(pts, accent, border));
         }
         SymbolShape::Hexagon => {
@@ -1626,6 +1658,13 @@ pub fn draw_symbol_icon_styled(
                 Pos2::new(x0 + inset, y1),
                 Pos2::new(x0, c.y),
             ];
+            for s in (1..=ext_steps).rev() {
+                let t = s as f32 / ext_steps as f32;
+                let off = Vec2::new(dx_total * t, dy_total * t);
+                let shifted: Vec<Pos2> = pts.iter().map(|&p| p + off).collect();
+                let st = if s == ext_steps { border } else { Stroke::NONE };
+                painter.add(egui::Shape::convex_polygon(shifted, shade(accent, 0.84 - 0.16 * t), st));
+            }
             painter.add(egui::Shape::convex_polygon(pts, accent, border));
         }
         SymbolShape::Diamond => {
@@ -1635,25 +1674,48 @@ pub fn draw_symbol_icon_styled(
                 Pos2::new(c.x, badge.max.y),
                 Pos2::new(badge.min.x, c.y),
             ];
+            for s in (1..=ext_steps).rev() {
+                let t = s as f32 / ext_steps as f32;
+                let off = Vec2::new(dx_total * t, dy_total * t);
+                let shifted: Vec<Pos2> = pts.iter().map(|&p| p + off).collect();
+                let st = if s == ext_steps { border } else { Stroke::NONE };
+                painter.add(egui::Shape::convex_polygon(shifted, shade(accent, 0.84 - 0.16 * t), st));
+            }
             painter.add(egui::Shape::convex_polygon(pts, accent, border));
         }
         SymbolShape::Cloud => {
             // Soft puffy cloud badge matching 3D sculpted cloud
-            let base = Rect::from_center_size(
-                Pos2::new(c.x, c.y + side * 0.12),
-                Vec2::new(side * 0.96, side * 0.56),
-            );
-            painter.rect_filled(base, side * 0.28, accent);
-            for (ox, oy, rf) in [
-                (-side * 0.20, -side * 0.02, 0.26_f32),
-                (side * 0.20, 0.0, 0.24_f32),
-                (0.0, -side * 0.12, 0.30_f32),
-            ] {
-                painter.circle_filled(Pos2::new(c.x + ox, c.y + oy), side * rf, accent);
+            let draw_cloud_layer = |off: Vec2, col: Color32| {
+                let base = Rect::from_center_size(
+                    Pos2::new(c.x + off.x, c.y + side * 0.12 + off.y),
+                    Vec2::new(side * 0.96, side * 0.56),
+                );
+                painter.rect_filled(base, side * 0.28, col);
+                for (ox, oy, rf) in [
+                    (-side * 0.20, -side * 0.02, 0.26_f32),
+                    (side * 0.20, 0.0, 0.24_f32),
+                    (0.0, -side * 0.12, 0.30_f32),
+                ] {
+                    painter.circle_filled(Pos2::new(c.x + ox + off.x, c.y + oy + off.y), side * rf, col);
+                }
+            };
+            for s in (1..=ext_steps).rev() {
+                let t = s as f32 / ext_steps as f32;
+                draw_cloud_layer(Vec2::new(dx_total * t, dy_total * t), shade(accent, 0.84 - 0.16 * t));
             }
+            draw_cloud_layer(Vec2::ZERO, accent);
         }
         SymbolShape::ServerSquare | SymbolShape::RoundedSquare => {
             let cr = (side * 0.22).clamp(3.0, 36.0);
+            for s in (1..=ext_steps).rev() {
+                let t = s as f32 / ext_steps as f32;
+                let off = Vec2::new(dx_total * t, dy_total * t);
+                let rr = badge.translate(off);
+                painter.rect_filled(rr, cr, shade(accent, 0.84 - 0.16 * t));
+                if s == ext_steps {
+                    painter.rect_stroke(rr, cr, border, egui::StrokeKind::Inside);
+                }
+            }
             painter.rect_filled(badge, cr, accent);
             painter.rect_stroke(badge, cr, border, egui::StrokeKind::Inside);
         }

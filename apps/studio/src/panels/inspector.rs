@@ -2443,7 +2443,7 @@ fn render_text_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
             }
             if ui
                 .add(egui::Slider::new(&mut node.style.depth_25d, 0.0..=28.0).text("2.5D Depth"))
-                .on_hover_text("Extrude any card/box into 2.5D depth (0 = flat)")
+                .on_hover_text("Extrude any shape or icon symbol into 2.5D depth (0 = flat)")
                 .changed()
             {
                 changed = true;

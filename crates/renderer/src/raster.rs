@@ -1488,6 +1488,27 @@ impl HeadlessFramebuffer {
                         (icon_sz * 0.22).clamp(3.0, 48.0),
                     ),
                 };
+                if node.style.depth_25d > 0.5 {
+                    let d = (node.style.depth_25d * vp.zoom).clamp(2.0, 48.0);
+                    let steps = ((d * 0.45).round() as usize).clamp(3, 10);
+                    let dx = d * 0.65;
+                    let dy = d * 0.52;
+                    for s in (1..=steps).rev() {
+                        let t = s as f32 / steps as f32;
+                        let f = 0.84 - 0.16 * t;
+                        let scol = [
+                            (badge_col[0] as f32 * f).clamp(0.0, 255.0).round() as u8,
+                            (badge_col[1] as f32 * f).clamp(0.0, 255.0).round() as u8,
+                            (badge_col[2] as f32 * f).clamp(0.0, 255.0).round() as u8,
+                            badge_col[3],
+                        ];
+                        let shifted: Vec<Point> = badge_poly
+                            .iter()
+                            .map(|p| Point::new(p.x + dx * t, p.y + dy * t))
+                            .collect();
+                        self.fill_polygon(&shifted, scol);
+                    }
+                }
                 self.fill_polygon(&badge_poly, badge_col);
                 let mut badge_border = badge_poly;
                 if let Some(&first) = badge_border.first() {

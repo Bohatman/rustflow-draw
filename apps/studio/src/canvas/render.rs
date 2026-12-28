@@ -550,6 +550,56 @@ pub(super) fn draw_node(
         }
     }
 
+    let depth_25d_px = if node.style.depth_25d > 0.5 {
+        (node.style.depth_25d * app.bridge.viewport.zoom).clamp(2.0, 48.0)
+    } else {
+        0.0
+    };
+    let shade_25d = |c: Color32, f: f32| -> Color32 {
+        Color32::from_rgba_unmultiplied(
+            (c.r() as f32 * f).clamp(0.0, 255.0).round() as u8,
+            (c.g() as f32 * f).clamp(0.0, 255.0).round() as u8,
+            (c.b() as f32 * f).clamp(0.0, 255.0).round() as u8,
+            c.a(),
+        )
+    };
+    let extrude_poly_25d = |painter: &Painter, pts: &[Pos2]| {
+        if depth_25d_px <= 0.5 || pts.len() < 3 {
+            return;
+        }
+        let steps = ((depth_25d_px * 0.45).round() as usize).clamp(3, 12);
+        let dx = depth_25d_px * 0.72;
+        let dy = depth_25d_px * 0.56;
+        for s in (1..=steps).rev() {
+            let t = s as f32 / steps as f32;
+            let off = Vec2::new(dx * t, dy * t);
+            let shifted: Vec<Pos2> = pts.iter().map(|&p| p + off).collect();
+            let st = if s == steps && !matches!(node.style.border_style, BorderStyle::None) {
+                stroke
+            } else {
+                Stroke::NONE
+            };
+            painter.add(egui::Shape::convex_polygon(shifted, shade_25d(fill, 0.85 - 0.15 * t), st));
+        }
+    };
+    let extrude_rrect_25d = |painter: &Painter, r: EguiRect, cr: f32| {
+        if depth_25d_px <= 0.5 {
+            return;
+        }
+        let steps = ((depth_25d_px * 0.45).round() as usize).clamp(3, 12);
+        let dx = depth_25d_px * 0.72;
+        let dy = depth_25d_px * 0.56;
+        let corner_rad = CornerRadius::same(cr.clamp(0.0, 24.0) as u8);
+        for s in (1..=steps).rev() {
+            let t = s as f32 / steps as f32;
+            let rr = r.translate(Vec2::new(dx * t, dy * t));
+            painter.rect_filled(rr, corner_rad, shade_25d(fill, 0.85 - 0.15 * t));
+            if s == steps && !matches!(node.style.border_style, BorderStyle::None) {
+                painter.rect_stroke(rr, corner_rad, stroke, egui::StrokeKind::Inside);
+            }
+        }
+    };
+
     if !node.custom_layers.is_empty() {
         if let Some(tex) = app.image_textures.get(&node.id) {
             painter.image(
@@ -606,6 +656,7 @@ pub(super) fn draw_node(
                 Pos2::new(c.x, srect.max.y),
                 Pos2::new(srect.min.x, c.y),
             ];
+            extrude_poly_25d(painter, &pts);
             painter.add(egui::Shape::convex_polygon(pts.clone(), fill, Stroke::NONE));
             let mut closed = pts;
             closed.push(closed[0]);
@@ -630,6 +681,7 @@ pub(super) fn draw_node(
                 let a = (i as f32 / segs as f32) * std::f32::consts::TAU;
                 pts.push(Pos2::new(c.x + a.cos() * rx, c.y + a.sin() * ry));
             }
+            extrude_poly_25d(painter, &pts[..segs]);
             painter.add(egui::Shape::convex_polygon(pts[..segs].to_vec(), fill, Stroke::NONE));
             draw_stroked_polyline(painter, &pts, stroke, node.style.border_style, dash_offset);
             if matches!(node.shape, ShapeKind::TimerEvent) {
@@ -670,6 +722,24 @@ pub(super) fn draw_node(
             let c = srect.center();
             let r1 = srect.height() * 0.34;
             let r2 = srect.height() * 0.28;
+            if depth_25d_px > 0.5 {
+                let steps = ((depth_25d_px * 0.45).round() as usize).clamp(3, 10);
+                let dx = depth_25d_px * 0.72;
+                let dy = depth_25d_px * 0.56;
+                for s in (1..=steps).rev() {
+                    let t = s as f32 / steps as f32;
+                    let off = Vec2::new(dx * t, dy * t);
+                    let col = shade_25d(fill, 0.85 - 0.15 * t);
+                    painter.circle_filled(Pos2::new(c.x - srect.width() * 0.22, c.y + 4.0) + off, r2, col);
+                    painter.circle_filled(Pos2::new(c.x + srect.width() * 0.22, c.y + 4.0) + off, r2, col);
+                    painter.circle_filled(Pos2::new(c.x, c.y - 4.0) + off, r1, col);
+                    painter.rect_filled(
+                        EguiRect::from_center_size(Pos2::new(c.x, c.y + 4.0) + off, Vec2::new(srect.width() * 0.56, r1 * 1.1)),
+                        4.0,
+                        col,
+                    );
+                }
+            }
             painter.circle_filled(Pos2::new(c.x - srect.width() * 0.22, c.y + 4.0), r2, fill);
             painter.circle_filled(Pos2::new(c.x + srect.width() * 0.22, c.y + 4.0), r2, fill);
             painter.circle_filled(Pos2::new(c.x, c.y - 4.0), r1, fill);
@@ -837,6 +907,7 @@ pub(super) fn draw_node(
                 Pos2::new(srect.min.x + srect.width() * 0.12, srect.max.y - srect.height() * 0.24),
                 Pos2::new(srect.min.x, srect.min.y + srect.height() * 0.18),
             ];
+            extrude_poly_25d(painter, &pts);
             painter.add(egui::Shape::convex_polygon(pts.clone(), fill, Stroke::NONE));
             let mut closed = pts;
             closed.push(closed[0]);
@@ -857,6 +928,7 @@ pub(super) fn draw_node(
                 srect.right_bottom(),
                 srect.left_bottom(),
             ];
+            extrude_poly_25d(painter, &pts);
             painter.add(egui::Shape::convex_polygon(pts.clone(), fill, Stroke::NONE));
             let mut closed = pts;
             closed.push(closed[0]);
@@ -873,6 +945,7 @@ pub(super) fn draw_node(
                 pts.push(Pos2::new(cx + a.cos() * r, cy + a.sin() * r));
             }
             pts.push(srect.left_bottom());
+            extrude_poly_25d(painter, &pts);
             painter.add(egui::Shape::convex_polygon(pts.clone(), fill, Stroke::NONE));
             let mut closed = pts;
             closed.push(closed[0]);
@@ -887,6 +960,7 @@ pub(super) fn draw_node(
                 Pos2::new(srect.center().x, srect.max.y),
                 Pos2::new(srect.min.x, srect.max.y - tip),
             ];
+            extrude_poly_25d(painter, &pts);
             painter.add(egui::Shape::convex_polygon(pts.clone(), fill, Stroke::NONE));
             let mut closed = pts;
             closed.push(closed[0]);
@@ -898,6 +972,7 @@ pub(super) fn draw_node(
                 srect.right_bottom(),
                 srect.left_bottom(),
             ];
+            extrude_poly_25d(painter, &pts);
             painter.add(egui::Shape::convex_polygon(pts.clone(), fill, Stroke::NONE));
             let mut closed = pts;
             closed.push(closed[0]);
@@ -954,6 +1029,7 @@ pub(super) fn draw_node(
                 Pos2::new(srect.min.x + inset, srect.max.y),
                 Pos2::new(srect.min.x, cy),
             ];
+            extrude_poly_25d(painter, &pts);
             painter.add(egui::Shape::convex_polygon(pts.clone(), fill, Stroke::NONE));
             let mut closed = pts;
             closed.push(closed[0]);
@@ -967,6 +1043,7 @@ pub(super) fn draw_node(
                 Pos2::new(srect.max.x - skew, srect.max.y),
                 Pos2::new(srect.min.x, srect.max.y),
             ];
+            extrude_poly_25d(painter, &pts);
             painter.add(egui::Shape::convex_polygon(pts.clone(), fill, Stroke::NONE));
             let mut closed = pts;
             closed.push(closed[0]);
@@ -1465,33 +1542,7 @@ pub(super) fn draw_node(
             }
         }
         _ => {
-            if node.style.depth_25d > 0.5 {
-                let d = (node.style.depth_25d * app.bridge.viewport.zoom).clamp(2.0, 48.0);
-                let dx = d * 0.72;
-                let dy = d * 0.56;
-                let shade = |c: Color32, f: f32| -> Color32 {
-                    Color32::from_rgba_unmultiplied(
-                        (c.r() as f32 * f).clamp(0.0, 255.0).round() as u8,
-                        (c.g() as f32 * f).clamp(0.0, 255.0).round() as u8,
-                        (c.b() as f32 * f).clamp(0.0, 255.0).round() as u8,
-                        c.a(),
-                    )
-                };
-                let right_face = vec![
-                    srect.right_top(),
-                    srect.right_top() + Vec2::new(dx, dy),
-                    srect.right_bottom() + Vec2::new(dx, dy),
-                    srect.right_bottom(),
-                ];
-                let bottom_face = vec![
-                    srect.left_bottom(),
-                    srect.right_bottom(),
-                    srect.right_bottom() + Vec2::new(dx, dy),
-                    srect.left_bottom() + Vec2::new(dx, dy),
-                ];
-                painter.add(egui::Shape::convex_polygon(bottom_face, shade(fill, 0.74), stroke));
-                painter.add(egui::Shape::convex_polygon(right_face, shade(fill, 0.84), stroke));
-            }
+            extrude_rrect_25d(painter, srect, corner);
             painter.rect_filled(srect, CornerRadius::same(corner as u8), fill);
             draw_rect_border(painter, srect, corner, stroke, node.style.border_style, dash_offset);
         }
@@ -1556,7 +1607,7 @@ pub(super) fn draw_node(
                 Some(stroke)
             };
             if icon_sz >= 10.0 {
-                draw_symbol_icon_styled(painter, icon_rect, icon, custom_fill, custom_border, opacity);
+                draw_symbol_icon_styled(painter, icon_rect, icon, custom_fill, custom_border, opacity, depth_25d_px);
             } else {
                 let lod_col = custom_fill.unwrap_or_else(|| {
                     let ac = crate::theme::symbol_icon_accent(icon);
