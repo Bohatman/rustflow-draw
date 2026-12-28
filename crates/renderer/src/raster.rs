@@ -1870,17 +1870,23 @@ impl HeadlessFramebuffer {
                 let bottom_pad = h * 0.16;
                 let hr = (h * 0.135).min(w * 0.28).max(1.5);
                 let hc = Point::new(cx, y + top_pad + hr);
+                let actor_stroke = if stroke[0] > 184 && stroke[1] > 184 && stroke[2] > 184 {
+                    [30, 41, 59, stroke[3]]
+                } else {
+                    stroke
+                };
+                let actor_bw = bw.max(2);
                 self.fill_circle_aa(hc.x as i32, hc.y as i32, hr as i32, fill);
-                self.stroke_circle_aa(hc.x as i32, hc.y as i32, hr as i32, stroke, bw);
+                self.stroke_circle_aa(hc.x as i32, hc.y as i32, hr as i32, actor_stroke, actor_bw);
                 let neck = hc.y + hr;
                 let hip = y2 - h * 0.34;
-                self.draw_thick_line_aa(Point::new(cx, neck), Point::new(cx, hip), stroke, bw);
+                self.draw_thick_line_aa(Point::new(cx, neck), Point::new(cx, hip), actor_stroke, actor_bw);
                 let arm_y = neck + (hip - neck) * 0.32;
                 let arm_w = (w * 0.32).min(h * 0.28);
-                self.draw_thick_line_aa(Point::new(cx - arm_w, arm_y), Point::new(cx + arm_w, arm_y), stroke, bw);
+                self.draw_thick_line_aa(Point::new(cx - arm_w, arm_y), Point::new(cx + arm_w, arm_y), actor_stroke, actor_bw);
                 let feet_y = y2 - bottom_pad;
-                self.draw_thick_line_aa(Point::new(cx, hip), Point::new(cx - arm_w * 0.85, feet_y), stroke, bw);
-                self.draw_thick_line_aa(Point::new(cx, hip), Point::new(cx + arm_w * 0.85, feet_y), stroke, bw);
+                self.draw_thick_line_aa(Point::new(cx, hip), Point::new(cx - arm_w * 0.85, feet_y), actor_stroke, actor_bw);
+                self.draw_thick_line_aa(Point::new(cx, hip), Point::new(cx + arm_w * 0.85, feet_y), actor_stroke, actor_bw);
             }
             ShapeKind::Subprocess => {
                 self.fill_rect_aa(x as i32, y as i32, x2 as i32, y2 as i32, fill);

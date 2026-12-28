@@ -441,6 +441,10 @@ impl PaletteCatalog {
         let mut node = Node::new_react_flow_card(node_id, stencil.label.clone(), bounds);
         node.shape = stencil.shape.clone();
         node.icon = stencil.icon;
+        if matches!(node.shape, ShapeKind::Actor) {
+            node.style.stroke = rustflow_core::ColorRgba::new(0.18, 0.24, 0.34, 1.0);
+            node.style.stroke_width = 2.2;
+        }
         Some(node)
     }
 }
