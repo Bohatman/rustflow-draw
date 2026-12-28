@@ -1719,8 +1719,9 @@ fn draw_node_3d(
                 project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z1 + fig_h * 0.62)),
                 project_3d(canvas_rect, app, Vec3::new(c.x, c.y, z1 + fig_h)),
             ) {
-                let torso_w = (12.0 * sc).clamp(6.0, 22.0);
-                let head_r = (8.0 * sc).clamp(4.5, 16.0);
+                let fig_unit = (fig_h / 44.0).max(0.4) * sc;
+                let torso_w = (12.0 * fig_unit).max(1.5);
+                let head_r = (8.0 * fig_unit).max(1.2);
                 let body_col = color_with_opacity(Camera3D::shade_face(base_fill, Vec3::new(0.0, -0.4, 0.9)), node.style.opacity);
                 painter.add(Shape::convex_polygon(
                     vec![

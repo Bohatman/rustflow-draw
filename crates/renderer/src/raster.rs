@@ -1866,18 +1866,21 @@ impl HeadlessFramebuffer {
                 self.stroke_circle_aa(cx as i32, (cy - 4.0) as i32, r1, stroke, bw);
             }
             ShapeKind::Actor => {
-                let hr = (h * 0.14).clamp(6.0, 18.0);
-                let hc = Point::new(cx, y + hr + 6.0);
+                let top_pad = h * 0.055;
+                let bottom_pad = h * 0.16;
+                let hr = (h * 0.135).min(w * 0.28).max(1.5);
+                let hc = Point::new(cx, y + top_pad + hr);
                 self.fill_circle_aa(hc.x as i32, hc.y as i32, hr as i32, fill);
                 self.stroke_circle_aa(hc.x as i32, hc.y as i32, hr as i32, stroke, bw);
                 let neck = hc.y + hr;
                 let hip = y2 - h * 0.34;
                 self.draw_thick_line_aa(Point::new(cx, neck), Point::new(cx, hip), stroke, bw);
                 let arm_y = neck + (hip - neck) * 0.32;
-                let arm_w = w * 0.32;
+                let arm_w = (w * 0.32).min(h * 0.28);
                 self.draw_thick_line_aa(Point::new(cx - arm_w, arm_y), Point::new(cx + arm_w, arm_y), stroke, bw);
-                self.draw_thick_line_aa(Point::new(cx, hip), Point::new(cx - arm_w * 0.85, y2 - 18.0), stroke, bw);
-                self.draw_thick_line_aa(Point::new(cx, hip), Point::new(cx + arm_w * 0.85, y2 - 18.0), stroke, bw);
+                let feet_y = y2 - bottom_pad;
+                self.draw_thick_line_aa(Point::new(cx, hip), Point::new(cx - arm_w * 0.85, feet_y), stroke, bw);
+                self.draw_thick_line_aa(Point::new(cx, hip), Point::new(cx + arm_w * 0.85, feet_y), stroke, bw);
             }
             ShapeKind::Subprocess => {
                 self.fill_rect_aa(x as i32, y as i32, x2 as i32, y2 as i32, fill);

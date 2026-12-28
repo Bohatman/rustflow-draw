@@ -684,18 +684,23 @@ pub(super) fn draw_node(
         }
         ShapeKind::Actor => {
             let cx = srect.center().x;
-            let head_r = (srect.height() * 0.14).clamp(6.0, 18.0);
-            let head_c = Pos2::new(cx, srect.min.y + head_r + 6.0);
+            let h = srect.height();
+            let w = srect.width();
+            let top_pad = h * 0.055;
+            let bottom_pad = h * 0.16;
+            let head_r = (h * 0.135).min(w * 0.28).max(1.5);
+            let head_c = Pos2::new(cx, srect.min.y + top_pad + head_r);
             painter.circle_filled(head_c, head_r, fill);
             painter.circle_stroke(head_c, head_r, stroke);
             let neck = head_c.y + head_r;
-            let hip = srect.max.y - srect.height() * 0.34;
+            let hip = srect.max.y - h * 0.34;
             painter.line_segment([Pos2::new(cx, neck), Pos2::new(cx, hip)], stroke);
             let arm_y = neck + (hip - neck) * 0.32;
-            let arm_w = srect.width() * 0.32;
+            let arm_w = (w * 0.32).min(h * 0.28);
             painter.line_segment([Pos2::new(cx - arm_w, arm_y), Pos2::new(cx + arm_w, arm_y)], stroke);
-            painter.line_segment([Pos2::new(cx, hip), Pos2::new(cx - arm_w * 0.85, srect.max.y - 18.0)], stroke);
-            painter.line_segment([Pos2::new(cx, hip), Pos2::new(cx + arm_w * 0.85, srect.max.y - 18.0)], stroke);
+            let feet_y = srect.max.y - bottom_pad;
+            painter.line_segment([Pos2::new(cx, hip), Pos2::new(cx - arm_w * 0.85, feet_y)], stroke);
+            painter.line_segment([Pos2::new(cx, hip), Pos2::new(cx + arm_w * 0.85, feet_y)], stroke);
         }
         ShapeKind::Document => {
             let wave = (srect.height() * 0.14).clamp(6.0, 18.0);
