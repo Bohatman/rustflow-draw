@@ -2015,89 +2015,179 @@ impl HeadlessFramebuffer {
                 let white_detail = [255, 255, 255, 215];
 
                 let model_h = if matches!(shape, ShapeKind::IsoPlatform) { h * 0.92 } else { h * 0.78 };
-                let w2 = w * 0.44;
-                let h_top = match shape {
-                    ShapeKind::IsoPlatform => model_h * 0.36,
-                    ShapeKind::IsoServer => model_h * 0.20,
-                    ShapeKind::IsoRouter | ShapeKind::IsoDisk | ShapeKind::IsoLoadBalancer => model_h * 0.30,
-                    _ => model_h * 0.27,
+                let mcy = y + model_h * 0.5;
+                let ellipse_pts = |ecx: f32, ecy: f32, rx: f32, ry: f32, segs: usize| -> Vec<Point> {
+                    (0..segs)
+                        .map(|i| {
+                            let a = (i as f32) * std::f32::consts::TAU / (segs as f32);
+                            Point::new(ecx + rx * a.cos(), ecy + ry * a.sin())
+                        })
+                        .collect()
                 };
-                let extrude = match shape {
-                    ShapeKind::IsoPlatform => model_h * 0.14,
-                    ShapeKind::IsoServer => model_h * 0.56,
-                    ShapeKind::IsoDatabase => model_h * 0.48,
-                    ShapeKind::IsoRouter | ShapeKind::IsoDisk | ShapeKind::IsoLoadBalancer => model_h * 0.28,
-                    _ => model_h * 0.40,
-                };
-                let top_y = y + (model_h - (h_top * 2.0 + extrude)).max(4.0) * 0.5;
-                let p_top = Point::new(cx, top_y);
-                let p_right = Point::new(cx + w2, top_y + h_top);
-                let p_mid = Point::new(cx, top_y + h_top * 2.0);
-                let p_left = Point::new(cx - w2, top_y + h_top);
-                let b_right = Point::new(p_right.x, p_right.y + extrude);
-                let b_mid = Point::new(p_mid.x, p_mid.y + extrude);
-                let b_left = Point::new(p_left.x, p_left.y + extrude);
-
-                let sh = [
-                    Point::new(p_top.x + 3.0, p_top.y + extrude + 6.0),
-                    Point::new(b_right.x + 3.0, b_right.y + 6.0),
-                    Point::new(b_mid.x + 3.0, b_mid.y + 6.0),
-                    Point::new(b_left.x + 3.0, b_left.y + 6.0),
-                ];
-                self.fill_polygon(&sh, [15, 23, 42, 34]);
-                self.fill_polygon(&[p_left, p_mid, b_mid, b_left], left_c);
-                self.fill_polygon(&[p_mid, p_right, b_right, b_mid], right_c);
-                self.fill_polygon(&[p_top, p_right, p_mid, p_left], top_c);
-                self.draw_polyline_aa(&[p_left, p_mid, b_mid, b_left, p_left], rim_c, bw.min(2));
-                self.draw_polyline_aa(&[p_mid, p_right, b_right, b_mid, p_mid], rim_c, bw.min(2));
-                self.draw_polyline_aa(&[p_top, p_right, p_mid, p_left, p_top], rim_c, bw.min(2));
 
                 match shape {
-                    ShapeKind::IsoServer => {
-                        for i in 1..=3 {
-                            let f = i as f32 / 4.0;
-                            let ly = p_left.y + extrude * f;
-                            let my = p_mid.y + extrude * f;
-                            self.draw_thick_line_aa(Point::new(p_left.x + 3.0, ly), Point::new(p_mid.x - 3.0, my), white_detail, 1);
-                            let led = if i == 1 { [34, 197, 94, 255] } else { [56, 189, 248, 255] };
-                            self.fill_circle_aa((p_left.x + (p_mid.x - p_left.x) * 0.22).round() as i32, (ly - 3.0).round() as i32, 2, led);
+                    ShapeKind::IsoLoadBalancer => {
+                        let rx = w * 0.44;
+                        let ry = model_h * 0.25;
+                        let ex = model_h * 0.26;
+                        let top_cy = mcy - ex * 0.45;
+                        let hex = |hy: f32| -> Vec<Point> {
+                            (0..6)
+                                .map(|i| {
+                                    let a = (i as f32) * std::f32::consts::TAU / 6.0;
+                                    Point::new(cx + rx * a.cos(), hy + ry * a.sin())
+                                })
+                                .collect()
+                        };
+                        let top_h = hex(top_cy);
+                        let bot_h = hex(top_cy + ex);
+                        let sh: Vec<Point> = bot_h.iter().map(|p| Point::new(p.x + 3.0, p.y + 6.0)).collect();
+                        self.fill_polygon(&sh, [15, 23, 42, 34]);
+                        for i in 0..3 {
+                            let j = i + 1;
+                            let col = if i == 0 { right_c } else if i == 1 { shade(base, 0.82) } else { left_c };
+                            let quad = [top_h[i], top_h[j], bot_h[j], bot_h[i]];
+                            self.fill_polygon(&quad, col);
+                            self.draw_polyline_aa(&[quad[0], quad[1], quad[2], quad[3], quad[0]], rim_c, bw.min(2));
                         }
+                        self.fill_polygon(&top_h, top_c);
+                        let mut top_closed = top_h.clone();
+                        top_closed.push(top_h[0]);
+                        self.draw_polyline_aa(&top_closed, rim_c, bw.min(2));
+                        self.draw_thick_line_aa(Point::new(cx - rx * 0.48, top_cy), Point::new(cx + rx * 0.48, top_cy), white_detail, 1);
+                        self.draw_thick_line_aa(Point::new(cx, top_cy - ry * 0.52), Point::new(cx, top_cy + ry * 0.52), white_detail, 1);
+                        self.fill_circle_aa(cx.round() as i32, top_cy.round() as i32, 3, [255, 255, 255, 255]);
                     }
-                    ShapeKind::IsoDatabase | ShapeKind::IsoFirewall => {
-                        for f in [0.33, 0.66] {
-                            let ly = p_left.y + extrude * f;
-                            let my = p_mid.y + extrude * f;
-                            let ry = p_right.y + extrude * f;
-                            self.draw_thick_line_aa(Point::new(p_left.x, ly), Point::new(p_mid.x, my), white_detail, 1);
-                            self.draw_thick_line_aa(Point::new(p_mid.x, my), Point::new(p_right.x, ry), white_detail, 1);
+                    ShapeKind::IsoDatabase | ShapeKind::IsoDisk | ShapeKind::IsoRouter => {
+                        let rx = w * 0.42;
+                        let ry = model_h * 0.19;
+                        let body_h = if matches!(shape, ShapeKind::IsoDatabase) { model_h * 0.46 } else { model_h * 0.24 };
+                        let top_cy = mcy - body_h * 0.45 + if matches!(shape, ShapeKind::IsoRouter) { model_h * 0.08 } else { 0.0 };
+                        let bot_cy = top_cy + body_h;
+                        let bot_ell = ellipse_pts(cx, bot_cy, rx, ry, 20);
+                        let sh: Vec<Point> = bot_ell.iter().map(|p| Point::new(p.x + 3.0, p.y + 6.0)).collect();
+                        self.fill_polygon(&sh, [15, 23, 42, 34]);
+                        self.fill_polygon(&bot_ell, right_c);
+                        self.fill_rect_aa((cx - rx) as i32, top_cy as i32, cx as i32, bot_cy as i32, left_c);
+                        self.fill_rect_aa(cx as i32, top_cy as i32, (cx + rx) as i32, bot_cy as i32, right_c);
+                        self.draw_thick_line_aa(Point::new(cx - rx, top_cy), Point::new(cx - rx, bot_cy), rim_c, bw.min(2));
+                        self.draw_thick_line_aa(Point::new(cx + rx, top_cy), Point::new(cx + rx, bot_cy), rim_c, bw.min(2));
+                        if matches!(shape, ShapeKind::IsoDatabase) {
+                            for frac in [0.34_f32, 0.67] {
+                                let ry_y = top_cy + body_h * frac;
+                                self.draw_thick_line_aa(Point::new(cx - rx + 1.0, ry_y), Point::new(cx + rx - 1.0, ry_y), white_detail, 1);
+                            }
                         }
-                    }
-                    ShapeKind::IsoRouter | ShapeKind::IsoLoadBalancer => {
-                        let tc = Point::new(cx, top_y + h_top);
-                        self.draw_thick_line_aa(Point::new(tc.x - w2 * 0.45, tc.y), Point::new(tc.x + w2 * 0.45, tc.y), white_detail, 1);
-                        self.draw_thick_line_aa(Point::new(tc.x, tc.y - h_top * 0.45), Point::new(tc.x, tc.y + h_top * 0.45), white_detail, 1);
-                        self.fill_circle_aa(tc.x.round() as i32, tc.y.round() as i32, 3, [255, 255, 255, 255]);
-                    }
-                    ShapeKind::IsoDisk => {
-                        let tc = Point::new(cx, top_y + h_top);
-                        self.stroke_circle_aa(tc.x.round() as i32, tc.y.round() as i32, (h_top * 0.52).round() as i32, white_detail, 1);
-                        self.fill_circle_aa(tc.x.round() as i32, tc.y.round() as i32, 3, [255, 255, 255, 255]);
-                    }
-                    ShapeKind::IsoLaptop => {
-                        let screen_h = model_h * 0.42;
-                        let s_tl = Point::new(p_left.x - w2 * 0.08, p_left.y - screen_h);
-                        let s_tr = Point::new(p_top.x - w2 * 0.08, p_top.y - screen_h);
-                        self.fill_polygon(&[s_tl, s_tr, p_top, p_left], [30, 41, 59, 255]);
-                        self.draw_polyline_aa(&[s_tl, s_tr, p_top, p_left, s_tl], rim_c, 1);
+                        let top_ell = ellipse_pts(cx, top_cy, rx, ry, 20);
+                        self.fill_polygon(&top_ell, top_c);
+                        let mut top_closed = top_ell.clone();
+                        top_closed.push(top_ell[0]);
+                        self.draw_polyline_aa(&top_closed, rim_c, bw.min(2));
+                        if matches!(shape, ShapeKind::IsoDisk) {
+                            self.stroke_circle_aa(cx.round() as i32, top_cy.round() as i32, (ry * 0.55).round() as i32, white_detail, 1);
+                            self.fill_circle_aa(cx.round() as i32, top_cy.round() as i32, 3, [255, 255, 255, 255]);
+                        } else if matches!(shape, ShapeKind::IsoRouter) {
+                            let ar = rx * 0.48;
+                            self.draw_thick_line_aa(Point::new(cx - ar, top_cy), Point::new(cx + ar, top_cy), white_detail, 1);
+                            self.draw_thick_line_aa(Point::new(cx, top_cy - ry * 0.55), Point::new(cx, top_cy + ry * 0.55), white_detail, 1);
+                            for ox in [-rx * 0.52, rx * 0.52] {
+                                let a0 = Point::new(cx + ox, top_cy - ry * 0.30);
+                                let a1 = Point::new(cx + ox, top_cy - ry * 0.30 - model_h * 0.30);
+                                self.draw_thick_line_aa(a0, a1, rim_c, 2);
+                                self.fill_circle_aa(a1.x.round() as i32, a1.y.round() as i32, 3, [56, 189, 248, 255]);
+                            }
+                        }
                     }
                     ShapeKind::IsoCloud => {
-                        let tc = Point::new(cx, top_y + h_top * 0.85);
-                        let r = (w2 * 0.28).max(4.0);
-                        self.fill_circle_aa((tc.x - r * 0.8).round() as i32, (tc.y + r * 0.1).round() as i32, (r * 0.78).round() as i32, [255, 255, 255, 255]);
-                        self.fill_circle_aa((tc.x + r * 0.8).round() as i32, (tc.y + r * 0.1).round() as i32, (r * 0.78).round() as i32, [255, 255, 255, 255]);
-                        self.fill_circle_aa(tc.x.round() as i32, (tc.y - r * 0.25).round() as i32, (r * 0.95).round() as i32, [255, 255, 255, 255]);
+                        let base_y = mcy + model_h * 0.16;
+                        let base_rx = w * 0.44;
+                        let base_ry = model_h * 0.19;
+                        self.fill_polygon(&ellipse_pts(cx + 3.0, base_y + 8.0, base_rx, base_ry, 18), [15, 23, 42, 34]);
+                        self.fill_polygon(&ellipse_pts(cx, base_y + 4.0, base_rx, base_ry, 18), right_c);
+                        self.fill_polygon(&ellipse_pts(cx, base_y, base_rx, base_ry, 18), left_c);
+                        for (ox, oy, rad) in [(-w * 0.21, -model_h * 0.02, w * 0.22), (w * 0.21, 0.0, w * 0.20), (0.0, -model_h * 0.12, w * 0.26)] {
+                            self.fill_circle_aa((cx + ox).round() as i32, (mcy + oy).round() as i32, rad.round() as i32, top_c);
+                            self.stroke_circle_aa((cx + ox).round() as i32, (mcy + oy).round() as i32, rad.round() as i32, rim_c, 1);
+                        }
                     }
-                    _ => {}
+                    ShapeKind::IsoLaptop => {
+                        let ky = mcy + model_h * 0.20;
+                        let kw = w * 0.44;
+                        let kh = model_h * 0.18;
+                        let base_pts = [
+                            Point::new(cx - kw * 0.72, ky - kh),
+                            Point::new(cx + kw * 0.72, ky - kh),
+                            Point::new(cx + kw, ky + kh),
+                            Point::new(cx - kw, ky + kh),
+                        ];
+                        self.fill_polygon(&base_pts, left_c);
+                        self.draw_polyline_aa(&[base_pts[0], base_pts[1], base_pts[2], base_pts[3], base_pts[0]], rim_c, bw.min(2));
+                        let scr_h = model_h * 0.48;
+                        let scr = [
+                            Point::new(cx - kw * 0.72, ky - kh),
+                            Point::new(cx + kw * 0.72, ky - kh),
+                            Point::new(cx + kw * 0.72, ky - kh - scr_h),
+                            Point::new(cx - kw * 0.72, ky - kh - scr_h),
+                        ];
+                        self.fill_polygon(&scr, [30, 41, 59, 255]);
+                        self.fill_rect_aa((cx - kw * 0.60) as i32, (ky - kh - scr_h * 0.88) as i32, (cx + kw * 0.60) as i32, (ky - kh - 3.0) as i32, [56, 189, 248, 255]);
+                    }
+                    _ => {
+                        let w2 = w * 0.44;
+                        let h_top = match shape {
+                            ShapeKind::IsoPlatform => model_h * 0.36,
+                            ShapeKind::IsoServer => model_h * 0.20,
+                            ShapeKind::IsoFirewall => model_h * 0.18,
+                            _ => model_h * 0.27,
+                        };
+                        let extrude = match shape {
+                            ShapeKind::IsoPlatform => model_h * 0.14,
+                            ShapeKind::IsoServer => model_h * 0.56,
+                            ShapeKind::IsoFirewall => model_h * 0.46,
+                            _ => model_h * 0.40,
+                        };
+                        let top_y = y + (model_h - (h_top * 2.0 + extrude)).max(4.0) * 0.5;
+                        let p_top = Point::new(cx, top_y);
+                        let p_right = Point::new(cx + w2, top_y + h_top);
+                        let p_mid = Point::new(cx, top_y + h_top * 2.0);
+                        let p_left = Point::new(cx - w2, top_y + h_top);
+                        let b_right = Point::new(p_right.x, p_right.y + extrude);
+                        let b_mid = Point::new(p_mid.x, p_mid.y + extrude);
+                        let b_left = Point::new(p_left.x, p_left.y + extrude);
+
+                        let sh = [
+                            Point::new(p_top.x + 3.0, p_top.y + extrude + 6.0),
+                            Point::new(b_right.x + 3.0, b_right.y + 6.0),
+                            Point::new(b_mid.x + 3.0, b_mid.y + 6.0),
+                            Point::new(b_left.x + 3.0, b_left.y + 6.0),
+                        ];
+                        self.fill_polygon(&sh, [15, 23, 42, 34]);
+                        self.fill_polygon(&[p_left, p_mid, b_mid, b_left], left_c);
+                        self.fill_polygon(&[p_mid, p_right, b_right, b_mid], right_c);
+                        self.fill_polygon(&[p_top, p_right, p_mid, p_left], top_c);
+                        self.draw_polyline_aa(&[p_left, p_mid, b_mid, b_left, p_left], rim_c, bw.min(2));
+                        self.draw_polyline_aa(&[p_mid, p_right, b_right, b_mid, p_mid], rim_c, bw.min(2));
+                        self.draw_polyline_aa(&[p_top, p_right, p_mid, p_left, p_top], rim_c, bw.min(2));
+
+                        if matches!(shape, ShapeKind::IsoServer) {
+                            for i in 1..=3 {
+                                let f = i as f32 / 4.0;
+                                let ly = p_left.y + extrude * f;
+                                let my = p_mid.y + extrude * f;
+                                self.draw_thick_line_aa(Point::new(p_left.x + 3.0, ly), Point::new(p_mid.x - 3.0, my), white_detail, 1);
+                                let led = if i == 1 { [34, 197, 94, 255] } else { [56, 189, 248, 255] };
+                                self.fill_circle_aa((p_left.x + (p_mid.x - p_left.x) * 0.22).round() as i32, (ly - 3.0).round() as i32, 2, led);
+                            }
+                        } else if matches!(shape, ShapeKind::IsoFirewall) {
+                            for f in [0.33, 0.66] {
+                                let ly = p_left.y + extrude * f;
+                                let my = p_mid.y + extrude * f;
+                                let ry = p_right.y + extrude * f;
+                                self.draw_thick_line_aa(Point::new(p_left.x, ly), Point::new(p_mid.x, my), white_detail, 1);
+                                self.draw_thick_line_aa(Point::new(p_mid.x, my), Point::new(p_right.x, ry), white_detail, 1);
+                            }
+                        }
+                    }
                 }
             }
             ShapeKind::Interface => {
