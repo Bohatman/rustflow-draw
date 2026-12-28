@@ -1527,6 +1527,27 @@ pub fn symbol_icon_accent(icon: SymbolIcon) -> Color32 {
         SymbolIcon::MsDefender => Color32::from_rgb(15, 108, 189),
         SymbolIcon::MsCopilot => Color32::from_rgb(124, 58, 237),
         SymbolIcon::MsSqlServer => Color32::from_rgb(204, 41, 39),
+        // Team, Human, Agile & AI Agents
+        SymbolIcon::HumanLead => Color32::from_rgb(67, 56, 202),
+        SymbolIcon::Developer => Color32::from_rgb(37, 99, 235),
+        SymbolIcon::ProductOwner => Color32::from_rgb(13, 148, 136),
+        SymbolIcon::Stakeholder => Color32::from_rgb(51, 65, 85),
+        SymbolIcon::Squad => Color32::from_rgb(2, 132, 199),
+        SymbolIcon::HumanInLoop => Color32::from_rgb(5, 150, 105),
+        SymbolIcon::Sprint => Color32::from_rgb(124, 58, 237),
+        SymbolIcon::KanbanBoard => Color32::from_rgb(2, 132, 199),
+        SymbolIcon::Backlog => Color32::from_rgb(217, 119, 6),
+        SymbolIcon::UserStory => Color32::from_rgb(234, 88, 12),
+        SymbolIcon::Standup => Color32::from_rgb(8, 145, 178),
+        SymbolIcon::Retrospective => Color32::from_rgb(225, 29, 72),
+        SymbolIcon::AiAgent => Color32::from_rgb(124, 58, 237),
+        SymbolIcon::MultiAgent => Color32::from_rgb(192, 38, 211),
+        SymbolIcon::Orchestrator => Color32::from_rgb(79, 70, 229),
+        SymbolIcon::AgentTool => Color32::from_rgb(15, 118, 110),
+        SymbolIcon::AgentMemory => Color32::from_rgb(14, 116, 144),
+        SymbolIcon::RagPipeline => Color32::from_rgb(29, 78, 216),
+        SymbolIcon::PromptTemplate => Color32::from_rgb(180, 83, 9),
+        SymbolIcon::Guardrail => Color32::from_rgb(4, 120, 87),
     }
 }
 
@@ -2602,6 +2623,267 @@ pub fn draw_symbol_icon_glyph(painter: &Painter, rect: Rect, icon: SymbolIcon) {
             painter.line_segment([Pos2::new(top.max.x, top.center().y), Pos2::new(top.max.x, c.y + u * 0.56)], st);
             painter.line_segment([Pos2::new(top.min.x, c.y + u * 0.06), Pos2::new(top.max.x, c.y + u * 0.06)], thin);
             painter.line_segment([Pos2::new(top.min.x, c.y + u * 0.56), Pos2::new(top.max.x, c.y + u * 0.56)], st);
+        }
+        // --- Team, Human, Agile & AI Agents ---
+        SymbolIcon::HumanLead => {
+            // Person silhouette + 3-point crown above head
+            let crown = vec![
+                Pos2::new(c.x - u * 0.42, c.y - u * 0.50),
+                Pos2::new(c.x - u * 0.34, c.y - u * 0.80),
+                Pos2::new(c.x - u * 0.14, c.y - u * 0.62),
+                Pos2::new(c.x, c.y - u * 0.86),
+                Pos2::new(c.x + u * 0.14, c.y - u * 0.62),
+                Pos2::new(c.x + u * 0.34, c.y - u * 0.80),
+                Pos2::new(c.x + u * 0.42, c.y - u * 0.50),
+            ];
+            painter.add(egui::Shape::line(crown, thin));
+            painter.circle_filled(Pos2::new(c.x, c.y - u * 0.16), (u * 0.30).max(2.0), white);
+            let body = Rect::from_min_max(
+                Pos2::new(c.x - u * 0.58, c.y + u * 0.24),
+                Pos2::new(c.x + u * 0.58, c.y + u * 0.82),
+            );
+            painter.rect_filled(body, u * 0.28, white);
+        }
+        SymbolIcon::Developer => {
+            // Bold code brackets < / >
+            painter.line_segment([Pos2::new(c.x - u * 0.34, c.y - u * 0.42), Pos2::new(c.x - u * 0.72, c.y)], st);
+            painter.line_segment([Pos2::new(c.x - u * 0.72, c.y), Pos2::new(c.x - u * 0.34, c.y + u * 0.42)], st);
+            painter.line_segment([Pos2::new(c.x + u * 0.34, c.y - u * 0.42), Pos2::new(c.x + u * 0.72, c.y)], st);
+            painter.line_segment([Pos2::new(c.x + u * 0.72, c.y), Pos2::new(c.x + u * 0.34, c.y + u * 0.42)], st);
+            painter.line_segment([Pos2::new(c.x + u * 0.14, c.y - u * 0.52), Pos2::new(c.x - u * 0.14, c.y + u * 0.52)], st);
+        }
+        SymbolIcon::ProductOwner => {
+            // Target rings + center bullseye dot (vision & ownership)
+            painter.circle_stroke(c, u * 0.72, st);
+            painter.circle_stroke(c, u * 0.40, thin);
+            painter.circle_filled(c, (u * 0.18).max(2.0), white);
+        }
+        SymbolIcon::Stakeholder => {
+            // Executive briefcase
+            let handle = Rect::from_min_max(
+                Pos2::new(c.x - u * 0.28, c.y - u * 0.68),
+                Pos2::new(c.x + u * 0.28, c.y - u * 0.34),
+            );
+            painter.rect_stroke(handle, u * 0.12, st, egui::StrokeKind::Inside);
+            let bag = Rect::from_min_max(
+                Pos2::new(c.x - u * 0.72, c.y - u * 0.36),
+                Pos2::new(c.x + u * 0.72, c.y + u * 0.64),
+            );
+            painter.rect_stroke(bag, u * 0.16, st, egui::StrokeKind::Inside);
+            painter.line_segment([Pos2::new(c.x - u * 0.72, c.y + u * 0.08), Pos2::new(c.x + u * 0.72, c.y + u * 0.08)], thin);
+            painter.rect_filled(Rect::from_center_size(Pos2::new(c.x, c.y + u * 0.08), Vec2::new(u * 0.26, u * 0.20)), 1.0, white);
+        }
+        SymbolIcon::Squad => {
+            // 3-person cross-functional squad (left, right, center lead)
+            for (dx, dy, r, bw) in [(-0.48_f32, 0.06_f32, 0.20_f32, 0.28_f32), (0.48, 0.06, 0.20, 0.28), (0.0, -0.10, 0.26, 0.38)] {
+                let px = c.x + u * dx;
+                let py = c.y + u * dy;
+                painter.circle_filled(Pos2::new(px, py - u * 0.32), (u * r).max(1.8), white);
+                let body = Rect::from_min_max(
+                    Pos2::new(px - u * bw, py + u * 0.04),
+                    Pos2::new(px + u * bw, py + u * 0.64),
+                );
+                painter.rect_filled(body, u * 0.20, white);
+            }
+        }
+        SymbolIcon::HumanInLoop => {
+            // Human silhouette framed inside a circular feedback loop with arrowheads
+            painter.circle_stroke(c, u * 0.76, thin);
+            // Arrow tip at top-right of loop
+            painter.line_segment([Pos2::new(c.x + u * 0.50, c.y - u * 0.56), Pos2::new(c.x + u * 0.78, c.y - u * 0.42)], st);
+            painter.line_segment([Pos2::new(c.x + u * 0.78, c.y - u * 0.42), Pos2::new(c.x + u * 0.60, c.y - u * 0.20)], st);
+            painter.circle_filled(Pos2::new(c.x, c.y - u * 0.24), (u * 0.24).max(2.0), white);
+            let body = Rect::from_min_max(
+                Pos2::new(c.x - u * 0.42, c.y + u * 0.10),
+                Pos2::new(c.x + u * 0.42, c.y + u * 0.52),
+            );
+            painter.rect_filled(body, u * 0.20, white);
+        }
+        SymbolIcon::Sprint => {
+            // Agile circular sprint cycle + forward exit arrow at bottom
+            let pts: Vec<Pos2> = (0..=14)
+                .map(|i| {
+                    let a = -std::f32::consts::FRAC_PI_2 + (i as f32 / 14.0) * std::f32::consts::PI * 1.55;
+                    Pos2::new(c.x + a.cos() * u * 0.56, c.y - u * 0.08 + a.sin() * u * 0.56)
+                })
+                .collect();
+            painter.add(egui::Shape::line(pts, st));
+            // Arrowhead on loop top
+            painter.line_segment([Pos2::new(c.x - u * 0.16, c.y - u * 0.76), Pos2::new(c.x + u * 0.06, c.y - u * 0.64)], st);
+            painter.line_segment([Pos2::new(c.x - u * 0.16, c.y - u * 0.50), Pos2::new(c.x + u * 0.06, c.y - u * 0.64)], st);
+            // Forward delivery arrow along bottom
+            painter.line_segment([Pos2::new(c.x - u * 0.58, c.y + u * 0.64), Pos2::new(c.x + u * 0.66, c.y + u * 0.64)], st);
+            painter.line_segment([Pos2::new(c.x + u * 0.44, c.y + u * 0.46), Pos2::new(c.x + u * 0.66, c.y + u * 0.64)], st);
+            painter.line_segment([Pos2::new(c.x + u * 0.44, c.y + u * 0.82), Pos2::new(c.x + u * 0.66, c.y + u * 0.64)], st);
+        }
+        SymbolIcon::KanbanBoard => {
+            // 3 vertical kanban columns of varying card stacks
+            let board = Rect::from_center_size(c, Vec2::new(u * 1.48, u * 1.24));
+            painter.rect_stroke(board, u * 0.12, st, egui::StrokeKind::Inside);
+            for (dx, h) in [(-0.42_f32, 0.76_f32), (0.0, 0.50), (0.42, 0.64)] {
+                let col = Rect::from_min_max(
+                    Pos2::new(c.x + u * (dx - 0.14), c.y - u * 0.42),
+                    Pos2::new(c.x + u * (dx + 0.14), c.y - u * 0.42 + u * h),
+                );
+                painter.rect_filled(col, 1.5, white);
+            }
+        }
+        SymbolIcon::Backlog => {
+            // Prioritized stacked bars with top priority dot
+            for (idx, dy) in [-0.46_f32, 0.0, 0.46].iter().enumerate() {
+                let row = Rect::from_min_max(
+                    Pos2::new(c.x - u * 0.34, c.y + u * (dy - 0.12)),
+                    Pos2::new(c.x + u * 0.70, c.y + u * (dy + 0.12)),
+                );
+                painter.rect_filled(
+                    row,
+                    1.5,
+                    if idx == 0 {
+                        white
+                    } else {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 190)
+                    },
+                );
+                painter.circle_filled(Pos2::new(c.x - u * 0.56, c.y + u * dy), (u * 0.14).max(1.8), white);
+            }
+        }
+        SymbolIcon::UserStory => {
+            // Story index card with header stripe + checklist lines
+            let card = Rect::from_center_size(c, Vec2::new(u * 1.28, u * 1.44));
+            painter.rect_stroke(card, u * 0.14, st, egui::StrokeKind::Inside);
+            painter.line_segment([Pos2::new(card.min.x, c.y - u * 0.30), Pos2::new(card.max.x, c.y - u * 0.30)], thin);
+            painter.line_segment([Pos2::new(c.x - u * 0.40, c.y + u * 0.04), Pos2::new(c.x + u * 0.42, c.y + u * 0.04)], thin);
+            painter.line_segment([Pos2::new(c.x - u * 0.40, c.y + u * 0.36), Pos2::new(c.x + u * 0.24, c.y + u * 0.36)], thin);
+        }
+        SymbolIcon::Standup => {
+            // Speech bubble with 3 sync dots
+            let bubble = Rect::from_min_max(
+                Pos2::new(c.x - u * 0.72, c.y - u * 0.62),
+                Pos2::new(c.x + u * 0.72, c.y + u * 0.32),
+            );
+            painter.rect_stroke(bubble, u * 0.22, st, egui::StrokeKind::Inside);
+            painter.line_segment([Pos2::new(c.x - u * 0.28, c.y + u * 0.32), Pos2::new(c.x - u * 0.44, c.y + u * 0.70)], st);
+            painter.line_segment([Pos2::new(c.x - u * 0.44, c.y + u * 0.70), Pos2::new(c.x + u * 0.04, c.y + u * 0.32)], st);
+            for dx in [-0.34_f32, 0.0, 0.34] {
+                painter.circle_filled(Pos2::new(c.x + u * dx, c.y - u * 0.15), (u * 0.12).max(1.6), white);
+            }
+        }
+        SymbolIcon::Retrospective => {
+            // Split board with + (went well) on left and check/spark on right
+            let board = Rect::from_center_size(c, Vec2::new(u * 1.44, u * 1.18));
+            painter.rect_stroke(board, u * 0.14, st, egui::StrokeKind::Inside);
+            painter.line_segment([Pos2::new(c.x, board.min.y), Pos2::new(c.x, board.max.y)], thin);
+            // Left "+"
+            painter.line_segment([Pos2::new(c.x - u * 0.52, c.y), Pos2::new(c.x - u * 0.18, c.y)], st);
+            painter.line_segment([Pos2::new(c.x - u * 0.35, c.y - u * 0.18), Pos2::new(c.x - u * 0.35, c.y + u * 0.18)], st);
+            // Right "Δ" (delta/improve)
+            let tri = vec![
+                Pos2::new(c.x + u * 0.35, c.y - u * 0.20),
+                Pos2::new(c.x + u * 0.54, c.y + u * 0.18),
+                Pos2::new(c.x + u * 0.16, c.y + u * 0.18),
+            ];
+            painter.add(egui::Shape::closed_line(tri, thin));
+        }
+        SymbolIcon::AiAgent => {
+            // Robot / autonomous agent head with antenna + glowing eyes
+            painter.line_segment([Pos2::new(c.x, c.y - u * 0.76), Pos2::new(c.x, c.y - u * 0.42)], st);
+            painter.circle_filled(Pos2::new(c.x, c.y - u * 0.80), (u * 0.14).max(1.8), white);
+            let head = Rect::from_min_max(
+                Pos2::new(c.x - u * 0.66, c.y - u * 0.42),
+                Pos2::new(c.x + u * 0.66, c.y + u * 0.62),
+            );
+            painter.rect_stroke(head, u * 0.24, st, egui::StrokeKind::Inside);
+            painter.circle_filled(Pos2::new(c.x - u * 0.26, c.y + u * 0.02), (u * 0.15).max(1.8), white);
+            painter.circle_filled(Pos2::new(c.x + u * 0.26, c.y + u * 0.02), (u * 0.15).max(1.8), white);
+            painter.line_segment([Pos2::new(c.x - u * 0.24, c.y + u * 0.36), Pos2::new(c.x + u * 0.24, c.y + u * 0.36)], thin);
+        }
+        SymbolIcon::MultiAgent => {
+            // 3 interconnected agent nodes in a swarm mesh
+            let p0 = Pos2::new(c.x, c.y - u * 0.56);
+            let p1 = Pos2::new(c.x - u * 0.56, c.y + u * 0.44);
+            let p2 = Pos2::new(c.x + u * 0.56, c.y + u * 0.44);
+            painter.line_segment([p0, p1], thin);
+            painter.line_segment([p1, p2], thin);
+            painter.line_segment([p2, p0], thin);
+            for p in [p0, p1, p2] {
+                painter.circle_filled(p, (u * 0.26).max(2.2), white);
+            }
+            painter.circle_filled(
+                Pos2::new(c.x, c.y + u * 0.10),
+                (u * 0.12).max(1.5),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 190),
+            );
+        }
+        SymbolIcon::Orchestrator => {
+            // Central hub diamond radiating to 4 outer agent nodes
+            let hub = vec![
+                Pos2::new(c.x, c.y - u * 0.30),
+                Pos2::new(c.x + u * 0.30, c.y),
+                Pos2::new(c.x, c.y + u * 0.30),
+                Pos2::new(c.x - u * 0.30, c.y),
+            ];
+            for (dx, dy) in [(-0.62_f32, -0.52_f32), (0.62, -0.52), (-0.62, 0.52), (0.62, 0.52)] {
+                let p = Pos2::new(c.x + u * dx, c.y + u * dy);
+                painter.line_segment([c, p], thin);
+                painter.circle_filled(p, (u * 0.18).max(1.8), white);
+            }
+            painter.add(egui::Shape::convex_polygon(hub, white, Stroke::NONE));
+        }
+        SymbolIcon::AgentTool => {
+            // MCP / Tool plug & gear-wrench emblem
+            let plug = Rect::from_min_max(
+                Pos2::new(c.x - u * 0.34, c.y - u * 0.24),
+                Pos2::new(c.x + u * 0.34, c.y + u * 0.34),
+            );
+            painter.rect_filled(plug, u * 0.14, white);
+            painter.line_segment([Pos2::new(c.x - u * 0.18, c.y - u * 0.68), Pos2::new(c.x - u * 0.18, c.y - u * 0.24)], st);
+            painter.line_segment([Pos2::new(c.x + u * 0.18, c.y - u * 0.68), Pos2::new(c.x + u * 0.18, c.y - u * 0.24)], st);
+            painter.line_segment([Pos2::new(c.x, c.y + u * 0.34), Pos2::new(c.x, c.y + u * 0.74)], st);
+        }
+        SymbolIcon::AgentMemory => {
+            // Layered neural memory rings + central core node
+            painter.circle_stroke(c, u * 0.68, st);
+            painter.circle_stroke(c, u * 0.38, thin);
+            painter.circle_filled(c, (u * 0.16).max(1.8), white);
+            for (dx, dy) in [(-0.68_f32, 0.0_f32), (0.68, 0.0), (0.0, -0.68), (0.0, 0.68)] {
+                painter.circle_filled(Pos2::new(c.x + u * dx, c.y + u * dy), (u * 0.12).max(1.5), white);
+            }
+        }
+        SymbolIcon::RagPipeline => {
+            // Document + magnifying glass retrieval emblem
+            let doc = Rect::from_min_max(
+                Pos2::new(c.x - u * 0.64, c.y - u * 0.68),
+                Pos2::new(c.x + u * 0.16, c.y + u * 0.56),
+            );
+            painter.rect_stroke(doc, u * 0.10, thin, egui::StrokeKind::Inside);
+            painter.line_segment([Pos2::new(c.x - u * 0.48, c.y - u * 0.36), Pos2::new(c.x - u * 0.02, c.y - u * 0.36)], thin);
+            painter.line_segment([Pos2::new(c.x - u * 0.48, c.y - u * 0.06), Pos2::new(c.x - u * 0.08, c.y - u * 0.06)], thin);
+            let lens = Pos2::new(c.x + u * 0.24, c.y + u * 0.18);
+            painter.circle_stroke(lens, u * 0.32, st);
+            painter.line_segment([Pos2::new(lens.x + u * 0.22, lens.y + u * 0.22), Pos2::new(c.x + u * 0.72, c.y + u * 0.68)], st);
+        }
+        SymbolIcon::PromptTemplate => {
+            // 4-point AI sparkle + prompt chevron lines
+            let sp = Pos2::new(c.x - u * 0.34, c.y - u * 0.30);
+            painter.line_segment([Pos2::new(sp.x, sp.y - u * 0.38), Pos2::new(sp.x, sp.y + u * 0.38)], st);
+            painter.line_segment([Pos2::new(sp.x - u * 0.38, sp.y), Pos2::new(sp.x + u * 0.38, sp.y)], st);
+            painter.line_segment([Pos2::new(c.x + u * 0.14, c.y - u * 0.22), Pos2::new(c.x + u * 0.68, c.y - u * 0.22)], st);
+            painter.line_segment([Pos2::new(c.x - u * 0.48, c.y + u * 0.26), Pos2::new(c.x + u * 0.68, c.y + u * 0.26)], thin);
+            painter.line_segment([Pos2::new(c.x - u * 0.48, c.y + u * 0.56), Pos2::new(c.x + u * 0.38, c.y + u * 0.56)], thin);
+        }
+        SymbolIcon::Guardrail => {
+            // Safety shield with horizontal barrier bar + checkmark
+            let sh = vec![
+                Pos2::new(c.x, c.y - u * 0.84),
+                Pos2::new(c.x + u * 0.68, c.y - u * 0.50),
+                Pos2::new(c.x + u * 0.56, c.y + u * 0.30),
+                Pos2::new(c.x, c.y + u * 0.84),
+                Pos2::new(c.x - u * 0.56, c.y + u * 0.30),
+                Pos2::new(c.x - u * 0.68, c.y - u * 0.50),
+            ];
+            painter.add(egui::Shape::closed_line(sh, st));
+            painter.line_segment([Pos2::new(c.x - u * 0.30, c.y + u * 0.04), Pos2::new(c.x - u * 0.06, c.y + u * 0.30)], st);
+            painter.line_segment([Pos2::new(c.x - u * 0.06, c.y + u * 0.30), Pos2::new(c.x + u * 0.36, c.y - u * 0.26)], st);
         }
     }
 }

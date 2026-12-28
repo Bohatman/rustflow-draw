@@ -310,6 +310,27 @@ pub enum SymbolIcon {
     MsDefender,
     MsCopilot,
     MsSqlServer,
+    // Team, Human, Agile & AI Agents
+    HumanLead,
+    Developer,
+    ProductOwner,
+    Stakeholder,
+    Squad,
+    HumanInLoop,
+    Sprint,
+    KanbanBoard,
+    Backlog,
+    UserStory,
+    Standup,
+    Retrospective,
+    AiAgent,
+    MultiAgent,
+    Orchestrator,
+    AgentTool,
+    AgentMemory,
+    RagPipeline,
+    PromptTemplate,
+    Guardrail,
 }
 
 /// Canonical silhouette shared by 2D symbol badges, 3D extruded symbols, and PNG/GIF exports
@@ -364,7 +385,8 @@ impl SymbolIcon {
             | SymbolIcon::Storage
             | SymbolIcon::Elasticsearch
             | SymbolIcon::Snowflake
-            | SymbolIcon::MsSqlServer => SymbolShape::Cylinder,
+            | SymbolIcon::MsSqlServer
+            | SymbolIcon::AgentMemory => SymbolShape::Cylinder,
 
             // Servers, Compute, Containers, Brokers -> Square (2D) / Server Rack Tower (3D)
             SymbolIcon::AwsEc2
@@ -414,7 +436,8 @@ impl SymbolIcon {
             | SymbolIcon::Vpn
             | SymbolIcon::Lock
             | SymbolIcon::Key
-            | SymbolIcon::MsDefender => SymbolShape::Shield,
+            | SymbolIcon::MsDefender
+            | SymbolIcon::Guardrail => SymbolShape::Shield,
 
             // Clouds, CDNs, Global Edge -> Cloud (2D & 3D)
             SymbolIcon::AwsCloudFront
@@ -488,11 +511,20 @@ impl SymbolIcon {
             | SymbolIcon::Dbt
             | SymbolIcon::AzureMonitor
             | SymbolIcon::MsPowerBi
-            | SymbolIcon::MsCopilot => SymbolShape::Diamond,
+            | SymbolIcon::MsCopilot
+            | SymbolIcon::AiAgent
+            | SymbolIcon::MultiAgent
+            | SymbolIcon::Orchestrator => SymbolShape::Diamond,
 
             // Users / Actors -> Circle (2D & 3D Disc)
             SymbolIcon::User
             | SymbolIcon::Users
+            | SymbolIcon::HumanLead
+            | SymbolIcon::Developer
+            | SymbolIcon::ProductOwner
+            | SymbolIcon::Stakeholder
+            | SymbolIcon::Squad
+            | SymbolIcon::HumanInLoop
             | SymbolIcon::MsSharePoint
             | SymbolIcon::MsPowerPoint => SymbolShape::Circle,
 

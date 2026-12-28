@@ -3564,6 +3564,179 @@ impl HeadlessFramebuffer {
                 self.draw_thick_line_aa(Point::new(cx - u * 0.66, cy + u * 0.06), Point::new(cx + u * 0.66, cy + u * 0.06), white, thin);
                 self.draw_thick_line_aa(Point::new(cx - u * 0.66, cy + u * 0.56), Point::new(cx + u * 0.66, cy + u * 0.56), white, sw);
             }
+            SymbolIcon::HumanLead => {
+                let crown = [
+                    Point::new(cx - u * 0.42, cy - u * 0.50),
+                    Point::new(cx - u * 0.34, cy - u * 0.80),
+                    Point::new(cx - u * 0.14, cy - u * 0.62),
+                    Point::new(cx, cy - u * 0.86),
+                    Point::new(cx + u * 0.14, cy - u * 0.62),
+                    Point::new(cx + u * 0.34, cy - u * 0.80),
+                    Point::new(cx + u * 0.42, cy - u * 0.50),
+                ];
+                self.draw_polyline_aa(&crown, white, thin);
+                self.fill_circle_aa(cx.round() as i32, (cy - u * 0.16).round() as i32, (u * 0.30).round().max(2.0) as i32, white);
+                let body = rounded_rect_polygon(cx - u * 0.58, cy + u * 0.24, u * 1.16, u * 0.58, u * 0.26);
+                self.fill_polygon(&body, white);
+            }
+            SymbolIcon::Developer => {
+                self.draw_thick_line_aa(Point::new(cx - u * 0.34, cy - u * 0.42), Point::new(cx - u * 0.72, cy), white, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.72, cy), Point::new(cx - u * 0.34, cy + u * 0.42), white, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.34, cy - u * 0.42), Point::new(cx + u * 0.72, cy), white, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.72, cy), Point::new(cx + u * 0.34, cy + u * 0.42), white, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.14, cy - u * 0.52), Point::new(cx - u * 0.14, cy + u * 0.52), white, sw);
+            }
+            SymbolIcon::ProductOwner => {
+                self.stroke_circle_aa(cx.round() as i32, cy.round() as i32, (u * 0.72).round().max(2.0) as i32, white, sw);
+                self.stroke_circle_aa(cx.round() as i32, cy.round() as i32, (u * 0.40).round().max(2.0) as i32, white, thin);
+                self.fill_circle_aa(cx.round() as i32, cy.round() as i32, (u * 0.18).round().max(2.0) as i32, white);
+            }
+            SymbolIcon::Stakeholder => {
+                stroke_rect(self, cx - u * 0.28, cy - u * 0.68, u * 0.56, u * 0.34, u * 0.10, sw);
+                stroke_rect(self, cx - u * 0.72, cy - u * 0.36, u * 1.44, u * 1.00, u * 0.14, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.72, cy + u * 0.08), Point::new(cx + u * 0.72, cy + u * 0.08), white, thin);
+            }
+            SymbolIcon::Squad => {
+                for (dx, dy, r, bw) in [(-0.48_f32, 0.06_f32, 0.20_f32, 0.28_f32), (0.48, 0.06, 0.20, 0.28), (0.0, -0.10, 0.26, 0.38)] {
+                    let px = cx + u * dx;
+                    let py = cy + u * dy;
+                    self.fill_circle_aa(px.round() as i32, (py - u * 0.32).round() as i32, (u * r).round().max(2.0) as i32, white);
+                    let body = rounded_rect_polygon(px - u * bw, py + u * 0.04, u * bw * 2.0, u * 0.60, u * 0.18);
+                    self.fill_polygon(&body, white);
+                }
+            }
+            SymbolIcon::HumanInLoop => {
+                self.stroke_circle_aa(cx.round() as i32, cy.round() as i32, (u * 0.76).round().max(2.0) as i32, white, thin);
+                self.fill_circle_aa(cx.round() as i32, (cy - u * 0.24).round() as i32, (u * 0.24).round().max(2.0) as i32, white);
+                let body = rounded_rect_polygon(cx - u * 0.42, cy + u * 0.10, u * 0.84, u * 0.42, u * 0.18);
+                self.fill_polygon(&body, white);
+            }
+            SymbolIcon::Sprint => {
+                let pts: Vec<Point> = (0..=14)
+                    .map(|i| {
+                        let a = -std::f32::consts::FRAC_PI_2 + (i as f32 / 14.0) * std::f32::consts::PI * 1.55;
+                        Point::new(cx + a.cos() * u * 0.56, cy - u * 0.08 + a.sin() * u * 0.56)
+                    })
+                    .collect();
+                self.draw_polyline_aa(&pts, white, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.58, cy + u * 0.64), Point::new(cx + u * 0.66, cy + u * 0.64), white, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.44, cy + u * 0.46), Point::new(cx + u * 0.66, cy + u * 0.64), white, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.44, cy + u * 0.82), Point::new(cx + u * 0.66, cy + u * 0.64), white, sw);
+            }
+            SymbolIcon::KanbanBoard => {
+                stroke_rect(self, cx - u * 0.74, cy - u * 0.62, u * 1.48, u * 1.24, u * 0.12, sw);
+                for (dx, ch) in [(-0.42_f32, 0.76_f32), (0.0, 0.50), (0.42, 0.64)] {
+                    let col = rounded_rect_polygon(cx + u * (dx - 0.14), cy - u * 0.42, u * 0.28, u * ch, 1.5);
+                    self.fill_polygon(&col, white);
+                }
+            }
+            SymbolIcon::Backlog => {
+                for dy in [-0.46_f32, 0.0, 0.46] {
+                    let row = rounded_rect_polygon(cx - u * 0.34, cy + u * (dy - 0.12), u * 1.04, u * 0.24, 1.5);
+                    self.fill_polygon(&row, white);
+                    self.fill_circle_aa((cx - u * 0.56).round() as i32, (cy + u * dy).round() as i32, (u * 0.14).round().max(2.0) as i32, white);
+                }
+            }
+            SymbolIcon::UserStory => {
+                stroke_rect(self, cx - u * 0.64, cy - u * 0.72, u * 1.28, u * 1.44, u * 0.14, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.64, cy - u * 0.30), Point::new(cx + u * 0.64, cy - u * 0.30), white, thin);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.40, cy + u * 0.04), Point::new(cx + u * 0.42, cy + u * 0.04), white, thin);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.40, cy + u * 0.36), Point::new(cx + u * 0.24, cy + u * 0.36), white, thin);
+            }
+            SymbolIcon::Standup => {
+                stroke_rect(self, cx - u * 0.72, cy - u * 0.62, u * 1.44, u * 0.94, u * 0.20, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.28, cy + u * 0.32), Point::new(cx - u * 0.44, cy + u * 0.70), white, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.44, cy + u * 0.70), Point::new(cx + u * 0.04, cy + u * 0.32), white, sw);
+                for dx in [-0.34_f32, 0.0, 0.34] {
+                    self.fill_circle_aa((cx + u * dx).round() as i32, (cy - u * 0.15).round() as i32, (u * 0.12).round().max(2.0) as i32, white);
+                }
+            }
+            SymbolIcon::Retrospective => {
+                stroke_rect(self, cx - u * 0.72, cy - u * 0.59, u * 1.44, u * 1.18, u * 0.14, sw);
+                self.draw_thick_line_aa(Point::new(cx, cy - u * 0.59), Point::new(cx, cy + u * 0.59), white, thin);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.52, cy), Point::new(cx - u * 0.18, cy), white, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.35, cy - u * 0.18), Point::new(cx - u * 0.35, cy + u * 0.18), white, sw);
+                let tri = [
+                    Point::new(cx + u * 0.35, cy - u * 0.20),
+                    Point::new(cx + u * 0.54, cy + u * 0.18),
+                    Point::new(cx + u * 0.16, cy + u * 0.18),
+                    Point::new(cx + u * 0.35, cy - u * 0.20),
+                ];
+                self.draw_polyline_aa(&tri, white, thin);
+            }
+            SymbolIcon::AiAgent => {
+                self.draw_thick_line_aa(Point::new(cx, cy - u * 0.76), Point::new(cx, cy - u * 0.42), white, sw);
+                self.fill_circle_aa(cx.round() as i32, (cy - u * 0.80).round() as i32, (u * 0.14).round().max(2.0) as i32, white);
+                stroke_rect(self, cx - u * 0.66, cy - u * 0.42, u * 1.32, u * 1.04, u * 0.22, sw);
+                self.fill_circle_aa((cx - u * 0.26).round() as i32, (cy + u * 0.02).round() as i32, (u * 0.15).round().max(2.0) as i32, white);
+                self.fill_circle_aa((cx + u * 0.26).round() as i32, (cy + u * 0.02).round() as i32, (u * 0.15).round().max(2.0) as i32, white);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.24, cy + u * 0.36), Point::new(cx + u * 0.24, cy + u * 0.36), white, thin);
+            }
+            SymbolIcon::MultiAgent => {
+                let p0 = Point::new(cx, cy - u * 0.56);
+                let p1 = Point::new(cx - u * 0.56, cy + u * 0.44);
+                let p2 = Point::new(cx + u * 0.56, cy + u * 0.44);
+                self.draw_thick_line_aa(p0, p1, white, thin);
+                self.draw_thick_line_aa(p1, p2, white, thin);
+                self.draw_thick_line_aa(p2, p0, white, thin);
+                let r = (u * 0.24).round().max(2.0) as i32;
+                for p in [p0, p1, p2] {
+                    self.fill_circle_aa(p.x.round() as i32, p.y.round() as i32, r, white);
+                }
+            }
+            SymbolIcon::Orchestrator => {
+                let hub = [
+                    Point::new(cx, cy - u * 0.30),
+                    Point::new(cx + u * 0.30, cy),
+                    Point::new(cx, cy + u * 0.30),
+                    Point::new(cx - u * 0.30, cy),
+                ];
+                for (dx, dy) in [(-0.62_f32, -0.52_f32), (0.62, -0.52), (-0.62, 0.52), (0.62, 0.52)] {
+                    let p = Point::new(cx + u * dx, cy + u * dy);
+                    self.draw_thick_line_aa(Point::new(cx, cy), p, white, thin);
+                    self.fill_circle_aa(p.x.round() as i32, p.y.round() as i32, (u * 0.18).round().max(2.0) as i32, white);
+                }
+                self.fill_polygon(&hub, white);
+            }
+            SymbolIcon::AgentTool => {
+                let plug = rounded_rect_polygon(cx - u * 0.34, cy - u * 0.24, u * 0.68, u * 0.58, u * 0.14);
+                self.fill_polygon(&plug, white);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.18, cy - u * 0.68), Point::new(cx - u * 0.18, cy - u * 0.24), white, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.18, cy - u * 0.68), Point::new(cx + u * 0.18, cy - u * 0.24), white, sw);
+                self.draw_thick_line_aa(Point::new(cx, cy + u * 0.34), Point::new(cx, cy + u * 0.74), white, sw);
+            }
+            SymbolIcon::AgentMemory => {
+                self.stroke_circle_aa(cx.round() as i32, cy.round() as i32, (u * 0.68).round().max(2.0) as i32, white, sw);
+                self.stroke_circle_aa(cx.round() as i32, cy.round() as i32, (u * 0.38).round().max(2.0) as i32, white, thin);
+                self.fill_circle_aa(cx.round() as i32, cy.round() as i32, (u * 0.16).round().max(2.0) as i32, white);
+            }
+            SymbolIcon::RagPipeline => {
+                stroke_rect(self, cx - u * 0.64, cy - u * 0.68, u * 0.80, u * 1.24, u * 0.10, thin);
+                self.stroke_circle_aa((cx + u * 0.24).round() as i32, (cy + u * 0.18).round() as i32, (u * 0.32).round().max(2.0) as i32, white, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.46, cy + u * 0.40), Point::new(cx + u * 0.72, cy + u * 0.68), white, sw);
+            }
+            SymbolIcon::PromptTemplate => {
+                let sp = Point::new(cx - u * 0.34, cy - u * 0.30);
+                self.draw_thick_line_aa(Point::new(sp.x, sp.y - u * 0.38), Point::new(sp.x, sp.y + u * 0.38), white, sw);
+                self.draw_thick_line_aa(Point::new(sp.x - u * 0.38, sp.y), Point::new(sp.x + u * 0.38, sp.y), white, sw);
+                self.draw_thick_line_aa(Point::new(cx + u * 0.14, cy - u * 0.22), Point::new(cx + u * 0.68, cy - u * 0.22), white, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.48, cy + u * 0.26), Point::new(cx + u * 0.68, cy + u * 0.26), white, thin);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.48, cy + u * 0.56), Point::new(cx + u * 0.38, cy + u * 0.56), white, thin);
+            }
+            SymbolIcon::Guardrail => {
+                let sh = [
+                    Point::new(cx, cy - u * 0.84),
+                    Point::new(cx + u * 0.68, cy - u * 0.50),
+                    Point::new(cx + u * 0.56, cy + u * 0.30),
+                    Point::new(cx, cy + u * 0.84),
+                    Point::new(cx - u * 0.56, cy + u * 0.30),
+                    Point::new(cx - u * 0.68, cy - u * 0.50),
+                    Point::new(cx, cy - u * 0.84),
+                ];
+                self.draw_polyline_aa(&sh, white, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.30, cy + u * 0.04), Point::new(cx - u * 0.06, cy + u * 0.30), white, sw);
+                self.draw_thick_line_aa(Point::new(cx - u * 0.06, cy + u * 0.30), Point::new(cx + u * 0.36, cy - u * 0.26), white, sw);
+            }
         }
     }
 }
@@ -3757,6 +3930,26 @@ fn raster_icon_accent(icon: rustflow_core::SymbolIcon) -> [u8; 4] {
         SymbolIcon::MsDefender => [15, 108, 189, 255],
         SymbolIcon::MsCopilot => [124, 58, 237, 255],
         SymbolIcon::MsSqlServer => [204, 41, 39, 255],
+        SymbolIcon::HumanLead => [67, 56, 202, 255],
+        SymbolIcon::Developer => [37, 99, 235, 255],
+        SymbolIcon::ProductOwner => [13, 148, 136, 255],
+        SymbolIcon::Stakeholder => [51, 65, 85, 255],
+        SymbolIcon::Squad => [2, 132, 199, 255],
+        SymbolIcon::HumanInLoop => [5, 150, 105, 255],
+        SymbolIcon::Sprint => [124, 58, 237, 255],
+        SymbolIcon::KanbanBoard => [2, 132, 199, 255],
+        SymbolIcon::Backlog => [217, 119, 6, 255],
+        SymbolIcon::UserStory => [234, 88, 12, 255],
+        SymbolIcon::Standup => [8, 145, 178, 255],
+        SymbolIcon::Retrospective => [225, 29, 72, 255],
+        SymbolIcon::AiAgent => [124, 58, 237, 255],
+        SymbolIcon::MultiAgent => [192, 38, 211, 255],
+        SymbolIcon::Orchestrator => [79, 70, 229, 255],
+        SymbolIcon::AgentTool => [15, 118, 110, 255],
+        SymbolIcon::AgentMemory => [14, 116, 144, 255],
+        SymbolIcon::RagPipeline => [29, 78, 216, 255],
+        SymbolIcon::PromptTemplate => [180, 83, 9, 255],
+        SymbolIcon::Guardrail => [4, 120, 87, 255],
     }
 }
 

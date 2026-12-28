@@ -3936,6 +3936,7 @@ impl BohatDrawApp {
                             StencilCategory::Microsoft => "Microsoft",
                             StencilCategory::Gcp => "Gcp",
                             StencilCategory::InfraDevOps => "InfraDevOps",
+                            StencilCategory::TeamAgileAi => "TeamAgileAi",
                             StencilCategory::Standard => "Standard",
                             StencilCategory::Flowchart => "Flowchart",
                             StencilCategory::Network => "Network",

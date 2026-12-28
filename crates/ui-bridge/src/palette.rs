@@ -11,6 +11,7 @@ pub enum StencilCategory {
     Azure,
     Microsoft,
     InfraDevOps,
+    TeamAgileAi,
     Standard,
     Uml,
     Bpmn,
@@ -291,6 +292,31 @@ impl PaletteCatalog {
             icon_item("ms.copilot", "Microsoft Copilot", StencilCategory::Microsoft, "AI & Security", SymbolIcon::MsCopilot, &["microsoft", "ms", "copilot", "ai", "llm", "assistant", "agent", "m365"]),
             icon_item("ms.defender", "Microsoft Defender", StencilCategory::Microsoft, "AI & Security", SymbolIcon::MsDefender, &["microsoft", "ms", "defender", "security", "edr", "siem", "sentinel", "intune", "m365"]),
             icon_item("ms.sqlserver", "SQL Server", StencilCategory::Microsoft, "Data", SymbolIcon::MsSqlServer, &["microsoft", "ms", "sql", "sqlserver", "mssql", "database", "db", "rdbms"]),
+
+            // Team, Agile, Human & AI Agents
+            // — Human & Team
+            icon_item("team.lead", "Tech Lead / Mgr", StencilCategory::TeamAgileAi, "Human", SymbolIcon::HumanLead, &["team", "human", "lead", "manager", "tech lead", "architect", "em", "person", "people"]),
+            icon_item("team.dev", "Engineer / Dev", StencilCategory::TeamAgileAi, "Human", SymbolIcon::Developer, &["team", "human", "developer", "engineer", "dev", "coder", "swe", "programmer", "person"]),
+            icon_item("team.po", "Product Owner", StencilCategory::TeamAgileAi, "Human", SymbolIcon::ProductOwner, &["team", "human", "product", "owner", "po", "pm", "agile", "scrum", "person"]),
+            icon_item("team.stakeholder", "Stakeholder", StencilCategory::TeamAgileAi, "Human", SymbolIcon::Stakeholder, &["team", "human", "stakeholder", "exec", "sponsor", "client", "business", "person"]),
+            icon_item("team.squad", "Squad / Team", StencilCategory::TeamAgileAi, "Human", SymbolIcon::Squad, &["team", "human", "squad", "pod", "scrum", "agile", "crew", "group", "people"]),
+            icon_item("team.hitl", "Human-in-Loop", StencilCategory::TeamAgileAi, "Human", SymbolIcon::HumanInLoop, &["team", "human", "hitl", "human in the loop", "review", "approval", "ai", "agent", "feedback"]),
+            // — Agile & Delivery
+            icon_item("agile.sprint", "Sprint / Cycle", StencilCategory::TeamAgileAi, "Agile", SymbolIcon::Sprint, &["agile", "scrum", "sprint", "iteration", "cycle", "delivery", "team"]),
+            icon_item("agile.kanban", "Kanban Board", StencilCategory::TeamAgileAi, "Agile", SymbolIcon::KanbanBoard, &["agile", "kanban", "board", "columns", "wip", "tasks", "jira", "team"]),
+            icon_item("agile.backlog", "Backlog", StencilCategory::TeamAgileAi, "Agile", SymbolIcon::Backlog, &["agile", "scrum", "backlog", "prioritized", "roadmap", "queue", "team"]),
+            icon_item("agile.story", "User Story", StencilCategory::TeamAgileAi, "Agile", SymbolIcon::UserStory, &["agile", "scrum", "story", "epic", "ticket", "issue", "card", "task"]),
+            icon_item("agile.standup", "Daily Standup", StencilCategory::TeamAgileAi, "Agile", SymbolIcon::Standup, &["agile", "scrum", "standup", "daily", "sync", "huddle", "meeting", "team"]),
+            icon_item("agile.retro", "Retro / Review", StencilCategory::TeamAgileAi, "Agile", SymbolIcon::Retrospective, &["agile", "scrum", "retro", "retrospective", "review", "demo", "feedback", "team"]),
+            // — AI & Agents
+            icon_item("ai.agent", "AI Agent", StencilCategory::TeamAgileAi, "AI Agents", SymbolIcon::AiAgent, &["ai", "agent", "autonomous", "bot", "llm", "assistant", "copilot", "worker"]),
+            icon_item("ai.multi_agent", "Agent Swarm", StencilCategory::TeamAgileAi, "AI Agents", SymbolIcon::MultiAgent, &["ai", "agent", "multi-agent", "swarm", "crew", "team", "mesh", "llm"]),
+            icon_item("ai.orchestrator", "Orchestrator", StencilCategory::TeamAgileAi, "AI Agents", SymbolIcon::Orchestrator, &["ai", "agent", "orchestrator", "coordinator", "router", "supervisor", "planner", "llm"]),
+            icon_item("ai.tool", "Tool / MCP", StencilCategory::TeamAgileAi, "AI Agents", SymbolIcon::AgentTool, &["ai", "agent", "tool", "mcp", "function", "plugin", "skill", "action", "api"]),
+            icon_item("ai.memory", "Agent Memory", StencilCategory::TeamAgileAi, "AI Agents", SymbolIcon::AgentMemory, &["ai", "agent", "memory", "vector", "embedding", "state", "context", "store"]),
+            icon_item("ai.rag", "RAG / Knowledge", StencilCategory::TeamAgileAi, "AI Agents", SymbolIcon::RagPipeline, &["ai", "agent", "rag", "retrieval", "knowledge", "search", "docs", "llm"]),
+            icon_item("ai.prompt", "Prompt / Spec", StencilCategory::TeamAgileAi, "AI Agents", SymbolIcon::PromptTemplate, &["ai", "agent", "prompt", "system", "instruction", "context", "template", "llm"]),
+            icon_item("ai.guardrail", "Guardrail / Eval", StencilCategory::TeamAgileAi, "AI Agents", SymbolIcon::Guardrail, &["ai", "agent", "guardrail", "safety", "eval", "policy", "judge", "verify"]),
 
             // Standard System Icons
             icon_item("std.user", "User", StencilCategory::Standard, "", SymbolIcon::User, &["user", "person", "client", "actor"]),
