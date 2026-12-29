@@ -2367,6 +2367,7 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
 }
 
 fn render_text_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
+    let scn_salt = app.bridge.scene.active_scenario_id.clone().unwrap_or_default();
     if let Some(&nid) = app.bridge.selection.selected_nodes.first() {
         let mut changed = false;
         if let Some(node) = app.bridge.scene.get_node_mut(nid) {
@@ -2401,6 +2402,7 @@ fn render_text_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                 });
                 let mut remove_idx = None;
                 for (idx, item) in node.timeline_items.iter_mut().enumerate() {
+                    ui.push_id((&scn_salt, idx), |ui| {
                     ui.horizontal(|ui| {
                         if !is_gantt {
                             if ui.add(egui::TextEdit::singleline(&mut item.date).desired_width(42.0).hint_text("Date")).changed() {
@@ -2435,6 +2437,7 @@ fn render_text_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                             }
                         });
                     }
+                    });
                 }
                 if let Some(i) = remove_idx {
                     if i < node.timeline_items.len() {

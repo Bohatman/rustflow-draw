@@ -2116,6 +2116,26 @@ impl SceneGraph {
     pub fn insert_node(&mut self, node: Node) {
         self.next_id = self.next_id.max(node.id.saturating_add(1));
         self.node_rtree.upsert(node.id, node.bounds);
+        if self.active_scenario_id.is_some() && !self.scenario_base_nodes.contains_key(&node.id) {
+            self.scenario_base_nodes.insert(
+                node.id,
+                ScenarioNodeBaseSnapshot {
+                    title: node.title.clone(),
+                    body: node.body.clone(),
+                    visible: node.visible,
+                    fill: node.style.fill,
+                    stroke: node.style.stroke,
+                    opacity: node.style.opacity,
+                    status_effect: node.style.status_effect,
+                    flow_rule: node.flow_rule.clone(),
+                    instance_count: node.instance_count,
+                    text_style: node.text_style.clone(),
+                    chart_kind: node.chart_kind,
+                    chart_points: node.chart_points.clone(),
+                    timeline_items: node.timeline_items.clone(),
+                },
+            );
+        }
         if let Some(&idx) = self.node_index.get(&node.id) {
             if let Some(existing) = self.nodes.get_mut(idx) {
                 if existing.id == node.id {
@@ -2231,6 +2251,19 @@ impl SceneGraph {
     pub fn insert_edge(&mut self, edge: Edge) {
         self.next_id = self.next_id.max(edge.id.saturating_add(1));
         let eid = edge.id;
+        if self.active_scenario_id.is_some() && !self.scenario_base_edges.contains_key(&eid) {
+            self.scenario_base_edges.insert(
+                eid,
+                ScenarioEdgeBaseSnapshot {
+                    label: edge.label.clone(),
+                    label_style: edge.label_style.clone(),
+                    stroke: edge.stroke,
+                    stroke_width: edge.stroke_width,
+                    animation: edge.animation.clone(),
+                    latency_ms: edge.latency_ms,
+                },
+            );
+        }
         let new_src = edge.source_node;
         let new_dst = edge.target_node;
         let bounds = self.compute_edge_bounds(&edge);
@@ -3400,5 +3433,42 @@ mod tests {
         let (p1_src, _, _, _) = graph.edge_endpoints(&e1).unwrap();
         let (p2_src, _, _, _) = graph.edge_endpoints(&e2).unwrap();
         assert!(p1_src.y < p2_src.y - 10.0, "expected distributed non-crossing ports: p1={p1_src:?}, p2={p2_src:?}");
+    }
+
+    #[test]
+    fn scenario_timeline_and_text_style_isolation() {
+        let mut graph = SceneGraph::new();
+        let tl1 = Node::new_shape(1, "Roadmap", Rect::new(0.0, 0.0, 480.0, 190.0), ShapeKind::Timeline);
+        graph.insert_node(tl1);
+        assert_eq!(graph.get_node(1).unwrap().timeline_items[0].date, "Q1");
+
+        // Create Scenario 1 and change date to 2026, AND drop a second Timeline while inside Scenario 1
+        let s1 = graph.create_scenario("2026 Plan", false);
+        graph.get_node_mut(1).unwrap().timeline_items[0].date = "2026".into();
+        let tl2 = Node::new_shape(2, "Extra Roadmap", Rect::new(0.0, 220.0, 480.0, 190.0), ShapeKind::Timeline);
+        graph.insert_node(tl2);
+        graph.get_node_mut(2).unwrap().timeline_items[0].date = "2026-B".into();
+
+        // Create Scenario 2 and change dates to 2027
+        let s2 = graph.create_scenario("2027 Plan", false);
+        assert_eq!(graph.get_node(1).unwrap().timeline_items[0].date, "Q1");
+        assert_eq!(graph.get_node(2).unwrap().timeline_items[0].date, "Q1");
+        graph.get_node_mut(1).unwrap().timeline_items[0].date = "2027".into();
+        graph.get_node_mut(2).unwrap().timeline_items[0].date = "2027-B".into();
+
+        // Switch back to Scenario 1 -> must show 2026 / 2026-B
+        graph.switch_scenario(Some(&s1));
+        assert_eq!(graph.get_node(1).unwrap().timeline_items[0].date, "2026");
+        assert_eq!(graph.get_node(2).unwrap().timeline_items[0].date, "2026-B");
+
+        // Switch to Base -> must show Q1 / Q1
+        graph.switch_scenario(None);
+        assert_eq!(graph.get_node(1).unwrap().timeline_items[0].date, "Q1");
+        assert_eq!(graph.get_node(2).unwrap().timeline_items[0].date, "Q1");
+
+        // Switch to Scenario 2 -> must show 2027 / 2027-B
+        graph.switch_scenario(Some(&s2));
+        assert_eq!(graph.get_node(1).unwrap().timeline_items[0].date, "2027");
+        assert_eq!(graph.get_node(2).unwrap().timeline_items[0].date, "2027-B");
     }
 }
