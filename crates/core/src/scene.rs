@@ -1533,6 +1533,14 @@ pub struct ScenarioNodeDelta {
     pub flow_rule: Option<NodeFlowRule>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance_count: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_style: Option<TextStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart_kind: Option<ChartKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart_points: Option<Vec<ChartDataPoint>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline_items: Option<Vec<TimelineItem>>,
 }
 
 impl ScenarioNodeDelta {
@@ -1546,6 +1554,10 @@ impl ScenarioNodeDelta {
             && self.status_effect.is_none()
             && self.flow_rule.is_none()
             && self.instance_count.is_none()
+            && self.text_style.is_none()
+            && self.chart_kind.is_none()
+            && self.chart_points.is_none()
+            && self.timeline_items.is_none()
     }
 }
 
@@ -1554,6 +1566,8 @@ impl ScenarioNodeDelta {
 pub struct ScenarioEdgeDelta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_style: Option<EdgeLabelStyle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<ColorRgba>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1567,6 +1581,7 @@ pub struct ScenarioEdgeDelta {
 impl ScenarioEdgeDelta {
     pub fn is_empty(&self) -> bool {
         self.label.is_none()
+            && self.label_style.is_none()
             && self.stroke.is_none()
             && self.stroke_width.is_none()
             && self.animation.is_none()
@@ -1598,11 +1613,16 @@ struct ScenarioNodeBaseSnapshot {
     status_effect: NodeStatusEffect,
     flow_rule: NodeFlowRule,
     instance_count: u16,
+    text_style: TextStyle,
+    chart_kind: ChartKind,
+    chart_points: Vec<ChartDataPoint>,
+    timeline_items: Vec<TimelineItem>,
 }
 
 #[derive(Debug, Clone)]
 struct ScenarioEdgeBaseSnapshot {
     label: String,
+    label_style: EdgeLabelStyle,
     stroke: ColorRgba,
     stroke_width: f32,
     animation: EdgeAnimation,
@@ -1694,6 +1714,22 @@ impl SceneGraph {
                     d.instance_count = Some(node.instance_count);
                     node.instance_count = base.instance_count;
                 }
+                if node.text_style != base.text_style {
+                    d.text_style = Some(node.text_style.clone());
+                    node.text_style = base.text_style.clone();
+                }
+                if node.chart_kind != base.chart_kind {
+                    d.chart_kind = Some(node.chart_kind);
+                    node.chart_kind = base.chart_kind;
+                }
+                if node.chart_points != base.chart_points {
+                    d.chart_points = Some(node.chart_points.clone());
+                    node.chart_points = base.chart_points.clone();
+                }
+                if node.timeline_items != base.timeline_items {
+                    d.timeline_items = Some(node.timeline_items.clone());
+                    node.timeline_items = base.timeline_items.clone();
+                }
                 if !d.is_empty() {
                     node_deltas.insert(node.id, d);
                 }
@@ -1706,6 +1742,10 @@ impl SceneGraph {
                 if edge.label != base.label {
                     d.label = Some(edge.label.clone());
                     edge.label = base.label.clone();
+                }
+                if edge.label_style != base.label_style {
+                    d.label_style = Some(edge.label_style.clone());
+                    edge.label_style = base.label_style.clone();
                 }
                 if edge.stroke != base.stroke {
                     d.stroke = Some(edge.stroke);
@@ -1762,6 +1802,10 @@ impl SceneGraph {
                     status_effect: node.style.status_effect,
                     flow_rule: node.flow_rule.clone(),
                     instance_count: node.instance_count,
+                    text_style: node.text_style.clone(),
+                    chart_kind: node.chart_kind,
+                    chart_points: node.chart_points.clone(),
+                    timeline_items: node.timeline_items.clone(),
                 },
             );
         }
@@ -1771,6 +1815,7 @@ impl SceneGraph {
                 edge.id,
                 ScenarioEdgeBaseSnapshot {
                     label: edge.label.clone(),
+                    label_style: edge.label_style.clone(),
                     stroke: edge.stroke,
                     stroke_width: edge.stroke_width,
                     animation: edge.animation.clone(),
@@ -1807,12 +1852,27 @@ impl SceneGraph {
                 if let Some(ic) = d.instance_count {
                     node.instance_count = ic;
                 }
+                if let Some(ref ts) = d.text_style {
+                    node.text_style = ts.clone();
+                }
+                if let Some(ck) = d.chart_kind {
+                    node.chart_kind = ck;
+                }
+                if let Some(ref cp) = d.chart_points {
+                    node.chart_points = cp.clone();
+                }
+                if let Some(ref ti) = d.timeline_items {
+                    node.timeline_items = ti.clone();
+                }
             }
         }
         for edge in &mut self.edges {
             if let Some(d) = sc.edge_deltas.get(&edge.id) {
                 if let Some(ref l) = d.label {
                     edge.label = l.clone();
+                }
+                if let Some(ref ls) = d.label_style {
+                    edge.label_style = ls.clone();
                 }
                 if let Some(c) = d.stroke {
                     edge.stroke = c;
@@ -1895,6 +1955,10 @@ impl SceneGraph {
             || node.style.status_effect != base.status_effect
             || node.flow_rule != base.flow_rule
             || node.instance_count != base.instance_count
+            || node.text_style != base.text_style
+            || node.chart_kind != base.chart_kind
+            || node.chart_points != base.chart_points
+            || node.timeline_items != base.timeline_items
     }
 
     pub fn is_edge_overridden_in_scenario(&self, edge_id: EdgeId) -> bool {
@@ -1908,6 +1972,7 @@ impl SceneGraph {
             return false;
         };
         edge.label != base.label
+            || edge.label_style != base.label_style
             || edge.stroke != base.stroke
             || (edge.stroke_width - base.stroke_width).abs() > 1e-4
             || edge.animation != base.animation
@@ -1945,6 +2010,10 @@ impl SceneGraph {
             node.style.status_effect = base.status_effect;
             node.flow_rule = base.flow_rule;
             node.instance_count = base.instance_count;
+            node.text_style = base.text_style;
+            node.chart_kind = base.chart_kind;
+            node.chart_points = base.chart_points;
+            node.timeline_items = base.timeline_items;
             if let Some(ref aid) = self.active_scenario_id {
                 if let Some(sc) = self.scenarios.iter_mut().find(|s| s.id == *aid) {
                     sc.node_deltas.remove(&node_id);
@@ -1961,6 +2030,7 @@ impl SceneGraph {
         };
         if let Some(edge) = self.get_edge_mut(edge_id) {
             edge.label = base.label;
+            edge.label_style = base.label_style;
             edge.stroke = base.stroke;
             edge.stroke_width = base.stroke_width;
             edge.animation = base.animation;
