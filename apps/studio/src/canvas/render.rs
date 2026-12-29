@@ -1091,16 +1091,23 @@ pub(super) fn draw_node(
             painter.circle_stroke(Pos2::new(srect.center().x, srect.max.y - 10.0), 4.0, stroke);
         }
         ShapeKind::Section => {
+            let is_scenario_scope = app.bridge.scene.scenario_scope_node == Some(node.id);
             painter.rect_filled(srect, CornerRadius::same(corner as u8), fill);
             let zoom = app.bridge.viewport.zoom;
             let header_h = (24.0 * zoom).clamp(4.0, 96.0);
             let header_rect = EguiRect::from_min_size(srect.min, Vec2::new(srect.width(), header_h));
-            painter.rect_filled(
-                header_rect,
-                CornerRadius::same(corner as u8),
-                Color32::from_rgba_unmultiplied(185, 198, 224, (150.0 * opacity) as u8),
-            );
-            draw_rect_border(painter, srect, corner, stroke, node.style.border_style, dash_offset);
+            let hdr_fill = if is_scenario_scope {
+                Color32::from_rgba_unmultiplied(124, 58, 237, (42.0 * opacity) as u8)
+            } else {
+                Color32::from_rgba_unmultiplied(185, 198, 224, (150.0 * opacity) as u8)
+            };
+            painter.rect_filled(header_rect, CornerRadius::same(corner as u8), hdr_fill);
+            let sec_stroke = if is_scenario_scope {
+                Stroke::new((1.8 * zoom).clamp(1.2, 3.5), Color32::from_rgb(124, 58, 237))
+            } else {
+                stroke
+            };
+            draw_rect_border(painter, srect, corner, sec_stroke, node.style.border_style, dash_offset);
             let title_sz = (node.text_style.font_size.max(10.0) * zoom).clamp(2.5, 96.0);
             let editing_this = app.editing_node == Some(node.id) && !app.editing_focus_body;
             if title_sz >= 3.0 && !editing_this {
@@ -1111,6 +1118,23 @@ pub(super) fn draw_node(
                     FontId::proportional(title_sz),
                     to_color32(node.text_style.color),
                 );
+            }
+            // Inline Scenario tabs directly inside the Scenario Boundary section header (zero floating menu)
+            if is_scenario_scope && header_h >= 12.0 && srect.width() >= 110.0 {
+                let pills = section_scenario_pill_rects(srect, header_h, zoom, &app.bridge.scene);
+                let pill_font = (10.0 * zoom).clamp(7.0, 14.0);
+                for (prect, label, is_active, accent, _action) in pills {
+                    let bg = if is_active {
+                        accent
+                    } else {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 210)
+                    };
+                    let fg = if is_active { Color32::WHITE } else { accent };
+                    let cr = CornerRadius::same((prect.height() * 0.35).clamp(2.0, 6.0) as u8);
+                    painter.rect_filled(prect, cr, bg);
+                    painter.rect_stroke(prect, cr, Stroke::new(1.0_f32, accent.gamma_multiply(0.75)), egui::StrokeKind::Inside);
+                    painter.text(prect.center(), Align2::CENTER_CENTER, label, FontId::proportional(pill_font), fg);
+                }
             }
         }
         ShapeKind::FolderTree => {
@@ -3047,6 +3071,69 @@ pub fn draw_simple_layer_shape(
             painter.rect_stroke(r, 1.5, stroke, egui::StrokeKind::Inside);
         }
     }
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum SectionScenarioPillAction {
+    SelectBase,
+    SelectScenario(String),
+    AddScenario,
+}
+
+/// Shared layout for inline Scenario tabs drawn inside a Scenario Boundary Section header.
+pub(super) fn section_scenario_pill_rects(
+    srect: EguiRect,
+    header_h: f32,
+    zoom: f32,
+    scene: &rustflow_core::SceneGraph,
+) -> Vec<(EguiRect, String, bool, Color32, SectionScenarioPillAction)> {
+    let mut items: Vec<(String, bool, Color32, SectionScenarioPillAction)> = Vec::new();
+    let active_id = scene.active_scenario_id.as_deref();
+    items.push((
+        "Base".to_string(),
+        active_id.is_none(),
+        Color32::from_rgb(37, 99, 235),
+        SectionScenarioPillAction::SelectBase,
+    ));
+    for sc in &scene.scenarios {
+        let ac = sc.accent.map(to_color32).unwrap_or(Color32::from_rgb(124, 58, 237));
+        items.push((
+            sc.name.clone(),
+            active_id == Some(sc.id.as_str()),
+            ac,
+            SectionScenarioPillAction::SelectScenario(sc.id.clone()),
+        ));
+    }
+    items.push((
+        "+".to_string(),
+        false,
+        Color32::from_rgb(124, 58, 237),
+        SectionScenarioPillAction::AddScenario,
+    ));
+
+    let pad_x = (6.0 * zoom).clamp(3.0, 12.0);
+    let gap = (4.0 * zoom).clamp(2.0, 8.0);
+    let pill_h = (header_h * 0.72).clamp(11.0, 22.0);
+    let char_w = (6.0 * zoom).clamp(4.0, 9.0);
+    let min_x_limit = srect.min.x + (srect.width() * 0.28).max(40.0 * zoom);
+    let mut right_x = srect.max.x - pad_x;
+    let mut out = Vec::new();
+    for (label, is_active, accent, action) in items.into_iter().rev() {
+        let pw = (label.chars().count() as f32 * char_w + (10.0 * zoom).clamp(6.0, 16.0))
+            .clamp(16.0 * zoom.max(0.7), 110.0 * zoom.max(0.7));
+        let x0 = right_x - pw;
+        if x0 < min_x_limit {
+            break;
+        }
+        let prect = EguiRect::from_min_size(
+            Pos2::new(x0, srect.min.y + (header_h - pill_h) * 0.5),
+            Vec2::new(pw, pill_h),
+        );
+        out.push((prect, label, is_active, accent, action));
+        right_x = x0 - gap;
+    }
+    out.reverse();
+    out
 }
 
 pub(super) fn find_end_tangent(pts: &[Pos2]) -> Option<(Pos2, Pos2)> {

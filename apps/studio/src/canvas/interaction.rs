@@ -2175,6 +2175,48 @@ pub(super) fn handle_canvas_input(
                 }
             } else if let Some(nid) = hit_nid {
                 let mut toggled_special = false;
+                // Check inline Scenario pills in a Scenario Boundary Section's header
+                if app.bridge.scene.scenario_scope_node == Some(nid) {
+                    if let Some(sec_node) = app.bridge.scene.get_node(nid) {
+                        let b = sec_node.bounds;
+                        let srect = EguiRect::from_min_max(
+                            super::world_to_screen(canvas_rect, app, Point::new(b.x, b.y)),
+                            super::world_to_screen(canvas_rect, app, Point::new(b.x + b.width, b.y + b.height)),
+                        );
+                        let zoom = app.bridge.viewport.zoom;
+                        let header_h = (24.0 * zoom).clamp(4.0, 96.0);
+                        if pos.y <= srect.min.y + header_h + 2.0 {
+                            let pills = super::render::section_scenario_pill_rects(
+                                srect,
+                                header_h,
+                                zoom,
+                                &app.bridge.scene,
+                            );
+                            for (prect, _, _, _, action) in pills {
+                                if prect.expand(2.0).contains(pos) {
+                                    match action {
+                                        super::render::SectionScenarioPillAction::SelectBase => {
+                                            app.bridge.scene.switch_scenario(None);
+                                            app.mark_dirty();
+                                        }
+                                        super::render::SectionScenarioPillAction::SelectScenario(sid) => {
+                                            app.bridge.scene.switch_scenario(Some(&sid));
+                                            app.mark_dirty();
+                                        }
+                                        super::render::SectionScenarioPillAction::AddScenario => {
+                                            let n = app.bridge.scene.scenarios.len() + 1;
+                                            app.bridge.scene.create_scenario(format!("Scenario {n}"), false);
+                                            app.mark_dirty();
+                                        }
+                                    }
+                                    toggled_special = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                if !toggled_special {
                 if let Some(node) = app.bridge.scene.get_node_mut(nid) {
                     if matches!(node.shape, ShapeKind::Collapsible) && wp.y <= node.bounds.y + 32.0 {
                         node.collapsed = !node.collapsed;
@@ -2202,6 +2244,7 @@ pub(super) fn handle_canvas_input(
                             visible_idx += 1;
                         }
                     }
+                }
                 }
                 if !toggled_special {
                     if app.collab.locked_by_other(nid).is_some() {
@@ -2433,6 +2476,75 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
                 app.delete_selection();
                 ui.close_menu();
             }
+            // Scenario Boundary toggle on Section or wrap around selected nodes
+            let single_sec = if ids.len() == 1 {
+                app.bridge.scene.get_node(ids[0]).and_then(|n| {
+                    if n.is_section || matches!(n.shape, ShapeKind::Section) {
+                        Some(n.id)
+                    } else {
+                        None
+                    }
+                })
+            } else {
+                None
+            };
+            if let Some(sec_id) = single_sec {
+                let is_cur = app.bridge.scene.scenario_scope_node == Some(sec_id);
+                let lbl = if is_cur {
+                    "Disable Scenario Boundary"
+                } else {
+                    "Enable Scenario Boundary"
+                };
+                if ui.button(lbl).clicked() {
+                    app.push_undo();
+                    if is_cur {
+                        app.bridge.scene.set_scenario_boundary(None);
+                        app.set_status("Scenario Boundary disabled");
+                    } else {
+                        app.bridge.scene.set_scenario_boundary(Some(sec_id));
+                        if app.bridge.scene.scenarios.is_empty() {
+                            app.bridge.scene.create_scenario("Scenario 1", false);
+                        }
+                        app.set_status("Scenario Boundary enabled on section");
+                    }
+                    app.mark_dirty();
+                    app.broadcast_scene_snapshot();
+                    ui.close_menu();
+                }
+            } else if ui.button("Define Scenario Boundary Around Selection").clicked() {
+                app.push_undo();
+                let mut min_x = f32::INFINITY;
+                let mut min_y = f32::INFINITY;
+                let mut max_x = f32::NEG_INFINITY;
+                let mut max_y = f32::NEG_INFINITY;
+                for &id in &ids {
+                    if let Some(n) = app.bridge.scene.get_node(id) {
+                        min_x = min_x.min(n.bounds.x);
+                        min_y = min_y.min(n.bounds.y);
+                        max_x = max_x.max(n.bounds.x + n.bounds.width);
+                        max_y = max_y.max(n.bounds.y + n.bounds.height);
+                    }
+                }
+                if min_x.is_finite() {
+                    let pad = 36.0;
+                    let bounds = Rect::new(
+                        min_x - pad,
+                        min_y - pad - 22.0,
+                        (max_x - min_x + pad * 2.0).max(260.0),
+                        (max_y - min_y + pad * 2.0 + 22.0).max(180.0),
+                    );
+                    let sec_id = app.bridge.scene.allocate_id();
+                    let sec = Node::new_shape(sec_id, "Scenario Zone", bounds, ShapeKind::Section);
+                    app.bridge.scene.insert_node(sec);
+                    app.bridge.scene.send_to_back(&[sec_id]);
+                    app.bridge.scene.set_scenario_boundary(Some(sec_id));
+                    app.bridge.scene.create_scenario("Scenario 1", false);
+                    app.mark_dirty();
+                    app.broadcast_scene_snapshot();
+                    app.set_status("Scenario Boundary created around selection");
+                }
+                ui.close_menu();
+            }
             ui.separator();
         } else if let Some(&eid) = app.bridge.selection.selected_edges.first() {
             ui.label("Edge");
@@ -2605,6 +2717,29 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
         if ui.button("Paste").clicked() {
             app.paste_clipboard_with_text(None);
             ui.close_menu();
+        }
+        if app.bridge.selection.selected_nodes.is_empty()
+            && app.bridge.selection.selected_edges.is_empty()
+        {
+            if ui.button("Define Scenario Boundary Here").clicked() {
+                let wp = ui
+                    .input(|i| i.pointer.interact_pos())
+                    .map(|p| screen_to_world(canvas_rect, app, p))
+                    .unwrap_or(Point::new(120.0, 120.0));
+                app.push_undo();
+                let bounds = Rect::new(wp.x - 240.0, wp.y - 160.0, 480.0, 320.0);
+                let sec_id = app.bridge.scene.allocate_id();
+                let sec = Node::new_shape(sec_id, "Scenario Zone", bounds, ShapeKind::Section);
+                app.bridge.scene.insert_node(sec);
+                app.bridge.scene.send_to_back(&[sec_id]);
+                app.bridge.scene.set_scenario_boundary(Some(sec_id));
+                app.bridge.scene.create_scenario("Scenario 1", false);
+                app.bridge.selection.select_node(sec_id, false);
+                app.mark_dirty();
+                app.broadcast_scene_snapshot();
+                app.set_status("Scenario Boundary created — edit nodes inside to create scenarios");
+                ui.close_menu();
+            }
         }
         if ui.button("Copy as 2x PNG").clicked() {
             app.copy_diagram_png();

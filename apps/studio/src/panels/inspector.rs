@@ -1109,6 +1109,97 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         let mut pen_width = app.sketch_pen_width;
         let mut eraser_mode = app.sketch_eraser_mode;
         let mut pressure_enabled = app.sketch_pressure_enabled;
+        // Scenario Boundary controls in Inspector when the boundary Section or any node inside it is selected
+        let show_scenario_panel = app.bridge.scene.scenario_scope_node == Some(nid)
+            || app.bridge.scene.node_in_scenario_scope(nid);
+        if show_scenario_panel {
+            let active_id = app.bridge.scene.active_scenario_id.clone();
+            let scenarios: Vec<(String, String)> = app
+                .bridge
+                .scene
+                .scenarios
+                .iter()
+                .map(|s| (s.id.clone(), s.name.clone()))
+                .collect();
+            let mut switch_to: Option<Option<String>> = None;
+            let mut create_new: Option<bool> = None;
+            let mut delete_id: Option<String> = None;
+            let mut rename_target: Option<(String, String)> = None;
+            let mut disable_boundary = false;
+            inspector_card(ui, "Scenario Boundary", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                    if ui.selectable_label(active_id.is_none(), "Base").clicked() && active_id.is_some() {
+                        switch_to = Some(None);
+                    }
+                    for (sid, sname) in &scenarios {
+                        let is_sel = active_id.as_deref() == Some(sid.as_str());
+                        if ui.selectable_label(is_sel, sname).clicked() && !is_sel {
+                            switch_to = Some(Some(sid.clone()));
+                        }
+                    }
+                    if ui.small_button("+ New").clicked() {
+                        create_new = Some(false);
+                    }
+                });
+                if let Some(ref aid) = active_id {
+                    if let Some((_, cur_name)) = scenarios.iter().find(|(id, _)| id == aid) {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            let mut buf = cur_name.clone();
+                            if ui.add(egui::TextEdit::singleline(&mut buf).desired_width(110.0)).changed() {
+                                rename_target = Some((aid.clone(), buf));
+                            }
+                            if ui.small_button("Dup").on_hover_text("Duplicate active scenario").clicked() {
+                                create_new = Some(true);
+                            }
+                            if ui.small_button("Del").on_hover_text("Delete active scenario").clicked() {
+                                delete_id = Some(aid.clone());
+                            }
+                        });
+                    }
+                }
+                if app.bridge.scene.scenario_scope_node == Some(nid) {
+                    ui.add_space(4.0);
+                    if ui.small_button("Disable Scenario Boundary").clicked() {
+                        disable_boundary = true;
+                    }
+                }
+            });
+            if let Some((sid, new_name)) = rename_target {
+                if let Some(sc) = app.bridge.scene.scenarios.iter_mut().find(|s| s.id == sid) {
+                    sc.name = new_name;
+                    app.mark_dirty();
+                }
+            }
+            if let Some(target) = switch_to {
+                app.bridge.scene.switch_scenario(target.as_deref());
+                app.mark_dirty();
+            }
+            if let Some(dup) = create_new {
+                let n = app.bridge.scene.scenarios.len() + 1;
+                let name = if dup {
+                    let bn = active_id
+                        .as_deref()
+                        .and_then(|aid| app.bridge.scene.scenarios.iter().find(|s| s.id == aid))
+                        .map(|s| s.name.clone())
+                        .unwrap_or_else(|| format!("Scenario {n}"));
+                    format!("{bn} Copy")
+                } else {
+                    format!("Scenario {n}")
+                };
+                app.bridge.scene.create_scenario(name, dup);
+                app.mark_dirty();
+            }
+            if let Some(did) = delete_id {
+                app.bridge.scene.delete_scenario(&did);
+                app.mark_dirty();
+            }
+            if disable_boundary {
+                app.bridge.scene.set_scenario_boundary(None);
+                app.mark_dirty();
+            }
+        }
         if app.bridge.scene.is_node_overridden_in_scenario(nid) {
             let mut do_reset = false;
             egui::Frame::new()
