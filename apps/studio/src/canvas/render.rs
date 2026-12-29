@@ -212,6 +212,44 @@ fn ensure_bg_tile_texture(
     app.bg_tile_tex.as_ref().map(|(_, _, h)| h.id())
 }
 
+/// Ultra-fast micro-zoom text greeking (skeleton pill bar) when zoomed out below 5.5px.
+fn draw_text_skeleton(
+    painter: &Painter,
+    pos: Pos2,
+    align: Align2,
+    char_count: usize,
+    raw_font_px: f32,
+    max_w: f32,
+    base_col: Color32,
+) {
+    if char_count == 0 || raw_font_px < 1.6 || max_w < 4.0 {
+        return;
+    }
+    let w = (char_count as f32 * raw_font_px * 0.52).clamp(4.0, max_w);
+    let h = (raw_font_px * 0.62).clamp(1.6, 3.8);
+    let x0 = match align.x() {
+        egui::Align::Min => pos.x,
+        egui::Align::Center => pos.x - w * 0.5,
+        egui::Align::Max => pos.x - w,
+    };
+    let y0 = match align.y() {
+        egui::Align::Min => pos.y,
+        egui::Align::Center => pos.y - h * 0.5,
+        egui::Align::Max => pos.y - h,
+    };
+    let col = Color32::from_rgba_unmultiplied(
+        base_col.r(),
+        base_col.g(),
+        base_col.b(),
+        ((base_col.a() as f32) * 0.42).round() as u8,
+    );
+    painter.rect_filled(
+        EguiRect::from_min_size(Pos2::new(x0, y0), Vec2::new(w, h)),
+        CornerRadius::same((h * 0.5).max(1.0).round() as u8),
+        col,
+    );
+}
+
 fn format_latency_ms(ms: f32) -> String {
     if !ms.is_finite() || ms <= 0.0 {
         return "0ms".to_string();
@@ -2199,15 +2237,17 @@ pub(super) fn draw_node(
         } else {
             node.title.clone()
         };
-        let has_body = draw_text && node_supports_body(&node.shape) && !node.body.trim().is_empty();
+        let has_body_raw = node_supports_body(&node.shape) && !node.body.trim().is_empty();
+        let has_body = draw_text && has_body_raw;
         let (title_pos, _) = node_title_screen_pos(srect, node, zoom);
         let title_align = match node.text_style.position {
             rustflow_core::NodeTextPosition::Left => Align2::RIGHT_CENTER,
             rustflow_core::NodeTextPosition::Right => Align2::LEFT_CENTER,
             _ => Align2::CENTER_CENTER,
         };
+        let skel_max_w = (srect.width() * 0.82).max(4.0);
         if let Some(icon) = node.icon {
-            let icon_sz = (srect.width().min(srect.height() * if has_body { 0.38 } else { 0.62 }))
+            let icon_sz = (srect.width().min(srect.height() * if has_body_raw { 0.38 } else { 0.62 }))
                 .max(4.0);
             let icon_center_y = srect.min.y + icon_sz * 0.5 + (4.0 * zoom).clamp(1.0, 12.0);
             let icon_rect = EguiRect::from_center_size(
@@ -2239,14 +2279,26 @@ pub(super) fn draw_node(
                 painter.rect_filled(icon_rect.shrink(1.0), 2.0, lod_col);
             }
             let title_y = title_pos.y;
-            if !editing_title_inline && draw_text {
-                painter.text(
-                    title_pos,
-                    title_align,
-                    label,
-                    FontId::proportional(font_size),
-                    to_color32(node.text_style.color),
-                );
+            if !editing_title_inline {
+                if draw_text {
+                    painter.text(
+                        title_pos,
+                        title_align,
+                        label,
+                        FontId::proportional(font_size),
+                        to_color32(node.text_style.color),
+                    );
+                } else {
+                    draw_text_skeleton(
+                        painter,
+                        title_pos,
+                        title_align,
+                        node.title.chars().count(),
+                        raw_font,
+                        skel_max_w,
+                        to_color32(node.text_style.color),
+                    );
+                }
             }
             let raw_body_font = raw_font * 0.80;
             let body_font = raw_body_font.round().clamp(6.0, 72.0);
@@ -2277,21 +2329,51 @@ pub(super) fn draw_node(
                     );
                     by += line_h;
                 }
+            } else if has_body_raw && !draw_text {
+                let mut by = title_y + raw_font * 0.8 + 2.0;
+                let step = (raw_body_font * 1.35).max(3.2);
+                for raw_line in node.body.lines().take(3) {
+                    if by > srect.max.y - 2.0 {
+                        break;
+                    }
+                    draw_text_skeleton(
+                        painter,
+                        Pos2::new(title_pos.x, by),
+                        Align2::CENTER_TOP,
+                        raw_line.chars().count(),
+                        raw_body_font,
+                        skel_max_w * 0.88,
+                        to_color32(node.text_style.color),
+                    );
+                    by += step;
+                }
             }
-        } else if has_body {
+        } else if has_body_raw {
             let title_y = title_pos.y;
-            if !editing_title_inline && draw_text {
-                painter.text(
-                    title_pos,
-                    title_align,
-                    label,
-                    FontId::proportional(font_size),
-                    to_color32(node.text_style.color),
-                );
+            if !editing_title_inline {
+                if draw_text {
+                    painter.text(
+                        title_pos,
+                        title_align,
+                        label,
+                        FontId::proportional(font_size),
+                        to_color32(node.text_style.color),
+                    );
+                } else {
+                    draw_text_skeleton(
+                        painter,
+                        title_pos,
+                        title_align,
+                        node.title.chars().count(),
+                        raw_font,
+                        skel_max_w,
+                        to_color32(node.text_style.color),
+                    );
+                }
             }
             let raw_body_font = raw_font * 0.82;
             let body_font = raw_body_font.round().clamp(6.0, 72.0);
-            if raw_body_font >= 6.0 {
+            if draw_text && raw_body_font >= 6.0 {
                 let body_max_chars = ((srect.width() - (16.0 * zoom).clamp(2.0, 26.0)) / (body_font * 0.54).max(1.0)).floor().max(6.0) as usize;
                 let mut by = title_y + body_font + (6.0 * zoom).clamp(1.0, 12.0);
                 let line_h = body_font + (3.0 * zoom).clamp(1.0, 8.0);
@@ -2318,8 +2400,26 @@ pub(super) fn draw_node(
                     );
                     by += line_h;
                 }
+            } else {
+                let mut by = title_y + raw_font * 0.9 + 2.5;
+                let step = (raw_body_font * 1.4).max(3.2);
+                for raw_line in node.body.lines().take(3) {
+                    if by > srect.max.y - 2.0 {
+                        break;
+                    }
+                    draw_text_skeleton(
+                        painter,
+                        Pos2::new(title_pos.x, by),
+                        Align2::CENTER_TOP,
+                        raw_line.chars().count(),
+                        raw_body_font,
+                        skel_max_w * 0.88,
+                        to_color32(node.text_style.color),
+                    );
+                    by += step;
+                }
             }
-        } else if !editing_title_inline && draw_text {
+        } else if !editing_title_inline {
             let mut text_col = to_color32(node.text_style.color);
             if matches!(node.shape, ShapeKind::TextBox) && node.style.fill.a <= 0.02 {
                 let bg = canvas_bg_color(app.theme_mode);
@@ -2331,13 +2431,25 @@ pub(super) fn draw_node(
                     text_col = Color32::from_rgb(15, 23, 42);
                 }
             }
-            painter.text(
-                title_pos,
-                title_align,
-                label,
-                FontId::proportional(font_size),
-                text_col,
-            );
+            if draw_text {
+                painter.text(
+                    title_pos,
+                    title_align,
+                    label,
+                    FontId::proportional(font_size),
+                    text_col,
+                );
+            } else {
+                draw_text_skeleton(
+                    painter,
+                    title_pos,
+                    title_align,
+                    node.title.chars().count(),
+                    raw_font,
+                    skel_max_w,
+                    text_col,
+                );
+            }
         }
     }
 
@@ -4884,7 +4996,20 @@ pub(super) fn draw_edge(
         let label_text = edge.label.clone();
         let zoom = app.bridge.viewport.zoom.max(0.05);
         let raw_font_px = ls.font_size * zoom;
-        if raw_font_px >= 5.5 {
+        if raw_font_px < 5.5 {
+            if raw_font_px >= 1.6 && screen_pts.len() >= 2 {
+                let mid = screen_pts[screen_pts.len() / 2];
+                draw_text_skeleton(
+                    painter,
+                    Pos2::new(mid.x, mid.y + ls.offset_y * zoom),
+                    Align2::CENTER_CENTER,
+                    label_text.chars().count(),
+                    raw_font_px,
+                    38.0,
+                    to_color32(ls.text_color),
+                );
+            }
+        } else {
         let font_px = if raw_font_px > 24.0 {
             ((raw_font_px * 0.5).round() * 2.0).clamp(6.0, 96.0)
         } else {

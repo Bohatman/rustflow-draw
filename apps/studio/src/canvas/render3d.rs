@@ -2033,6 +2033,11 @@ fn draw_node_3d(
                             FontId::proportional(fsz.round().clamp(6.0, 72.0)),
                             text_col,
                         );
+                    } else if fsz >= 1.6 {
+                        let w = (node.title.chars().count() as f32 * fsz * 0.52).clamp(4.0, (body_rect.width * scale * 0.85).max(8.0));
+                        let h = (fsz * 0.62).clamp(1.6, 3.6);
+                        let sc = Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 110);
+                        painter.rect_filled(EguiRect::from_center_size(tpos, Vec2::new(w, h)), 2.0, sc);
                     }
                 }
             }
@@ -2052,6 +2057,11 @@ fn draw_node_3d(
                             FontId::proportional(fsz.round().clamp(6.0, 72.0)),
                             text_col,
                         );
+                    } else if fsz >= 1.6 {
+                        let w = (node.title.chars().count() as f32 * fsz * 0.52).clamp(4.0, (body_rect.width * scale * 0.85).max(8.0));
+                        let h = (fsz * 0.62).clamp(1.6, 3.6);
+                        let sc = Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 110);
+                        painter.rect_filled(EguiRect::from_center_size(tpos, Vec2::new(w, h)), 2.0, sc);
                     }
                 }
             }
@@ -2078,6 +2088,11 @@ fn draw_node_3d(
                         FontId::proportional(fsz.round().clamp(6.0, 72.0)),
                         text_col,
                     );
+                } else if fsz >= 1.6 {
+                    let w = (node.title.chars().count() as f32 * fsz * 0.52).clamp(4.0, (body_rect.width * scale * 0.85).max(8.0));
+                    let h = (fsz * 0.62).clamp(1.6, 3.6);
+                    let sc = Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 110);
+                    painter.rect_filled(EguiRect::from_center_size(base_tpos, Vec2::new(w, h)), 2.0, sc);
                 }
             }
             if has_body {
