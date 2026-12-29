@@ -489,10 +489,10 @@ pub(super) fn draw_node(
         );
     }
 
-    if app.bridge.scene.is_node_overridden_in_scenario(node.id) {
+    if (is_selected || is_hovered) && app.bridge.scene.is_node_overridden_in_scenario(node.id) {
         let badge_pos = Pos2::new(srect.min.x + 5.0, srect.min.y + 5.0);
-        painter.circle_filled(badge_pos, 4.5, Color32::from_rgb(124, 58, 237));
-        painter.circle_stroke(badge_pos, 4.5, Stroke::new(1.3_f32, Color32::WHITE));
+        painter.circle_filled(badge_pos, 3.2, Color32::from_rgba_unmultiplied(99, 102, 241, 210));
+        painter.circle_stroke(badge_pos, 3.2, Stroke::new(1.0_f32, Color32::WHITE));
     }
 
     let is_icon_only = node.icon.is_some() && node.custom_layers.is_empty();
@@ -1092,48 +1092,96 @@ pub(super) fn draw_node(
         }
         ShapeKind::Section => {
             let is_scenario_scope = app.bridge.scene.scenario_scope_node == Some(node.id);
-            painter.rect_filled(srect, CornerRadius::same(corner as u8), fill);
             let zoom = app.bridge.viewport.zoom;
             let header_h = (24.0 * zoom).clamp(4.0, 96.0);
-            let header_rect = EguiRect::from_min_size(srect.min, Vec2::new(srect.width(), header_h));
-            let hdr_fill = if is_scenario_scope {
-                Color32::from_rgba_unmultiplied(124, 58, 237, (42.0 * opacity) as u8)
-            } else {
-                Color32::from_rgba_unmultiplied(185, 198, 224, (150.0 * opacity) as u8)
-            };
-            painter.rect_filled(header_rect, CornerRadius::same(corner as u8), hdr_fill);
-            let sec_stroke = if is_scenario_scope {
-                Stroke::new((1.8 * zoom).clamp(1.2, 3.5), Color32::from_rgb(124, 58, 237))
-            } else {
-                stroke
-            };
-            draw_rect_border(painter, srect, corner, sec_stroke, node.style.border_style, dash_offset);
-            let title_sz = (node.text_style.font_size.max(10.0) * zoom).clamp(2.5, 96.0);
-            let editing_this = app.editing_node == Some(node.id) && !app.editing_focus_body;
-            if title_sz >= 3.0 && !editing_this {
-                painter.text(
-                    Pos2::new(srect.min.x + (10.0 * zoom).clamp(2.0, 24.0), srect.min.y + header_h * 0.5),
-                    Align2::LEFT_CENTER,
-                    &node.title,
-                    FontId::proportional(title_sz),
-                    to_color32(node.text_style.color),
-                );
-            }
-            // Inline Scenario tabs directly inside the Scenario Boundary section header (zero floating menu)
-            if is_scenario_scope && header_h >= 12.0 && srect.width() >= 110.0 {
-                let pills = section_scenario_pill_rects(srect, header_h, zoom, &app.bridge.scene);
-                let pill_font = (10.0 * zoom).clamp(7.0, 14.0);
-                for (prect, label, is_active, accent, _action) in pills {
-                    let bg = if is_active {
-                        accent
+            if is_scenario_scope {
+                // Ultra-clean, whisper-quiet Scenario Boundary frame (wakes up gently on hover/select)
+                let focused = is_selected || is_hovered;
+                let is_dark = matches!(app.theme_mode, rustflow_core::ThemeMode::Dark);
+                let body_fill = if focused {
+                    Color32::from_rgba_unmultiplied(99, 102, 241, if is_dark { 18 } else { 12 })
+                } else {
+                    Color32::from_rgba_unmultiplied(148, 163, 184, if is_dark { 10 } else { 7 })
+                };
+                painter.rect_filled(srect, CornerRadius::same(corner as u8), body_fill);
+                let bcol = if focused {
+                    Color32::from_rgba_unmultiplied(99, 102, 241, 155)
+                } else {
+                    Color32::from_rgba_unmultiplied(148, 163, 184, 95)
+                };
+                let sec_stroke = Stroke::new((1.1 * zoom).clamp(0.9, 1.8), bcol);
+                draw_rect_border(painter, srect, corner, sec_stroke, BorderStyle::Dashed, dash_offset);
+
+                let title_sz = ((node.text_style.font_size.min(11.5)).max(9.5) * zoom).clamp(2.5, 48.0);
+                let editing_this = app.editing_node == Some(node.id) && !app.editing_focus_body;
+                if title_sz >= 3.0 && !editing_this {
+                    let muted_title = if focused {
+                        if is_dark { Color32::from_rgb(199, 210, 254) } else { Color32::from_rgb(71, 85, 105) }
                     } else {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 210)
+                        Color32::from_rgba_unmultiplied(100, 116, 139, 175)
                     };
-                    let fg = if is_active { Color32::WHITE } else { accent };
-                    let cr = CornerRadius::same((prect.height() * 0.35).clamp(2.0, 6.0) as u8);
-                    painter.rect_filled(prect, cr, bg);
-                    painter.rect_stroke(prect, cr, Stroke::new(1.0_f32, accent.gamma_multiply(0.75)), egui::StrokeKind::Inside);
-                    painter.text(prect.center(), Align2::CENTER_CENTER, label, FontId::proportional(pill_font), fg);
+                    painter.text(
+                        Pos2::new(srect.min.x + (10.0 * zoom).clamp(2.0, 20.0), srect.min.y + header_h * 0.5),
+                        Align2::LEFT_CENTER,
+                        &node.title,
+                        FontId::proportional(title_sz),
+                        muted_title,
+                    );
+                }
+                // Minimal quiet inline tabs inside top-right of the boundary (no heavy boxes)
+                if header_h >= 12.0 && srect.width() >= 110.0 {
+                    let pills = section_scenario_pill_rects(srect, header_h, zoom, &app.bridge.scene);
+                    let pill_font = (9.5 * zoom).clamp(7.0, 13.0);
+                    for (prect, label, is_active, _accent, action) in pills {
+                        let is_add = matches!(action, SectionScenarioPillAction::AddScenario);
+                        if is_add && !focused {
+                            continue;
+                        }
+                        let cr = CornerRadius::same((prect.height() * 0.35).clamp(2.0, 6.0) as u8);
+                        if is_active {
+                            let bg = if focused {
+                                Color32::from_rgba_unmultiplied(99, 102, 241, 34)
+                            } else {
+                                Color32::from_rgba_unmultiplied(100, 116, 139, 22)
+                            };
+                            let fg = if focused {
+                                if is_dark { Color32::from_rgb(199, 210, 254) } else { Color32::from_rgb(67, 56, 202) }
+                            } else if is_dark {
+                                Color32::from_rgb(203, 213, 225)
+                            } else {
+                                Color32::from_rgb(71, 85, 105)
+                            };
+                            painter.rect_filled(prect, cr, bg);
+                            painter.text(prect.center(), Align2::CENTER_CENTER, label, FontId::proportional(pill_font), fg);
+                        } else {
+                            let fg = if focused {
+                                Color32::from_rgba_unmultiplied(100, 116, 139, 210)
+                            } else {
+                                Color32::from_rgba_unmultiplied(148, 163, 184, 155)
+                            };
+                            painter.text(prect.center(), Align2::CENTER_CENTER, label, FontId::proportional(pill_font), fg);
+                        }
+                    }
+                }
+            } else {
+                painter.rect_filled(srect, CornerRadius::same(corner as u8), fill);
+                let header_rect = EguiRect::from_min_size(srect.min, Vec2::new(srect.width(), header_h));
+                painter.rect_filled(
+                    header_rect,
+                    CornerRadius::same(corner as u8),
+                    Color32::from_rgba_unmultiplied(185, 198, 224, (150.0 * opacity) as u8),
+                );
+                draw_rect_border(painter, srect, corner, stroke, node.style.border_style, dash_offset);
+                let title_sz = (node.text_style.font_size.max(10.0) * zoom).clamp(2.5, 96.0);
+                let editing_this = app.editing_node == Some(node.id) && !app.editing_focus_body;
+                if title_sz >= 3.0 && !editing_this {
+                    painter.text(
+                        Pos2::new(srect.min.x + (10.0 * zoom).clamp(2.0, 24.0), srect.min.y + header_h * 0.5),
+                        Align2::LEFT_CENTER,
+                        &node.title,
+                        FontId::proportional(title_sz),
+                        to_color32(node.text_style.color),
+                    );
                 }
             }
         }
