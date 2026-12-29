@@ -215,6 +215,7 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                 focus_node_id: None,
                                                 pov_zoom: 1.0,
                                                 pov_pan: [0.0, 0.0],
+                                                scenario_id: None,
                                             });
                                             doc_changed = true;
                                             ui.close_menu();
@@ -869,6 +870,7 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                                 focus_node_id: None,
                                                                                 pov_zoom: 1.0,
                                                                                 pov_pan: [0.0, 0.0],
+                                                                                scenario_id: None,
                                                                             }, true));
                                                                         }
                                                                     }
@@ -1480,6 +1482,7 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                 focus_node_id,
                                                 pov_zoom,
                                                 pov_pan,
+                                                scenario_id,
                                             } => {
                                                 let target_page = app
                                                     .bridge
@@ -1490,7 +1493,18 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                 let target_name = target_page
                                                     .map(|p| p.name.clone())
                                                     .unwrap_or_else(|| "Missing Diagram Tab".to_string());
-                                                let target_scene = target_page.map(|p| p.scene.clone());
+                                                let target_scenarios: Vec<(String, String)> = target_page
+                                                    .map(|p| {
+                                                        p.scene
+                                                            .scenarios
+                                                            .iter()
+                                                            .map(|s| (s.id.clone(), s.name.clone()))
+                                                            .collect()
+                                                    })
+                                                    .unwrap_or_default();
+                                                let target_scene = target_page.map(|p| {
+                                                    p.scene.materialized_for_scenario(scenario_id.as_deref())
+                                                });
 
                                                 egui::Frame::new()
                                                     .fill(if is_dark {
@@ -1535,6 +1549,7 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                             *focus_node_id = None;
                                                                             *pov_zoom = 1.0;
                                                                             *pov_pan = [0.0, 0.0];
+                                                                            *scenario_id = None;
                                                                             doc_changed = true;
                                                                         }
                                                                     }
@@ -1546,6 +1561,52 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                         .strong()
                                                                         .color(text_primary),
                                                                 );
+                                                            }
+                                                            if !target_scenarios.is_empty() {
+                                                                let cur_sc_name = scenario_id
+                                                                    .as_deref()
+                                                                    .and_then(|sid| {
+                                                                        target_scenarios
+                                                                            .iter()
+                                                                            .find(|(id, _)| id == sid)
+                                                                            .map(|(_, n)| n.as_str())
+                                                                    })
+                                                                    .unwrap_or("Base");
+                                                                if !is_preview {
+                                                                    egui::ComboBox::from_id_salt(format!(
+                                                                        "doc_diag_scn_{idx}"
+                                                                    ))
+                                                                    .selected_text(format!("Scenario: {cur_sc_name}"))
+                                                                    .show_ui(ui, |ui| {
+                                                                        if ui
+                                                                            .selectable_label(scenario_id.is_none(), "Base")
+                                                                            .clicked()
+                                                                        {
+                                                                            *scenario_id = None;
+                                                                            doc_changed = true;
+                                                                        }
+                                                                        for (sid, sname) in &target_scenarios {
+                                                                            let sel = scenario_id.as_deref() == Some(sid.as_str());
+                                                                            if ui.selectable_label(sel, sname).clicked() {
+                                                                                *scenario_id = Some(sid.clone());
+                                                                                doc_changed = true;
+                                                                            }
+                                                                        }
+                                                                    });
+                                                                } else if scenario_id.is_some() {
+                                                                    egui::Frame::new()
+                                                                        .fill(Color32::from_rgb(124, 58, 237))
+                                                                        .corner_radius(4.0)
+                                                                        .inner_margin(Margin::symmetric(6, 2))
+                                                                        .show(ui, |ui| {
+                                                                            ui.label(
+                                                                                RichText::new(cur_sc_name)
+                                                                                    .size(9.5)
+                                                                                    .strong()
+                                                                                    .color(Color32::WHITE),
+                                                                            );
+                                                                        });
+                                                                }
                                                             }
                                                             if let Some(ref sc) = target_scene {
                                                                 ui.label(
@@ -1606,6 +1667,52 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
 
                                                         // POV Camera Focus & Zoom Toolbar (Edit mode)
                                                         if !is_preview {
+                                                            if !target_scenarios.is_empty() {
+                                                                let cur_sc_name = scenario_id
+                                                                    .as_deref()
+                                                                    .and_then(|sid| {
+                                                                        target_scenarios
+                                                                            .iter()
+                                                                            .find(|(id, _)| id == sid)
+                                                                            .map(|(_, n)| n.as_str())
+                                                                    })
+                                                                    .unwrap_or("Base");
+                                                                if !is_preview {
+                                                                    egui::ComboBox::from_id_salt(format!(
+                                                                        "doc_diag_scn_{idx}"
+                                                                    ))
+                                                                    .selected_text(format!("Scenario: {cur_sc_name}"))
+                                                                    .show_ui(ui, |ui| {
+                                                                        if ui
+                                                                            .selectable_label(scenario_id.is_none(), "Base")
+                                                                            .clicked()
+                                                                        {
+                                                                            *scenario_id = None;
+                                                                            doc_changed = true;
+                                                                        }
+                                                                        for (sid, sname) in &target_scenarios {
+                                                                            let sel = scenario_id.as_deref() == Some(sid.as_str());
+                                                                            if ui.selectable_label(sel, sname).clicked() {
+                                                                                *scenario_id = Some(sid.clone());
+                                                                                doc_changed = true;
+                                                                            }
+                                                                        }
+                                                                    });
+                                                                } else if scenario_id.is_some() {
+                                                                    egui::Frame::new()
+                                                                        .fill(Color32::from_rgb(124, 58, 237))
+                                                                        .corner_radius(4.0)
+                                                                        .inner_margin(Margin::symmetric(6, 2))
+                                                                        .show(ui, |ui| {
+                                                                            ui.label(
+                                                                                RichText::new(cur_sc_name)
+                                                                                    .size(9.5)
+                                                                                    .strong()
+                                                                                    .color(Color32::WHITE),
+                                                                            );
+                                                                        });
+                                                                }
+                                                            }
                                                             if let Some(ref sc) = target_scene {
                                                                 ui.add_space(4.0);
                                                                 ui.horizontal_wrapped(|ui| {
@@ -1920,6 +2027,7 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                         focus_node_id: None,
                                                         pov_zoom: 1.0,
                                                         pov_pan: [0.0, 0.0],
+                                                        scenario_id: None,
                                                     });
                                                     doc_changed = true;
                                                 }

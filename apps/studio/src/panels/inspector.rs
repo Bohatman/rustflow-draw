@@ -1109,6 +1109,38 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         let mut pen_width = app.sketch_pen_width;
         let mut eraser_mode = app.sketch_eraser_mode;
         let mut pressure_enabled = app.sketch_pressure_enabled;
+        if app.bridge.scene.is_node_overridden_in_scenario(nid) {
+            let mut do_reset = false;
+            egui::Frame::new()
+                .fill(Color32::from_rgba_unmultiplied(124, 58, 237, 22))
+                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(124, 58, 237)))
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(8, 5))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Scenario Override")
+                                .size(11.0)
+                                .strong()
+                                .color(Color32::from_rgb(124, 58, 237)),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .small_button("Reset to Base")
+                                .on_hover_text("Restore this node's style, label, and simulation settings from Base")
+                                .clicked()
+                            {
+                                do_reset = true;
+                            }
+                        });
+                    });
+                });
+            ui.add_space(4.0);
+            if do_reset {
+                app.bridge.scene.reset_node_to_base(nid);
+                app.mark_dirty();
+            }
+        }
         if let Some(node) = app.bridge.scene.get_node_mut(nid) {
             if matches!(node.shape, ShapeKind::SketchPad) {
                 inspector_card(ui, "Sketch Pad", |ui| {
@@ -1811,6 +1843,38 @@ fn render_style_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         }
     } else if let Some(&eid) = app.bridge.selection.selected_edges.first() {
         let mut changed = false;
+        if app.bridge.scene.is_edge_overridden_in_scenario(eid) {
+            let mut do_reset = false;
+            egui::Frame::new()
+                .fill(Color32::from_rgba_unmultiplied(124, 58, 237, 22))
+                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(124, 58, 237)))
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(8, 5))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Scenario Override")
+                                .size(11.0)
+                                .strong()
+                                .color(Color32::from_rgb(124, 58, 237)),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .small_button("Reset to Base")
+                                .on_hover_text("Restore this edge's style, label, animation, and latency from Base")
+                                .clicked()
+                            {
+                                do_reset = true;
+                            }
+                        });
+                    });
+                });
+            ui.add_space(4.0);
+            if do_reset {
+                app.bridge.scene.reset_edge_to_base(eid);
+                app.mark_dirty();
+            }
+        }
         if let Some(edge) = app.bridge.scene.get_edge_mut(eid) {
             inspector_card(ui, "Line & Color", |ui| {
                 if let Some(sw) = render_color_swatches(ui) {
@@ -2627,6 +2691,38 @@ fn render_text_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         }
     } else if let Some(&eid) = app.bridge.selection.selected_edges.first() {
         let mut changed = false;
+        if app.bridge.scene.is_edge_overridden_in_scenario(eid) {
+            let mut do_reset = false;
+            egui::Frame::new()
+                .fill(Color32::from_rgba_unmultiplied(124, 58, 237, 22))
+                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(124, 58, 237)))
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(8, 5))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Scenario Override")
+                                .size(11.0)
+                                .strong()
+                                .color(Color32::from_rgb(124, 58, 237)),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .small_button("Reset to Base")
+                                .on_hover_text("Restore this edge's style, label, animation, and latency from Base")
+                                .clicked()
+                            {
+                                do_reset = true;
+                            }
+                        });
+                    });
+                });
+            ui.add_space(4.0);
+            if do_reset {
+                app.bridge.scene.reset_edge_to_base(eid);
+                app.mark_dirty();
+            }
+        }
         if let Some(edge) = app.bridge.scene.get_edge_mut(eid) {
             ui.label(RichText::new("Edge Label").strong());
             if ui.text_edit_singleline(&mut edge.label).changed() {

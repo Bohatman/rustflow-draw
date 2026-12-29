@@ -1951,6 +1951,10 @@ struct SerdeScenePayload {
     edges: Vec<Edge>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     story_steps: Vec<rustflow_core::StoryStep>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    scenarios: Vec<rustflow_core::DiagramScenario>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    active_scenario_id: Option<String>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1964,6 +1968,10 @@ struct SerdePagePayload {
     edges: Vec<Edge>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     story_steps: Vec<rustflow_core::StoryStep>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    scenarios: Vec<rustflow_core::DiagramScenario>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    active_scenario_id: Option<String>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1989,6 +1997,8 @@ fn build_sanitized_scene(
     nodes: Vec<Node>,
     edges: Vec<Edge>,
     story_steps: Vec<rustflow_core::StoryStep>,
+    scenarios: Vec<rustflow_core::DiagramScenario>,
+    active_scenario_id: Option<String>,
 ) -> Result<SceneGraph, FormatError> {
     if nodes.len() > MAX_NODES_PER_SCENE {
         return Err(FormatError::InvalidJson(format!(
@@ -2014,16 +2024,23 @@ fn build_sanitized_scene(
         scene.insert_edge(edge);
     }
     scene.story_steps = story_steps.into_iter().take(64).collect();
+    scene.scenarios = scenarios.into_iter().take(32).collect();
     scene.normalize_layer_order();
+    if let Some(ref sid) = active_scenario_id {
+        scene.switch_scenario(Some(sid));
+    }
     Ok(scene)
 }
 
 pub fn export_scene_serde_json(scene: &SceneGraph) -> Result<String, FormatError> {
+    let canonical = scene.canonical_base_clone();
     let payload = SerdeScenePayload {
         version: NATIVE_FORMAT_VERSION.to_string(),
-        nodes: scene.nodes().to_vec(),
-        edges: scene.edges().to_vec(),
-        story_steps: scene.story_steps.clone(),
+        nodes: canonical.nodes().to_vec(),
+        edges: canonical.edges().to_vec(),
+        story_steps: canonical.story_steps.clone(),
+        scenarios: canonical.scenarios.clone(),
+        active_scenario_id: canonical.active_scenario_id.clone(),
     };
     serde_json::to_string_pretty(&payload)
         .map_err(|e| FormatError::EncodeError(format!("JSON serialize error: {e}")))
@@ -2050,11 +2067,21 @@ pub fn import_scene_serde_json(json: &str) -> Result<SceneGraph, FormatError> {
                 .active_page_index
                 .min(doc_payload.pages.len() - 1);
             let page = doc_payload.pages.swap_remove(idx);
-            build_sanitized_scene(page.nodes, page.edges, page.story_steps)
+            build_sanitized_scene(
+                page.nodes,
+                page.edges,
+                page.story_steps,
+                page.scenarios,
+                page.active_scenario_id,
+            )
         }
-        SerdeImportPayload::Scene(payload) => {
-            build_sanitized_scene(payload.nodes, payload.edges, payload.story_steps)
-        }
+        SerdeImportPayload::Scene(payload) => build_sanitized_scene(
+            payload.nodes,
+            payload.edges,
+            payload.story_steps,
+            payload.scenarios,
+            payload.active_scenario_id,
+        ),
     }
 }
 
@@ -2068,17 +2095,22 @@ pub fn export_document_serde_json(doc: &Document) -> Result<String, FormatError>
     let pages = doc
         .pages()
         .iter()
-        .map(|p| SerdePagePayload {
-            name: p.name.clone(),
-            kind: p.kind,
-            doc: if p.kind == rustflow_core::PageKind::Document {
-                Some(p.doc.clone())
-            } else {
-                None
-            },
-            nodes: p.scene.nodes().to_vec(),
-            edges: p.scene.edges().to_vec(),
-            story_steps: p.scene.story_steps.clone(),
+        .map(|p| {
+            let canonical = p.scene.canonical_base_clone();
+            SerdePagePayload {
+                name: p.name.clone(),
+                kind: p.kind,
+                doc: if p.kind == rustflow_core::PageKind::Document {
+                    Some(p.doc.clone())
+                } else {
+                    None
+                },
+                nodes: canonical.nodes().to_vec(),
+                edges: canonical.edges().to_vec(),
+                story_steps: canonical.story_steps.clone(),
+                scenarios: canonical.scenarios.clone(),
+                active_scenario_id: canonical.active_scenario_id.clone(),
+            }
         })
         .collect();
     let payload = SerdeDocumentPayload {
@@ -2127,7 +2159,13 @@ pub fn import_document_serde_json(
             doc.canvas_bg = doc_payload.canvas_bg;
             let mut page_ids = Vec::with_capacity(doc_payload.pages.len());
             for (idx, p) in doc_payload.pages.into_iter().enumerate() {
-                let scene = build_sanitized_scene(p.nodes, p.edges, p.story_steps)?;
+                let scene = build_sanitized_scene(
+                    p.nodes,
+                    p.edges,
+                    p.story_steps,
+                    p.scenarios,
+                    p.active_scenario_id,
+                )?;
                 let pid = if idx == 0 {
                     let id = doc.active_page_id();
                     doc.rename_page(id, p.name);
@@ -2153,7 +2191,13 @@ pub fn import_document_serde_json(
             Ok(doc)
         }
         SerdeImportPayload::Scene(payload) => {
-            let scene = build_sanitized_scene(payload.nodes, payload.edges, payload.story_steps)?;
+            let scene = build_sanitized_scene(
+                payload.nodes,
+                payload.edges,
+                payload.story_steps,
+                payload.scenarios,
+                payload.active_scenario_id,
+            )?;
             let mut doc = Document::new(default_title, safe_w, safe_h);
             doc.active_page_mut().scene = scene;
             Ok(doc)

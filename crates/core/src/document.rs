@@ -151,6 +151,9 @@ pub enum DocBlock {
         /// World-space pan offset `[dx, dy]` from the fit/focus center.
         #[serde(default)]
         pov_pan: [f32; 2],
+        /// Optional Diagram Scenario ID to render for this embedded view (`None` = Base diagram).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scenario_id: Option<String>,
     },
 }
 

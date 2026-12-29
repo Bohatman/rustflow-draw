@@ -1510,12 +1510,115 @@ pub struct StoryStep {
     pub camera_3d: Option<bool>,
 }
 
+/// Per-node visual, label, visibility, and simulation overrides for a Diagram Scenario.
+/// Structural geometry (`bounds`, `shape`, `icon`, `ports`, `z_index`) always stays on Base
+/// so updating the shared diagram layout updates every scenario automatically.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ScenarioNodeDelta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<ColorRgba>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<ColorRgba>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_effect: Option<NodeStatusEffect>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow_rule: Option<NodeFlowRule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_count: Option<u16>,
+}
+
+impl ScenarioNodeDelta {
+    pub fn is_empty(&self) -> bool {
+        self.title.is_none()
+            && self.body.is_none()
+            && self.visible.is_none()
+            && self.fill.is_none()
+            && self.stroke.is_none()
+            && self.opacity.is_none()
+            && self.status_effect.is_none()
+            && self.flow_rule.is_none()
+            && self.instance_count.is_none()
+    }
+}
+
+/// Per-edge label, style, animation, and latency overrides for a Diagram Scenario.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ScenarioEdgeDelta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<ColorRgba>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation: Option<EdgeAnimation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<f32>,
+}
+
+impl ScenarioEdgeDelta {
+    pub fn is_empty(&self) -> bool {
+        self.label.is_none()
+            && self.stroke.is_none()
+            && self.stroke_width.is_none()
+            && self.animation.is_none()
+            && self.latency_ms.is_none()
+    }
+}
+
+/// Named scenario/variant overlay on top of a single shared Base diagram.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiagramScenario {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<ColorRgba>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub node_deltas: std::collections::BTreeMap<u64, ScenarioNodeDelta>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub edge_deltas: std::collections::BTreeMap<u64, ScenarioEdgeDelta>,
+}
+
+#[derive(Debug, Clone)]
+struct ScenarioNodeBaseSnapshot {
+    title: String,
+    body: String,
+    visible: bool,
+    fill: ColorRgba,
+    stroke: ColorRgba,
+    opacity: f32,
+    status_effect: NodeStatusEffect,
+    flow_rule: NodeFlowRule,
+    instance_count: u16,
+}
+
+#[derive(Debug, Clone)]
+struct ScenarioEdgeBaseSnapshot {
+    label: String,
+    stroke: ColorRgba,
+    stroke_width: f32,
+    animation: EdgeAnimation,
+    latency_ms: f32,
+}
+
 /// Scene graph storing nodes, edges, and R-Tree spatial indices.
 #[derive(Debug, Clone, Default)]
 pub struct SceneGraph {
     nodes: Vec<Node>,
     edges: Vec<Edge>,
     pub story_steps: Vec<StoryStep>,
+    pub scenarios: Vec<DiagramScenario>,
+    pub active_scenario_id: Option<String>,
+    scenario_base_nodes: std::collections::HashMap<u64, ScenarioNodeBaseSnapshot>,
+    scenario_base_edges: std::collections::HashMap<u64, ScenarioEdgeBaseSnapshot>,
     node_index: std::collections::HashMap<NodeId, usize>,
     edge_index: std::collections::HashMap<EdgeId, usize>,
     node_edges: std::collections::HashMap<NodeId, Vec<EdgeId>>,
@@ -1530,6 +1633,10 @@ impl SceneGraph {
             nodes: Vec::new(),
             edges: Vec::new(),
             story_steps: Vec::new(),
+            scenarios: Vec::new(),
+            active_scenario_id: None,
+            scenario_base_nodes: std::collections::HashMap::new(),
+            scenario_base_edges: std::collections::HashMap::new(),
             node_index: std::collections::HashMap::new(),
             edge_index: std::collections::HashMap::new(),
             node_edges: std::collections::HashMap::new(),
@@ -1537,6 +1644,355 @@ impl SceneGraph {
             edge_rtree: RTree::new(16),
             next_id: 1,
         }
+    }
+
+    /// Commit any live edits made while viewing the active scenario into its delta map
+    /// and restore the Base diagram values in-place.
+    fn commit_active_scenario_and_restore_base(&mut self) {
+        let Some(active_id) = self.active_scenario_id.take() else {
+            self.scenario_base_nodes.clear();
+            self.scenario_base_edges.clear();
+            return;
+        };
+        let mut node_deltas = std::collections::BTreeMap::new();
+        for node in &mut self.nodes {
+            if let Some(base) = self.scenario_base_nodes.get(&node.id) {
+                let mut d = ScenarioNodeDelta::default();
+                if node.title != base.title {
+                    d.title = Some(node.title.clone());
+                    node.title = base.title.clone();
+                }
+                if node.body != base.body {
+                    d.body = Some(node.body.clone());
+                    node.body = base.body.clone();
+                }
+                if node.visible != base.visible {
+                    d.visible = Some(node.visible);
+                    node.visible = base.visible;
+                }
+                if node.style.fill != base.fill {
+                    d.fill = Some(node.style.fill);
+                    node.style.fill = base.fill;
+                }
+                if node.style.stroke != base.stroke {
+                    d.stroke = Some(node.style.stroke);
+                    node.style.stroke = base.stroke;
+                }
+                if (node.style.opacity - base.opacity).abs() > 1e-4 {
+                    d.opacity = Some(node.style.opacity);
+                    node.style.opacity = base.opacity;
+                }
+                if node.style.status_effect != base.status_effect {
+                    d.status_effect = Some(node.style.status_effect);
+                    node.style.status_effect = base.status_effect;
+                }
+                if node.flow_rule != base.flow_rule {
+                    d.flow_rule = Some(node.flow_rule.clone());
+                    node.flow_rule = base.flow_rule.clone();
+                }
+                if node.instance_count != base.instance_count {
+                    d.instance_count = Some(node.instance_count);
+                    node.instance_count = base.instance_count;
+                }
+                if !d.is_empty() {
+                    node_deltas.insert(node.id, d);
+                }
+            }
+        }
+        let mut edge_deltas = std::collections::BTreeMap::new();
+        for edge in &mut self.edges {
+            if let Some(base) = self.scenario_base_edges.get(&edge.id) {
+                let mut d = ScenarioEdgeDelta::default();
+                if edge.label != base.label {
+                    d.label = Some(edge.label.clone());
+                    edge.label = base.label.clone();
+                }
+                if edge.stroke != base.stroke {
+                    d.stroke = Some(edge.stroke);
+                    edge.stroke = base.stroke;
+                }
+                if (edge.stroke_width - base.stroke_width).abs() > 1e-4 {
+                    d.stroke_width = Some(edge.stroke_width);
+                    edge.stroke_width = base.stroke_width;
+                }
+                if edge.animation != base.animation {
+                    d.animation = Some(edge.animation.clone());
+                    edge.animation = base.animation.clone();
+                }
+                if (edge.latency_ms - base.latency_ms).abs() > 1e-4 {
+                    d.latency_ms = Some(edge.latency_ms);
+                    edge.latency_ms = base.latency_ms;
+                }
+                if !d.is_empty() {
+                    edge_deltas.insert(edge.id, d);
+                }
+            }
+        }
+        if let Some(sc) = self.scenarios.iter_mut().find(|s| s.id == active_id) {
+            sc.node_deltas = node_deltas;
+            sc.edge_deltas = edge_deltas;
+        }
+        self.scenario_base_nodes.clear();
+        self.scenario_base_edges.clear();
+    }
+
+    /// Switch the live scene to `None` (Base diagram) or `Some(scenario_id)`.
+    pub fn switch_scenario(&mut self, target_id: Option<&str>) {
+        if self.active_scenario_id.as_deref() == target_id {
+            return;
+        }
+        self.commit_active_scenario_and_restore_base();
+        let Some(next_id) = target_id else {
+            return;
+        };
+        let Some(sc) = self.scenarios.iter().find(|s| s.id == next_id).cloned() else {
+            return;
+        };
+        self.scenario_base_nodes.clear();
+        for node in &self.nodes {
+            self.scenario_base_nodes.insert(
+                node.id,
+                ScenarioNodeBaseSnapshot {
+                    title: node.title.clone(),
+                    body: node.body.clone(),
+                    visible: node.visible,
+                    fill: node.style.fill,
+                    stroke: node.style.stroke,
+                    opacity: node.style.opacity,
+                    status_effect: node.style.status_effect,
+                    flow_rule: node.flow_rule.clone(),
+                    instance_count: node.instance_count,
+                },
+            );
+        }
+        self.scenario_base_edges.clear();
+        for edge in &self.edges {
+            self.scenario_base_edges.insert(
+                edge.id,
+                ScenarioEdgeBaseSnapshot {
+                    label: edge.label.clone(),
+                    stroke: edge.stroke,
+                    stroke_width: edge.stroke_width,
+                    animation: edge.animation.clone(),
+                    latency_ms: edge.latency_ms,
+                },
+            );
+        }
+        for node in &mut self.nodes {
+            if let Some(d) = sc.node_deltas.get(&node.id) {
+                if let Some(ref t) = d.title {
+                    node.title = t.clone();
+                }
+                if let Some(ref b) = d.body {
+                    node.body = b.clone();
+                }
+                if let Some(v) = d.visible {
+                    node.visible = v;
+                }
+                if let Some(c) = d.fill {
+                    node.style.fill = c;
+                }
+                if let Some(c) = d.stroke {
+                    node.style.stroke = c;
+                }
+                if let Some(o) = d.opacity {
+                    node.style.opacity = o;
+                }
+                if let Some(se) = d.status_effect {
+                    node.style.status_effect = se;
+                }
+                if let Some(ref fr) = d.flow_rule {
+                    node.flow_rule = fr.clone();
+                }
+                if let Some(ic) = d.instance_count {
+                    node.instance_count = ic;
+                }
+            }
+        }
+        for edge in &mut self.edges {
+            if let Some(d) = sc.edge_deltas.get(&edge.id) {
+                if let Some(ref l) = d.label {
+                    edge.label = l.clone();
+                }
+                if let Some(c) = d.stroke {
+                    edge.stroke = c;
+                }
+                if let Some(sw) = d.stroke_width {
+                    edge.stroke_width = sw;
+                }
+                if let Some(ref a) = d.animation {
+                    edge.animation = a.clone();
+                }
+                if let Some(ms) = d.latency_ms {
+                    edge.latency_ms = ms;
+                }
+            }
+        }
+        self.active_scenario_id = Some(next_id.to_string());
+    }
+
+    /// Create a new scenario (starting from Base or duplicating the current scenario) and switch to it.
+    pub fn create_scenario(&mut self, name: impl Into<String>, duplicate_current: bool) -> String {
+        let prev_id = self.active_scenario_id.clone();
+        self.commit_active_scenario_and_restore_base();
+        let mut n = self.scenarios.len() + 1;
+        let mut id = format!("scn_{n}");
+        while self.scenarios.iter().any(|s| s.id == id) {
+            n += 1;
+            id = format!("scn_{n}");
+        }
+        let (node_deltas, edge_deltas) = if duplicate_current {
+            prev_id
+                .as_deref()
+                .and_then(|pid| self.scenarios.iter().find(|s| s.id == pid))
+                .map(|s| (s.node_deltas.clone(), s.edge_deltas.clone()))
+                .unwrap_or_default()
+        } else {
+            Default::default()
+        };
+        let palette = [
+            ColorRgba::new(0.49, 0.23, 0.93, 1.0), // violet
+            ColorRgba::new(0.86, 0.15, 0.15, 1.0), // red
+            ColorRgba::new(0.85, 0.47, 0.02, 1.0), // amber
+            ColorRgba::new(0.02, 0.59, 0.41, 1.0), // emerald
+            ColorRgba::new(0.01, 0.52, 0.78, 1.0), // sky
+        ];
+        let accent = Some(palette[self.scenarios.len() % palette.len()]);
+        self.scenarios.push(DiagramScenario {
+            id: id.clone(),
+            name: name.into(),
+            accent,
+            node_deltas,
+            edge_deltas,
+        });
+        self.switch_scenario(Some(&id));
+        id
+    }
+
+    pub fn delete_scenario(&mut self, id: &str) {
+        if self.active_scenario_id.as_deref() == Some(id) {
+            self.switch_scenario(None);
+        }
+        self.scenarios.retain(|s| s.id != id);
+    }
+
+    pub fn is_node_overridden_in_scenario(&self, node_id: NodeId) -> bool {
+        if self.active_scenario_id.is_none() {
+            return false;
+        }
+        let Some(base) = self.scenario_base_nodes.get(&node_id) else {
+            return false;
+        };
+        let Some(node) = self.get_node(node_id) else {
+            return false;
+        };
+        node.title != base.title
+            || node.body != base.body
+            || node.visible != base.visible
+            || node.style.fill != base.fill
+            || node.style.stroke != base.stroke
+            || (node.style.opacity - base.opacity).abs() > 1e-4
+            || node.style.status_effect != base.status_effect
+            || node.flow_rule != base.flow_rule
+            || node.instance_count != base.instance_count
+    }
+
+    pub fn is_edge_overridden_in_scenario(&self, edge_id: EdgeId) -> bool {
+        if self.active_scenario_id.is_none() {
+            return false;
+        }
+        let Some(base) = self.scenario_base_edges.get(&edge_id) else {
+            return false;
+        };
+        let Some(edge) = self.get_edge(edge_id) else {
+            return false;
+        };
+        edge.label != base.label
+            || edge.stroke != base.stroke
+            || (edge.stroke_width - base.stroke_width).abs() > 1e-4
+            || edge.animation != base.animation
+            || (edge.latency_ms - base.latency_ms).abs() > 1e-4
+    }
+
+    pub fn active_scenario_override_counts(&self) -> (usize, usize) {
+        if self.active_scenario_id.is_none() {
+            return (0, 0);
+        }
+        let nc = self
+            .nodes
+            .iter()
+            .filter(|n| self.is_node_overridden_in_scenario(n.id))
+            .count();
+        let ec = self
+            .edges
+            .iter()
+            .filter(|e| self.is_edge_overridden_in_scenario(e.id))
+            .count();
+        (nc, ec)
+    }
+
+    pub fn reset_node_to_base(&mut self, node_id: NodeId) -> bool {
+        let Some(base) = self.scenario_base_nodes.get(&node_id).cloned() else {
+            return false;
+        };
+        if let Some(node) = self.get_node_mut(node_id) {
+            node.title = base.title;
+            node.body = base.body;
+            node.visible = base.visible;
+            node.style.fill = base.fill;
+            node.style.stroke = base.stroke;
+            node.style.opacity = base.opacity;
+            node.style.status_effect = base.status_effect;
+            node.flow_rule = base.flow_rule;
+            node.instance_count = base.instance_count;
+            if let Some(ref aid) = self.active_scenario_id {
+                if let Some(sc) = self.scenarios.iter_mut().find(|s| s.id == *aid) {
+                    sc.node_deltas.remove(&node_id);
+                }
+            }
+            return true;
+        }
+        false
+    }
+
+    pub fn reset_edge_to_base(&mut self, edge_id: EdgeId) -> bool {
+        let Some(base) = self.scenario_base_edges.get(&edge_id).cloned() else {
+            return false;
+        };
+        if let Some(edge) = self.get_edge_mut(edge_id) {
+            edge.label = base.label;
+            edge.stroke = base.stroke;
+            edge.stroke_width = base.stroke_width;
+            edge.animation = base.animation;
+            edge.latency_ms = base.latency_ms;
+            if let Some(ref aid) = self.active_scenario_id {
+                if let Some(sc) = self.scenarios.iter_mut().find(|s| s.id == *aid) {
+                    sc.edge_deltas.remove(&edge_id);
+                }
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Return a clone with Base nodes/edges restored and active scenario deltas committed
+    /// (preserving `active_scenario_id` metadata for serialization).
+    pub fn canonical_base_clone(&self) -> SceneGraph {
+        let mut cloned = self.clone();
+        let saved_active = cloned.active_scenario_id.clone();
+        cloned.commit_active_scenario_and_restore_base();
+        cloned.active_scenario_id = saved_active;
+        cloned
+    }
+
+    /// Return a materialized clone for a specific scenario (`None` = Base).
+    pub fn materialized_for_scenario(&self, scenario_id: Option<&str>) -> SceneGraph {
+        let mut base = self.canonical_base_clone();
+        base.active_scenario_id = None;
+        if let Some(id) = scenario_id {
+            base.switch_scenario(Some(id));
+        }
+        base
     }
 
     pub fn allocate_id(&mut self) -> u64 {

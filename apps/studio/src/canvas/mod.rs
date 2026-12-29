@@ -650,6 +650,217 @@ pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
     }
 
     let show_connect_pill = app.tap_connecting && app.connecting_from.is_some();
+    // Floating Diagram Scenario Switcher at top-left of canvas (one base diagram, multiple scenarios)
+    if !app.presenting && !app.bridge.scene.nodes().is_empty() && !show_connect_pill {
+        let is_dark = matches!(app.theme_mode, rustflow_core::ThemeMode::Dark);
+        let active_id = app.bridge.scene.active_scenario_id.clone();
+        let scenarios: Vec<(String, String, Option<rustflow_core::ColorRgba>)> = app
+            .bridge
+            .scene
+            .scenarios
+            .iter()
+            .map(|s| (s.id.clone(), s.name.clone(), s.accent))
+            .collect();
+        let (ov_nodes, ov_edges) = app.bridge.scene.active_scenario_override_counts();
+        let total_ov = ov_nodes + ov_edges;
+        let bg = if is_dark {
+            Color32::from_rgba_unmultiplied(15, 23, 42, 236)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 244)
+        };
+        let border_col = if active_id.is_some() {
+            Color32::from_rgb(124, 58, 237)
+        } else if is_dark {
+            Color32::from_rgb(51, 65, 85)
+        } else {
+            Color32::from_rgb(203, 213, 225)
+        };
+        let text_col = if is_dark {
+            Color32::from_rgb(241, 245, 249)
+        } else {
+            Color32::from_rgb(15, 23, 42)
+        };
+        let rename_id = egui::Id::new("scenario_rename_open");
+        let mut rename_open: bool = ui.ctx().data(|d| d.get_temp(rename_id).unwrap_or(false));
+        let mut switch_to: Option<Option<String>> = None;
+        let mut create_new: Option<bool> = None; // false = from Base, true = duplicate current
+        let mut delete_id: Option<String> = None;
+        let mut rename_target: Option<(String, String)> = None;
+
+        egui::Area::new(egui::Id::new("scenario_switcher_hud"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(Pos2::new(canvas_rect.min.x + 12.0, canvas_rect.min.y + 10.0))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::new()
+                    .fill(bg)
+                    .stroke(Stroke::new(1.2_f32, border_col))
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 2],
+                        blur: 10,
+                        spread: 0,
+                        color: Color32::from_black_alpha(22),
+                    })
+                    .inner_margin(egui::Margin::symmetric(8, 4))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            // Base pill
+                            let base_sel = active_id.is_none();
+                            let base_btn = egui::Button::new(
+                                egui::RichText::new("Base")
+                                    .size(11.0)
+                                    .strong()
+                                    .color(if base_sel { Color32::WHITE } else { text_col }),
+                            )
+                            .fill(if base_sel {
+                                Color32::from_rgb(37, 99, 235)
+                            } else {
+                                Color32::TRANSPARENT
+                            })
+                            .corner_radius(egui::CornerRadius::same(8))
+                            .min_size(Vec2::new(38.0, 22.0));
+                            if ui
+                                .add(base_btn)
+                                .on_hover_text("Base diagram — layout & shared edits update all scenarios")
+                                .clicked()
+                                && !base_sel
+                            {
+                                switch_to = Some(None);
+                                rename_open = false;
+                            }
+
+                            // Scenario pills
+                            for (sid, sname, accent_opt) in &scenarios {
+                                let is_sel = active_id.as_deref() == Some(sid.as_str());
+                                let ac = accent_opt
+                                    .map(to_color32)
+                                    .unwrap_or(Color32::from_rgb(124, 58, 237));
+                                if is_sel && rename_open {
+                                    let mut buf = sname.clone();
+                                    let te = ui.add(
+                                        egui::TextEdit::singleline(&mut buf)
+                                            .desired_width(96.0)
+                                            .font(egui::FontId::proportional(11.0)),
+                                    );
+                                    if te.changed() {
+                                        rename_target = Some((sid.clone(), buf));
+                                    }
+                                    if te.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                        rename_open = false;
+                                    }
+                                } else {
+                                    let lbl = if is_sel && total_ov > 0 {
+                                        format!("{sname} ({total_ov})")
+                                    } else {
+                                        sname.clone()
+                                    };
+                                    let btn = egui::Button::new(
+                                        egui::RichText::new(lbl)
+                                            .size(11.0)
+                                            .strong()
+                                            .color(if is_sel { Color32::WHITE } else { text_col }),
+                                    )
+                                    .fill(if is_sel { ac } else { Color32::TRANSPARENT })
+                                    .stroke(if is_sel {
+                                        Stroke::NONE
+                                    } else {
+                                        Stroke::new(1.0_f32, ac.gamma_multiply(0.5))
+                                    })
+                                    .corner_radius(egui::CornerRadius::same(8))
+                                    .min_size(Vec2::new(36.0, 22.0));
+                                    let resp = ui
+                                        .add(btn)
+                                        .on_hover_text("Scenario overlay — color, status, labels, TPS/latency & animations stay isolated here");
+                                    if resp.clicked() && !is_sel {
+                                        switch_to = Some(Some(sid.clone()));
+                                        rename_open = false;
+                                    } else if resp.double_clicked() && is_sel {
+                                        rename_open = true;
+                                    }
+                                }
+                            }
+
+                            // + Scenario button
+                            let add_btn = egui::Button::new(
+                                egui::RichText::new("+ Scenario")
+                                    .size(10.5)
+                                    .strong()
+                                    .color(Color32::from_rgb(124, 58, 237)),
+                            )
+                            .fill(Color32::from_rgba_unmultiplied(124, 58, 237, 20))
+                            .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(124, 58, 237, 90)))
+                            .corner_radius(egui::CornerRadius::same(8))
+                            .min_size(Vec2::new(62.0, 22.0));
+                            if ui
+                                .add(add_btn)
+                                .on_hover_text("Create a new scenario overlay on this diagram")
+                                .clicked()
+                            {
+                                create_new = Some(false);
+                            }
+
+                            // Active scenario actions (Rename, Duplicate, Delete)
+                            if let Some(ref aid) = active_id {
+                                if ui
+                                    .small_button("Ren")
+                                    .on_hover_text("Rename active scenario (or double-click pill)")
+                                    .clicked()
+                                {
+                                    rename_open = !rename_open;
+                                }
+                                if ui
+                                    .small_button("Dup")
+                                    .on_hover_text("Duplicate active scenario")
+                                    .clicked()
+                                {
+                                    create_new = Some(true);
+                                }
+                                if ui
+                                    .small_button("x")
+                                    .on_hover_text("Delete active scenario")
+                                    .clicked()
+                                {
+                                    delete_id = Some(aid.clone());
+                                    rename_open = false;
+                                }
+                            }
+                        });
+                    });
+            });
+
+        ui.ctx().data_mut(|d| d.insert_temp(rename_id, rename_open));
+        if let Some((sid, new_name)) = rename_target {
+            if let Some(sc) = app.bridge.scene.scenarios.iter_mut().find(|s| s.id == sid) {
+                sc.name = new_name;
+                app.mark_dirty();
+            }
+        }
+        if let Some(target) = switch_to {
+            app.bridge.scene.switch_scenario(target.as_deref());
+            app.mark_dirty();
+        }
+        if let Some(dup) = create_new {
+            let n = app.bridge.scene.scenarios.len() + 1;
+            let name = if dup {
+                let base_name = active_id
+                    .as_deref()
+                    .and_then(|aid| app.bridge.scene.scenarios.iter().find(|s| s.id == aid))
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| format!("Scenario {n}"));
+                format!("{base_name} Copy")
+            } else {
+                format!("Scenario {n}")
+            };
+            app.bridge.scene.create_scenario(name, dup);
+            app.mark_dirty();
+        }
+        if let Some(did) = delete_id {
+            app.bridge.scene.delete_scenario(&did);
+            app.mark_dirty();
+        }
+    }
+
     // Floating End-to-End (E2E) Latency HUD at top-center whenever any symbol or wire defines latency_ms
     if app.capacity_sim.has_latency && app.capacity_sim.max_e2e_ms > 0.1 && !show_connect_pill {
         let max_ms = app.capacity_sim.max_e2e_ms;

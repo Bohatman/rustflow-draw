@@ -22,12 +22,13 @@ pub use plugin::{
     RadialLayoutPlugin, SemVer,
 };
 pub use scene::{
-    BorderStyle, ChartDataPoint, ChartKind, ColorRgba, Edge, EdgeAnchor, EdgeAnimation,
-    EdgeArrowStyle, EdgeId, EdgeKind, EdgeLabelPlacement, EdgeLabelStyle, FlowDispatchMode,
-    FlowUnit, FolderTreeItem, GroupId, LayerRow, Node, NodeFlowRule, NodeHitEffect, NodeId,
-    NodeStatusEffect, NodeStyle, NodeTextPosition, PageId, PenStyle, Port, PortDensity,
-    PortDirection, PortId, PortSide, QuickConnectDirection, SceneGraph, ShapeKind, SketchStroke,
-    StoryStep, SymbolIcon, SymbolLayer, SymbolShape, TextAlign, TextStyle, ThemeMode, TimelineItem,
+    BorderStyle, ChartDataPoint, ChartKind, ColorRgba, DiagramScenario, Edge, EdgeAnchor,
+    EdgeAnimation, EdgeArrowStyle, EdgeId, EdgeKind, EdgeLabelPlacement, EdgeLabelStyle,
+    FlowDispatchMode, FlowUnit, FolderTreeItem, GroupId, LayerRow, Node, NodeFlowRule,
+    NodeHitEffect, NodeId, NodeStatusEffect, NodeStyle, NodeTextPosition, PageId, PenStyle, Port,
+    PortDensity, PortDirection, PortId, PortSide, QuickConnectDirection, ScenarioEdgeDelta,
+    ScenarioNodeDelta, SceneGraph, ShapeKind, SketchStroke, StoryStep, SymbolIcon, SymbolLayer,
+    SymbolShape, TextAlign, TextStyle, ThemeMode, TimelineItem,
 };
 pub use selection::{
     compute_smart_guides, AlignmentGuide, GuideOrientation, SelectionState, SmartSnapResult,

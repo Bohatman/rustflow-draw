@@ -489,6 +489,12 @@ pub(super) fn draw_node(
         );
     }
 
+    if app.bridge.scene.is_node_overridden_in_scenario(node.id) {
+        let badge_pos = Pos2::new(srect.min.x + 5.0, srect.min.y + 5.0);
+        painter.circle_filled(badge_pos, 4.5, Color32::from_rgb(124, 58, 237));
+        painter.circle_stroke(badge_pos, 4.5, Stroke::new(1.3_f32, Color32::WHITE));
+    }
+
     let is_icon_only = node.icon.is_some() && node.custom_layers.is_empty();
     let shadow_col = Color32::from_rgba_unmultiplied(15, 23, 42, (28.0 * opacity) as u8);
     let is_box_shadow_shape = !is_icon_only
