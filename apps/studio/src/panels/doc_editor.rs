@@ -69,6 +69,10 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
     let mut doc = app.bridge.document.active_page().doc.clone();
     let mut doc_changed = false;
     let mut switch_to_page: Option<PageId> = None;
+    let mut switch_to_scenarios: Option<(
+        Option<String>,
+        std::collections::BTreeMap<rustflow_core::NodeId, String>,
+    )> = None;
     let mut add_new_doc = false;
     let mut add_new_diagram = false;
     let mut export_md = false;
@@ -216,9 +220,49 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                 pov_zoom: 1.0,
                                                 pov_pan: [0.0, 0.0],
                                                 scenario_id: None,
+                                                scenario_selections: std::collections::BTreeMap::new(),
                                             });
                                             doc_changed = true;
                                             ui.close_menu();
+                                        }
+                                        // Also offer 1-click scenario embeds if this diagram defines scenarios
+                                        if let Some(dpage) = app.bridge.document.pages().iter().find(|p| p.id == *did) {
+                                            let multi_sc = dpage.scene.scenario_scopes.len() > 1;
+                                            for scope in &dpage.scene.scenario_scopes {
+                                                let zname = dpage
+                                                    .scene
+                                                    .get_node(scope.scope_node)
+                                                    .map(|n| n.title.trim())
+                                                    .filter(|t| !t.is_empty())
+                                                    .unwrap_or("Zone");
+                                                for sc in &scope.scenarios {
+                                                    let slbl = if multi_sc {
+                                                        format!("  |_ {zname}: {}", sc.name)
+                                                    } else {
+                                                        format!("  |_ Scenario: {}", sc.name)
+                                                    };
+                                                    if ui.button(slbl).clicked() {
+                                                        let mut sels = std::collections::BTreeMap::new();
+                                                        sels.insert(scope.scope_node, sc.id.clone());
+                                                        doc.blocks.push(DocBlock::DiagramRef {
+                                                            page_id: *did,
+                                                            caption: format!("{dname} — {}", sc.name),
+                                                            height: 280.0,
+                                                            focus_node_id: if multi_sc {
+                                                                Some(scope.scope_node)
+                                                            } else {
+                                                                None
+                                                            },
+                                                            pov_zoom: 1.0,
+                                                            pov_pan: [0.0, 0.0],
+                                                            scenario_id: Some(sc.id.clone()),
+                                                            scenario_selections: sels,
+                                                        });
+                                                        doc_changed = true;
+                                                        ui.close_menu();
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -878,6 +922,7 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                                 pov_zoom: 1.0,
                                                                                 pov_pan: [0.0, 0.0],
                                                                                 scenario_id: None,
+                                                                                scenario_selections: std::collections::BTreeMap::new(),
                                                                             }, true));
                                                                         }
                                                                     }
@@ -1490,6 +1535,7 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                 pov_zoom,
                                                 pov_pan,
                                                 scenario_id,
+                                                scenario_selections,
                                             } => {
                                                 let target_page = app
                                                     .bridge
@@ -1500,30 +1546,40 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                 let target_name = target_page
                                                     .map(|p| p.name.clone())
                                                     .unwrap_or_else(|| "Missing Diagram Tab".to_string());
-                                                let target_scenarios: Vec<(String, String)> = target_page
+                                                // Collect all Scenario Zones that have at least 1 scenario
+                                                let target_scopes: Vec<(
+                                                    rustflow_core::NodeId,
+                                                    String,
+                                                    Vec<(String, String)>,
+                                                )> = target_page
                                                     .map(|p| {
-                                                        let multi = p.scene.scenario_scopes.len() > 1;
-                                                        let mut out = Vec::new();
-                                                        for scope in &p.scene.scenario_scopes {
-                                                            let sec_name = p
-                                                                .scene
-                                                                .get_node(scope.scope_node)
-                                                                .map(|n| n.title.as_str())
-                                                                .unwrap_or("Zone");
-                                                            for s in &scope.scenarios {
-                                                                let lbl = if multi {
-                                                                    format!("{sec_name}: {}", s.name)
-                                                                } else {
-                                                                    s.name.clone()
-                                                                };
-                                                                out.push((s.id.clone(), lbl));
-                                                            }
-                                                        }
-                                                        out
+                                                        p.scene
+                                                            .scenario_scopes
+                                                            .iter()
+                                                            .filter(|sc| !sc.scenarios.is_empty())
+                                                            .map(|scope| {
+                                                                let sec_name = p
+                                                                    .scene
+                                                                    .get_node(scope.scope_node)
+                                                                    .map(|n| n.title.trim())
+                                                                    .filter(|t| !t.is_empty())
+                                                                    .unwrap_or("Zone")
+                                                                    .to_string();
+                                                                let items = scope
+                                                                    .scenarios
+                                                                    .iter()
+                                                                    .map(|s| (s.id.clone(), s.name.clone()))
+                                                                    .collect();
+                                                                (scope.scope_node, sec_name, items)
+                                                            })
+                                                            .collect()
                                                     })
                                                     .unwrap_or_default();
                                                 let target_scene = target_page.map(|p| {
-                                                    p.scene.materialized_for_scenario(scenario_id.as_deref())
+                                                    p.scene.materialized_for_scenarios(
+                                                        scenario_id.as_deref(),
+                                                        scenario_selections,
+                                                    )
                                                 });
 
                                                 egui::Frame::new()
@@ -1552,9 +1608,7 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                     );
                                                                 });
                                                             if !is_preview && !diagram_pages.is_empty() {
-                                                                egui::ComboBox::from_id_salt(format!(
-                                                                    "doc_diag_ref_{idx}"
-                                                                ))
+                                                                egui::ComboBox::from_id_salt(("doc_diag_ref", active_pid, idx))
                                                                 .selected_text(&target_name)
                                                                 .show_ui(ui, |ui| {
                                                                     for (did, dname, _, _) in &diagram_pages {
@@ -1570,6 +1624,7 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                             *pov_zoom = 1.0;
                                                                             *pov_pan = [0.0, 0.0];
                                                                             *scenario_id = None;
+                                                                            scenario_selections.clear();
                                                                             doc_changed = true;
                                                                         }
                                                                     }
@@ -1582,38 +1637,48 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                         .color(text_primary),
                                                                 );
                                                             }
-                                                            if !target_scenarios.is_empty() {
-                                                                let cur_sc_name = scenario_id
+                                                            // Single-zone scenario selector inline in header (or badges in preview)
+                                                            if target_scopes.len() == 1 {
+                                                                let (sec_id, _, items) = &target_scopes[0];
+                                                                let active_sid: Option<String> = scenario_selections
+                                                                    .get(sec_id)
+                                                                    .cloned()
+                                                                    .or_else(|| {
+                                                                        scenario_id.as_deref().filter(|sid| {
+                                                                            items.iter().any(|(id, _)| id == sid)
+                                                                        }).map(|s| s.to_string())
+                                                                    });
+                                                                let cur_sc_name = active_sid
                                                                     .as_deref()
                                                                     .and_then(|sid| {
-                                                                        target_scenarios
+                                                                        items
                                                                             .iter()
                                                                             .find(|(id, _)| id == sid)
                                                                             .map(|(_, n)| n.as_str())
                                                                     })
                                                                     .unwrap_or("Base");
                                                                 if !is_preview {
-                                                                    egui::ComboBox::from_id_salt(format!(
-                                                                        "doc_diag_scn_{idx}"
-                                                                    ))
+                                                                    egui::ComboBox::from_id_salt(("doc_diag_scn", active_pid, idx, *sec_id))
                                                                     .selected_text(format!("Scenario: {cur_sc_name}"))
                                                                     .show_ui(ui, |ui| {
                                                                         if ui
-                                                                            .selectable_label(scenario_id.is_none(), "Base")
+                                                                            .selectable_label(active_sid.is_none(), "Base")
                                                                             .clicked()
                                                                         {
                                                                             *scenario_id = None;
+                                                                            scenario_selections.remove(sec_id);
                                                                             doc_changed = true;
                                                                         }
-                                                                        for (sid, sname) in &target_scenarios {
-                                                                            let sel = scenario_id.as_deref() == Some(sid.as_str());
+                                                                        for (sid, sname) in items {
+                                                                            let sel = active_sid.as_deref() == Some(sid.as_str());
                                                                             if ui.selectable_label(sel, sname).clicked() {
                                                                                 *scenario_id = Some(sid.clone());
+                                                                                scenario_selections.insert(*sec_id, sid.clone());
                                                                                 doc_changed = true;
                                                                             }
                                                                         }
                                                                     });
-                                                                } else if scenario_id.is_some() {
+                                                                } else if active_sid.is_some() {
                                                                     egui::Frame::new()
                                                                         .fill(Color32::from_rgb(124, 58, 237))
                                                                         .corner_radius(4.0)
@@ -1627,13 +1692,44 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                             );
                                                                         });
                                                                 }
+                                                            } else if target_scopes.len() > 1 && is_preview {
+                                                                // Preview badges for multi-zone / nested scenarios
+                                                                for (sec_id, sec_name, items) in &target_scopes {
+                                                                    let active_sid = scenario_selections
+                                                                        .get(sec_id)
+                                                                        .map(|s| s.as_str())
+                                                                        .or_else(|| {
+                                                                            scenario_id.as_deref().filter(|sid| {
+                                                                                items.iter().any(|(id, _)| id == sid)
+                                                                            })
+                                                                        });
+                                                                    if let Some(sname) = active_sid.and_then(|sid| {
+                                                                        items
+                                                                            .iter()
+                                                                            .find(|(id, _)| id == sid)
+                                                                            .map(|(_, n)| n.as_str())
+                                                                    }) {
+                                                                        egui::Frame::new()
+                                                                            .fill(Color32::from_rgb(124, 58, 237))
+                                                                            .corner_radius(4.0)
+                                                                            .inner_margin(Margin::symmetric(6, 2))
+                                                                            .show(ui, |ui| {
+                                                                                ui.label(
+                                                                                    RichText::new(format!("{sec_name}: {sname}"))
+                                                                                        .size(9.5)
+                                                                                        .strong()
+                                                                                        .color(Color32::WHITE),
+                                                                                );
+                                                                            });
+                                                                    }
+                                                                }
                                                             }
                                                             if let Some(ref sc) = target_scene {
+                                                                let vis_nodes = sc.nodes().iter().filter(|n| n.visible).count();
+                                                                let vis_edges = sc.edges().iter().filter(|e| e.visible).count();
                                                                 ui.label(
                                                                     RichText::new(format!(
-                                                                        "{} nodes · {} edges",
-                                                                        sc.nodes().len(),
-                                                                        sc.edges().len()
+                                                                        "{vis_nodes} nodes · {vis_edges} edges",
                                                                     ))
                                                                     .size(10.5)
                                                                     .color(text_muted),
@@ -1657,6 +1753,10 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                             .clicked()
                                                                     {
                                                                         switch_to_page = Some(*page_id);
+                                                                        switch_to_scenarios = Some((
+                                                                            scenario_id.clone(),
+                                                                            scenario_selections.clone(),
+                                                                        ));
                                                                     }
                                                                     if !is_preview {
                                                                         let h_lbl = if *height < 220.0 {
@@ -1685,54 +1785,65 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                             );
                                                         });
 
-                                                        // POV Camera Focus & Zoom Toolbar (Edit mode)
-                                                        if !is_preview {
-                                                            if !target_scenarios.is_empty() {
-                                                                let cur_sc_name = scenario_id
-                                                                    .as_deref()
-                                                                    .and_then(|sid| {
-                                                                        target_scenarios
-                                                                            .iter()
-                                                                            .find(|(id, _)| id == sid)
-                                                                            .map(|(_, n)| n.as_str())
-                                                                    })
-                                                                    .unwrap_or("Base");
-                                                                if !is_preview {
-                                                                    egui::ComboBox::from_id_salt(format!(
-                                                                        "doc_diag_scn_{idx}"
-                                                                    ))
-                                                                    .selected_text(format!("Scenario: {cur_sc_name}"))
-                                                                    .show_ui(ui, |ui| {
-                                                                        if ui
-                                                                            .selectable_label(scenario_id.is_none(), "Base")
-                                                                            .clicked()
-                                                                        {
-                                                                            *scenario_id = None;
-                                                                            doc_changed = true;
-                                                                        }
-                                                                        for (sid, sname) in &target_scenarios {
-                                                                            let sel = scenario_id.as_deref() == Some(sid.as_str());
-                                                                            if ui.selectable_label(sel, sname).clicked() {
-                                                                                *scenario_id = Some(sid.clone());
+                                                        // Multi-zone / nested scenario selector row (Edit mode)
+                                                        if !is_preview && target_scopes.len() > 1 {
+                                                            ui.add_space(4.0);
+                                                            ui.horizontal_wrapped(|ui| {
+                                                                ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+                                                                ui.label(
+                                                                    RichText::new("Scenarios:")
+                                                                        .size(11.0)
+                                                                        .strong()
+                                                                        .color(Color32::from_rgb(124, 58, 237)),
+                                                                );
+                                                                for (sec_id, sec_name, items) in &target_scopes {
+                                                                    let active_sid: Option<String> = scenario_selections
+                                                                        .get(sec_id)
+                                                                        .cloned()
+                                                                        .or_else(|| {
+                                                                            scenario_id.as_deref().filter(|sid| {
+                                                                                items.iter().any(|(id, _)| id == sid)
+                                                                            }).map(|s| s.to_string())
+                                                                        });
+                                                                    let cur_sc_name = active_sid
+                                                                        .as_deref()
+                                                                        .and_then(|sid| {
+                                                                            items
+                                                                                .iter()
+                                                                                .find(|(id, _)| id == sid)
+                                                                                .map(|(_, n)| n.as_str())
+                                                                        })
+                                                                        .unwrap_or("Base");
+                                                                    egui::ComboBox::from_id_salt(("doc_diag_scn", active_pid, idx, *sec_id))
+                                                                        .selected_text(format!("{sec_name}: {cur_sc_name}"))
+                                                                        .width(145.0)
+                                                                        .show_ui(ui, |ui| {
+                                                                            if ui
+                                                                                .selectable_label(active_sid.is_none(), "Base")
+                                                                                .clicked()
+                                                                            {
+                                                                                scenario_selections.remove(sec_id);
+                                                                                if scenario_id.as_deref().is_some_and(|sid| {
+                                                                                    items.iter().any(|(id, _)| id == sid)
+                                                                                }) {
+                                                                                    *scenario_id = None;
+                                                                                }
                                                                                 doc_changed = true;
                                                                             }
-                                                                        }
-                                                                    });
-                                                                } else if scenario_id.is_some() {
-                                                                    egui::Frame::new()
-                                                                        .fill(Color32::from_rgb(124, 58, 237))
-                                                                        .corner_radius(4.0)
-                                                                        .inner_margin(Margin::symmetric(6, 2))
-                                                                        .show(ui, |ui| {
-                                                                            ui.label(
-                                                                                RichText::new(cur_sc_name)
-                                                                                    .size(9.5)
-                                                                                    .strong()
-                                                                                    .color(Color32::WHITE),
-                                                                            );
+                                                                            for (sid, sname) in items {
+                                                                                let sel = active_sid.as_deref() == Some(sid.as_str());
+                                                                                if ui.selectable_label(sel, sname).clicked() {
+                                                                                    scenario_selections.insert(*sec_id, sid.clone());
+                                                                                    doc_changed = true;
+                                                                                }
+                                                                            }
                                                                         });
                                                                 }
-                                                            }
+                                                            });
+                                                        }
+
+                                                        // POV Camera Focus & Zoom Toolbar (Edit mode)
+                                                        if !is_preview {
                                                             if let Some(ref sc) = target_scene {
                                                                 ui.add_space(4.0);
                                                                 ui.horizontal_wrapped(|ui| {
@@ -1852,6 +1963,10 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                             }
                                                             if presp.double_clicked() {
                                                                 switch_to_page = Some(*page_id);
+                                                                switch_to_scenarios = Some((
+                                                                    scenario_id.clone(),
+                                                                    scenario_selections.clone(),
+                                                                ));
                                                             }
                                                         } else {
                                                             ui.painter().rect_filled(
@@ -2048,6 +2163,7 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                         pov_zoom: 1.0,
                                                         pov_pan: [0.0, 0.0],
                                                         scenario_id: None,
+                                                        scenario_selections: std::collections::BTreeMap::new(),
                                                     });
                                                     doc_changed = true;
                                                 }
@@ -2150,6 +2266,38 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
         app.broadcast_scene_snapshot();
     } else if let Some(pid) = switch_to_page {
         app.bridge.switch_page(pid);
+        if let Some((legacy_sid, sels)) = switch_to_scenarios {
+            let scene = &mut app.bridge.document.active_page_mut().scene;
+            let mut scope_ids: Vec<(rustflow_core::NodeId, f32)> = scene
+                .scenario_scopes
+                .iter()
+                .map(|s| {
+                    let area = scene
+                        .get_node(s.scope_node)
+                        .map(|n| n.bounds.width * n.bounds.height)
+                        .unwrap_or(0.0);
+                    (s.scope_node, area)
+                })
+                .collect();
+            scope_ids.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+            if !sels.is_empty() {
+                for (sec_id, _) in scope_ids {
+                    let target = sels.get(&sec_id).map(|s| s.as_str());
+                    scene.switch_scope_scenario(sec_id, target);
+                }
+            } else if let Some(ref sid) = legacy_sid {
+                for (sec_id, _) in scope_ids {
+                    let has_sid = scene
+                        .scenario_scope(sec_id)
+                        .is_some_and(|s| s.scenarios.iter().any(|sc| sc.id == *sid));
+                    scene.switch_scope_scenario(sec_id, if has_sid { Some(sid.as_str()) } else { None });
+                }
+            } else {
+                for (sec_id, _) in scope_ids {
+                    scene.switch_scope_scenario(sec_id, None);
+                }
+            }
+        }
     }
 }
 
@@ -2346,8 +2494,16 @@ fn render_embedded_scene_preview(
         );
     }
 
-    // 2. Edges
+    // 2. Edges (skip hidden edges or edges attached to hidden nodes)
     for e in scene.edges() {
+        if !e.visible {
+            continue;
+        }
+        if scene.get_node(e.source_node).is_some_and(|n| !n.visible)
+            || scene.get_node(e.target_node).is_some_and(|n| !n.visible)
+        {
+            continue;
+        }
         let pts = tessellate_edge_path(scene, e);
         if pts.len() < 2 {
             continue;
@@ -2362,6 +2518,17 @@ fn render_embedded_scene_preview(
             let sz = (7.0 * scale).clamp(3.5, 8.0);
             let tri = vec![p2, p2 - d * sz + perp * (sz * 0.5), p2 - d * sz - perp * (sz * 0.5)];
             clipped.add(egui::Shape::convex_polygon(tri, col, Stroke::NONE));
+        }
+        if !e.label.trim().is_empty() {
+            let mid = spts[spts.len() / 2];
+            let fs = (9.5 * scale).clamp(7.0, 11.5);
+            clipped.text(
+                mid + Vec2::new(0.0, -fs * 0.7),
+                Align2::CENTER_CENTER,
+                e.label.trim(),
+                FontId::proportional(fs),
+                col,
+            );
         }
     }
 

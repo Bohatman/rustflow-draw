@@ -154,6 +154,9 @@ pub enum DocBlock {
         /// Optional Diagram Scenario ID to render for this embedded view (`None` = Base diagram).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scenario_id: Option<String>,
+        /// Optional per-zone Scenario selections (`scope_section_id -> scenario_id`) for multi/nested scenarios.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        scenario_selections: std::collections::BTreeMap<NodeId, String>,
     },
 }
 

@@ -2412,11 +2412,46 @@ impl SceneGraph {
 
     /// Return a materialized clone with a specific scenario ID activated (`None` = all Base).
     pub fn materialized_for_scenario(&self, scenario_id: Option<&str>) -> SceneGraph {
+        self.materialized_for_scenarios(scenario_id, &std::collections::BTreeMap::new())
+    }
+
+    /// Return a materialized clone with per-zone scenario selections (or a legacy single scenario ID).
+    /// Applies scopes from outermost (largest area) to innermost so nested scenarios compose cleanly.
+    pub fn materialized_for_scenarios(
+        &self,
+        legacy_scenario_id: Option<&str>,
+        selections: &std::collections::BTreeMap<NodeId, String>,
+    ) -> SceneGraph {
         let mut base = self.canonical_base_clone();
         for sc in &mut base.scenario_scopes {
             sc.active_scenario_id = None;
         }
-        if let Some(target) = scenario_id {
+        // Order scopes outermost -> innermost by section area so nested zones override outer zones.
+        let mut ordered: Vec<(NodeId, f32)> = base
+            .scenario_scopes
+            .iter()
+            .map(|sc| {
+                let area = base
+                    .get_node(sc.scope_node)
+                    .map(|n| n.bounds.width * n.bounds.height)
+                    .unwrap_or(0.0);
+                (sc.scope_node, area)
+            })
+            .collect();
+        ordered.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+
+        if !selections.is_empty() {
+            for (sec_id, _) in ordered {
+                if let Some(target) = selections.get(&sec_id) {
+                    if base
+                        .scenario_scope(sec_id)
+                        .is_some_and(|s| s.scenarios.iter().any(|sc| sc.id == *target))
+                    {
+                        base.switch_scope_scenario(sec_id, Some(target.as_str()));
+                    }
+                }
+            }
+        } else if let Some(target) = legacy_scenario_id {
             if let Some(sec_id) = base
                 .scenario_scopes
                 .iter()
