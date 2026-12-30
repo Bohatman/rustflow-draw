@@ -1544,6 +1544,8 @@ pub struct ScenarioNodeDelta {
     pub chart_points: Option<Vec<ChartDataPoint>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline_items: Option<Vec<TimelineItem>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<Rect>,
 }
 
 impl ScenarioNodeDelta {
@@ -1561,6 +1563,7 @@ impl ScenarioNodeDelta {
             && self.chart_kind.is_none()
             && self.chart_points.is_none()
             && self.timeline_items.is_none()
+            && self.bounds.is_none()
     }
 }
 
@@ -1623,6 +1626,7 @@ struct ScenarioNodeBaseSnapshot {
     chart_kind: ChartKind,
     chart_points: Vec<ChartDataPoint>,
     timeline_items: Vec<TimelineItem>,
+    bounds: Rect,
 }
 
 #[derive(Debug, Clone)]
@@ -1731,6 +1735,7 @@ impl SceneGraph {
                     chart_kind: node.chart_kind,
                     chart_points: node.chart_points.clone(),
                     timeline_items: node.timeline_items.clone(),
+                    bounds: node.bounds,
                 },
             );
         }
@@ -1863,6 +1868,15 @@ impl SceneGraph {
                     d.timeline_items = Some(node.timeline_items.clone());
                     node.timeline_items = base.timeline_items.clone();
                 }
+                if (node.bounds.x - base.bounds.x).abs() > 0.5
+                    || (node.bounds.y - base.bounds.y).abs() > 0.5
+                    || (node.bounds.width - base.bounds.width).abs() > 0.5
+                    || (node.bounds.height - base.bounds.height).abs() > 0.5
+                {
+                    d.bounds = Some(node.bounds);
+                    node.bounds = base.bounds;
+                    self.node_rtree.upsert(node.id, node.bounds);
+                }
                 if !d.is_empty() {
                     node_deltas.insert(node.id, d);
                 }
@@ -1958,6 +1972,7 @@ impl SceneGraph {
                     chart_kind: node.chart_kind,
                     chart_points: node.chart_points.clone(),
                     timeline_items: node.timeline_items.clone(),
+                    bounds: node.bounds,
                 },
             );
         }
@@ -2022,6 +2037,10 @@ impl SceneGraph {
                 }
                 if let Some(ref ti) = d.timeline_items {
                     node.timeline_items = ti.clone();
+                }
+                if let Some(b) = d.bounds {
+                    node.bounds = b;
+                    self.node_rtree.upsert(node.id, node.bounds);
                 }
             }
         }
@@ -2124,6 +2143,10 @@ impl SceneGraph {
             || node.chart_kind != base.chart_kind
             || node.chart_points != base.chart_points
             || node.timeline_items != base.timeline_items
+            || (node.bounds.x - base.bounds.x).abs() > 0.5
+            || (node.bounds.y - base.bounds.y).abs() > 0.5
+            || (node.bounds.width - base.bounds.width).abs() > 0.5
+            || (node.bounds.height - base.bounds.height).abs() > 0.5
     }
 
     pub fn is_edge_overridden_in_scenario(&self, edge_id: EdgeId) -> bool {
@@ -2180,6 +2203,8 @@ impl SceneGraph {
             node.chart_kind = base.chart_kind;
             node.chart_points = base.chart_points;
             node.timeline_items = base.timeline_items;
+            node.bounds = base.bounds;
+            self.node_rtree.upsert(node_id, base.bounds);
             if let Some(ref aid) = self.active_scenario_id {
                 if let Some(sc) = self.scenarios.iter_mut().find(|s| s.id == *aid) {
                     sc.node_deltas.remove(&node_id);
@@ -2309,6 +2334,7 @@ impl SceneGraph {
                     chart_kind: node.chart_kind,
                     chart_points: node.chart_points.clone(),
                     timeline_items: node.timeline_items.clone(),
+                    bounds: node.bounds,
                 },
             );
         }
@@ -3673,7 +3699,13 @@ mod tests {
         assert!(!graph.get_node(3).unwrap().visible);
         graph.switch_scenario(Some(&s1));
         assert!(graph.get_node(3).unwrap().visible);
+        // Regression test: moving a node inside Scenario 1 only moves it in Scenario 1,
+        // NOT in Base or Scenario 2 (prevents overlap when switching back!)
+        graph.switch_scenario(Some(&s1));
+        graph.get_node_mut(1).unwrap().bounds = Rect::new(10.0, 90.0, 480.0, 190.0);
         graph.switch_scenario(None);
-        assert!(graph.get_node(3).unwrap().visible);
+        assert!((graph.get_node(1).unwrap().bounds.y - 0.0).abs() < 0.01);
+        graph.switch_scenario(Some(&s1));
+        assert!((graph.get_node(1).unwrap().bounds.y - 90.0).abs() < 0.01);
     }
 }
