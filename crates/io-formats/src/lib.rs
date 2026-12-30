@@ -1951,6 +1951,9 @@ struct SerdeScenePayload {
     edges: Vec<Edge>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     story_steps: Vec<rustflow_core::StoryStep>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    scenario_scopes: Vec<rustflow_core::ScenarioScope>,
+    // Legacy single-scope fields (read-only backward compatibility)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scenario_scope_node: Option<rustflow_core::NodeId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1970,6 +1973,9 @@ struct SerdePagePayload {
     edges: Vec<Edge>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     story_steps: Vec<rustflow_core::StoryStep>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    scenario_scopes: Vec<rustflow_core::ScenarioScope>,
+    // Legacy single-scope fields (read-only backward compatibility)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scenario_scope_node: Option<rustflow_core::NodeId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2001,9 +2007,10 @@ fn build_sanitized_scene(
     nodes: Vec<Node>,
     edges: Vec<Edge>,
     story_steps: Vec<rustflow_core::StoryStep>,
-    scenario_scope_node: Option<rustflow_core::NodeId>,
-    scenarios: Vec<rustflow_core::DiagramScenario>,
-    active_scenario_id: Option<String>,
+    mut scenario_scopes: Vec<rustflow_core::ScenarioScope>,
+    legacy_scope_node: Option<rustflow_core::NodeId>,
+    legacy_scenarios: Vec<rustflow_core::DiagramScenario>,
+    legacy_active_id: Option<String>,
 ) -> Result<SceneGraph, FormatError> {
     if nodes.len() > MAX_NODES_PER_SCENE {
         return Err(FormatError::InvalidJson(format!(
@@ -2029,11 +2036,31 @@ fn build_sanitized_scene(
         scene.insert_edge(edge);
     }
     scene.story_steps = story_steps.into_iter().take(64).collect();
-    scene.scenario_scope_node = scenario_scope_node;
-    scene.scenarios = scenarios.into_iter().take(32).collect();
+    if scenario_scopes.is_empty() {
+        if let Some(sec_id) = legacy_scope_node {
+            let mut sc = rustflow_core::ScenarioScope::new(sec_id);
+            sc.scenarios = legacy_scenarios.into_iter().take(32).collect();
+            sc.active_scenario_id = legacy_active_id;
+            scenario_scopes.push(sc);
+        }
+    }
+    let mut activations: Vec<(rustflow_core::NodeId, String)> = Vec::new();
+    for mut sc in scenario_scopes.into_iter().take(16) {
+        if let Some(aid) = sc.active_scenario_id.take() {
+            activations.push((sc.scope_node, aid));
+        }
+        sc.scenarios.truncate(32);
+        scene.scenario_scopes.push(sc);
+    }
     scene.normalize_layer_order();
-    if let Some(ref sid) = active_scenario_id {
-        scene.switch_scenario(Some(sid));
+    // Activate outermost-first so nested scopes snapshot cleanly
+    activations.sort_by(|a, b| {
+        let aa = scene.get_node(a.0).map(|n| n.bounds.width * n.bounds.height).unwrap_or(0.0);
+        let ab = scene.get_node(b.0).map(|n| n.bounds.width * n.bounds.height).unwrap_or(0.0);
+        ab.total_cmp(&aa)
+    });
+    for (sec_id, aid) in activations {
+        scene.switch_scope_scenario(sec_id, Some(&aid));
     }
     Ok(scene)
 }
@@ -2045,9 +2072,10 @@ pub fn export_scene_serde_json(scene: &SceneGraph) -> Result<String, FormatError
         nodes: canonical.nodes().to_vec(),
         edges: canonical.edges().to_vec(),
         story_steps: canonical.story_steps.clone(),
-        scenario_scope_node: canonical.scenario_scope_node,
-        scenarios: canonical.scenarios.clone(),
-        active_scenario_id: canonical.active_scenario_id.clone(),
+        scenario_scopes: canonical.scenario_scopes.clone(),
+        scenario_scope_node: None,
+        scenarios: Vec::new(),
+        active_scenario_id: None,
     };
     serde_json::to_string_pretty(&payload)
         .map_err(|e| FormatError::EncodeError(format!("JSON serialize error: {e}")))
@@ -2078,6 +2106,7 @@ pub fn import_scene_serde_json(json: &str) -> Result<SceneGraph, FormatError> {
                 page.nodes,
                 page.edges,
                 page.story_steps,
+                page.scenario_scopes,
                 page.scenario_scope_node,
                 page.scenarios,
                 page.active_scenario_id,
@@ -2087,6 +2116,7 @@ pub fn import_scene_serde_json(json: &str) -> Result<SceneGraph, FormatError> {
             payload.nodes,
             payload.edges,
             payload.story_steps,
+            payload.scenario_scopes,
             payload.scenario_scope_node,
             payload.scenarios,
             payload.active_scenario_id,
@@ -2117,9 +2147,10 @@ pub fn export_document_serde_json(doc: &Document) -> Result<String, FormatError>
                 nodes: canonical.nodes().to_vec(),
                 edges: canonical.edges().to_vec(),
                 story_steps: canonical.story_steps.clone(),
-                scenario_scope_node: canonical.scenario_scope_node,
-                scenarios: canonical.scenarios.clone(),
-                active_scenario_id: canonical.active_scenario_id.clone(),
+                scenario_scopes: canonical.scenario_scopes.clone(),
+                scenario_scope_node: None,
+                scenarios: Vec::new(),
+                active_scenario_id: None,
             }
         })
         .collect();
@@ -2173,6 +2204,7 @@ pub fn import_document_serde_json(
                     p.nodes,
                     p.edges,
                     p.story_steps,
+                    p.scenario_scopes,
                     p.scenario_scope_node,
                     p.scenarios,
                     p.active_scenario_id,
@@ -2206,6 +2238,7 @@ pub fn import_document_serde_json(
                 payload.nodes,
                 payload.edges,
                 payload.story_steps,
+                payload.scenario_scopes,
                 payload.scenario_scope_node,
                 payload.scenarios,
                 payload.active_scenario_id,

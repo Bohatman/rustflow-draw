@@ -1495,11 +1495,24 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                     .unwrap_or_else(|| "Missing Diagram Tab".to_string());
                                                 let target_scenarios: Vec<(String, String)> = target_page
                                                     .map(|p| {
-                                                        p.scene
-                                                            .scenarios
-                                                            .iter()
-                                                            .map(|s| (s.id.clone(), s.name.clone()))
-                                                            .collect()
+                                                        let multi = p.scene.scenario_scopes.len() > 1;
+                                                        let mut out = Vec::new();
+                                                        for scope in &p.scene.scenario_scopes {
+                                                            let sec_name = p
+                                                                .scene
+                                                                .get_node(scope.scope_node)
+                                                                .map(|n| n.title.as_str())
+                                                                .unwrap_or("Zone");
+                                                            for s in &scope.scenarios {
+                                                                let lbl = if multi {
+                                                                    format!("{sec_name}: {}", s.name)
+                                                                } else {
+                                                                    s.name.clone()
+                                                                };
+                                                                out.push((s.id.clone(), lbl));
+                                                            }
+                                                        }
+                                                        out
                                                     })
                                                     .unwrap_or_default();
                                                 let target_scene = target_page.map(|p| {

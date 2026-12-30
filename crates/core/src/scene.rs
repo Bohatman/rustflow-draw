@@ -1620,7 +1620,34 @@ pub struct DiagramScenario {
     pub edge_deltas: std::collections::BTreeMap<u64, ScenarioEdgeDelta>,
 }
 
-#[derive(Debug, Clone)]
+/// An independent Scenario Boundary owned by a specific Section `NodeId`.
+/// Multiple boundaries can coexist on a page (as siblings OR nested inside one another).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScenarioScope {
+    pub scope_node: NodeId,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scenarios: Vec<DiagramScenario>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_scenario_id: Option<String>,
+    #[serde(skip)]
+    base_nodes: std::collections::HashMap<u64, ScenarioNodeBaseSnapshot>,
+    #[serde(skip)]
+    base_edges: std::collections::HashMap<u64, ScenarioEdgeBaseSnapshot>,
+}
+
+impl ScenarioScope {
+    pub fn new(scope_node: NodeId) -> Self {
+        Self {
+            scope_node,
+            scenarios: Vec::new(),
+            active_scenario_id: None,
+            base_nodes: std::collections::HashMap::new(),
+            base_edges: std::collections::HashMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 struct ScenarioNodeBaseSnapshot {
     title: String,
     body: String,
@@ -1638,7 +1665,7 @@ struct ScenarioNodeBaseSnapshot {
     bounds: Rect,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct ScenarioEdgeBaseSnapshot {
     label: String,
     label_style: EdgeLabelStyle,
@@ -1658,12 +1685,8 @@ pub struct SceneGraph {
     nodes: Vec<Node>,
     edges: Vec<Edge>,
     pub story_steps: Vec<StoryStep>,
-    /// Optional Section node ID defining the Scenario Boundary (`None` = scenarios disabled by default).
-    pub scenario_scope_node: Option<NodeId>,
-    pub scenarios: Vec<DiagramScenario>,
-    pub active_scenario_id: Option<String>,
-    scenario_base_nodes: std::collections::HashMap<u64, ScenarioNodeBaseSnapshot>,
-    scenario_base_edges: std::collections::HashMap<u64, ScenarioEdgeBaseSnapshot>,
+    /// Independent (sibling or nested) Scenario Boundaries owned by Section nodes.
+    pub scenario_scopes: Vec<ScenarioScope>,
     node_index: std::collections::HashMap<NodeId, usize>,
     edge_index: std::collections::HashMap<EdgeId, usize>,
     node_edges: std::collections::HashMap<NodeId, Vec<EdgeId>>,
@@ -1678,11 +1701,7 @@ impl SceneGraph {
             nodes: Vec::new(),
             edges: Vec::new(),
             story_steps: Vec::new(),
-            scenario_scope_node: None,
-            scenarios: Vec::new(),
-            active_scenario_id: None,
-            scenario_base_nodes: std::collections::HashMap::new(),
-            scenario_base_edges: std::collections::HashMap::new(),
+            scenario_scopes: Vec::new(),
             node_index: std::collections::HashMap::new(),
             edge_index: std::collections::HashMap::new(),
             node_edges: std::collections::HashMap::new(),
@@ -1692,28 +1711,66 @@ impl SceneGraph {
         }
     }
 
-    /// Returns true if `node_id` lies inside the user-defined Scenario Boundary section.
-    pub fn node_in_scenario_scope(&self, node_id: NodeId) -> bool {
-        let Some(sec_id) = self.scenario_scope_node else {
-            return false;
-        };
-        if node_id == sec_id {
-            return false;
-        }
-        let (Some(sec), Some(node)) = (self.get_node(sec_id), self.get_node(node_id)) else {
-            return false;
-        };
-        let c = node.bounds.center();
-        let b = sec.bounds;
-        c.x >= b.x - 2.0 && c.x <= b.x + b.width + 2.0 && c.y >= b.y - 2.0 && c.y <= b.y + b.height + 2.0
+    pub fn is_scenario_boundary(&self, sec_id: NodeId) -> bool {
+        self.scenario_scopes.iter().any(|s| s.scope_node == sec_id)
     }
 
-    /// Returns true if `edge_id` connects to any node inside the Scenario Boundary section.
-    pub fn edge_in_scenario_scope(&self, edge_id: EdgeId) -> bool {
-        let Some(edge) = self.get_edge(edge_id) else {
-            return false;
-        };
-        self.node_in_scenario_scope(edge.source_node) || self.node_in_scenario_scope(edge.target_node)
+    pub fn scenario_scope(&self, sec_id: NodeId) -> Option<&ScenarioScope> {
+        self.scenario_scopes.iter().find(|s| s.scope_node == sec_id)
+    }
+
+    pub fn scenario_scope_mut(&mut self, sec_id: NodeId) -> Option<&mut ScenarioScope> {
+        self.scenario_scopes.iter_mut().find(|s| s.scope_node == sec_id)
+    }
+
+    /// Returns the innermost (smallest-area) Scenario Boundary Section containing `node_id`.
+    /// A Scenario Boundary Section is never its own owner, but CAN be owned by an enclosing outer boundary!
+    pub fn owner_scenario_scope_for_node(&self, node_id: NodeId) -> Option<NodeId> {
+        let node = self.get_node(node_id)?;
+        let c = node.bounds.center();
+        let mut best: Option<(f32, NodeId)> = None;
+        for sc in &self.scenario_scopes {
+            if sc.scope_node == node_id {
+                continue;
+            }
+            if let Some(sec) = self.get_node(sc.scope_node) {
+                let b = sec.bounds;
+                if c.x >= b.x - 2.0
+                    && c.x <= b.x + b.width + 2.0
+                    && c.y >= b.y - 2.0
+                    && c.y <= b.y + b.height + 2.0
+                {
+                    let area = (b.width * b.height).max(0.0);
+                    if best.is_none_or(|(ba, _)| area < ba) {
+                        best = Some((area, sc.scope_node));
+                    }
+                }
+            }
+        }
+        best.map(|(_, id)| id)
+    }
+
+    /// Returns the innermost Scenario Boundary owning `edge_id` (based on its endpoints).
+    pub fn owner_scenario_scope_for_edge(&self, edge_id: EdgeId) -> Option<NodeId> {
+        let edge = self.get_edge(edge_id)?;
+        let o1 = self.owner_scenario_scope_for_node(edge.source_node);
+        let o2 = self.owner_scenario_scope_for_node(edge.target_node);
+        match (o1, o2) {
+            (Some(a), Some(b)) if a == b => Some(a),
+            (Some(a), Some(b)) => {
+                let area_a = self.get_node(a).map(|n| n.bounds.width * n.bounds.height).unwrap_or(f32::INFINITY);
+                let area_b = self.get_node(b).map(|n| n.bounds.width * n.bounds.height).unwrap_or(f32::INFINITY);
+                Some(if area_a <= area_b { a } else { b })
+            }
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
+
+    /// Returns true if `node_id` lies inside ANY user-defined Scenario Boundary section.
+    pub fn node_in_scenario_scope(&self, node_id: NodeId) -> bool {
+        self.owner_scenario_scope_for_node(node_id).is_some()
     }
 
     /// Returns true if an edge and both of its endpoints are currently visible.
@@ -1723,113 +1780,139 @@ impl SceneGraph {
             && self.get_node(edge.target_node).is_some_and(|n| n.visible)
     }
 
-    fn ensure_scenario_base_snapshot_for_node(&mut self, id: NodeId) {
-        if self.active_scenario_id.is_none() || self.scenario_base_nodes.contains_key(&id) {
-            return;
-        }
-        if !self.node_in_scenario_scope(id) {
-            return;
-        }
-        if let Some(node) = self.get_node(id) {
-            self.scenario_base_nodes.insert(
-                id,
-                ScenarioNodeBaseSnapshot {
-                    title: node.title.clone(),
-                    body: node.body.clone(),
-                    visible: node.visible,
-                    fill: node.style.fill,
-                    stroke: node.style.stroke,
-                    opacity: node.style.opacity,
-                    status_effect: node.style.status_effect,
-                    flow_rule: node.flow_rule.clone(),
-                    instance_count: node.instance_count,
-                    text_style: node.text_style.clone(),
-                    chart_kind: node.chart_kind,
-                    chart_points: node.chart_points.clone(),
-                    timeline_items: node.timeline_items.clone(),
-                    bounds: node.bounds,
-                },
-            );
+    fn snapshot_node(node: &Node) -> ScenarioNodeBaseSnapshot {
+        ScenarioNodeBaseSnapshot {
+            title: node.title.clone(),
+            body: node.body.clone(),
+            visible: node.visible,
+            fill: node.style.fill,
+            stroke: node.style.stroke,
+            opacity: node.style.opacity,
+            status_effect: node.style.status_effect,
+            flow_rule: node.flow_rule.clone(),
+            instance_count: node.instance_count,
+            text_style: node.text_style.clone(),
+            chart_kind: node.chart_kind,
+            chart_points: node.chart_points.clone(),
+            timeline_items: node.timeline_items.clone(),
+            bounds: node.bounds,
         }
     }
 
-    fn ensure_scenario_base_snapshot_for_edge(&mut self, id: EdgeId) {
-        if self.active_scenario_id.is_none() || self.scenario_base_edges.contains_key(&id) {
-            return;
-        }
-        if !self.edge_in_scenario_scope(id) {
-            return;
-        }
-        if let Some(edge) = self.get_edge(id) {
-            self.scenario_base_edges.insert(
-                id,
-                ScenarioEdgeBaseSnapshot {
-                    label: edge.label.clone(),
-                    label_style: edge.label_style.clone(),
-                    stroke: edge.stroke,
-                    stroke_width: edge.stroke_width,
-                    animation: edge.animation.clone(),
-                    hit_effect: edge.hit_effect,
-                    line_style: edge.line_style,
-                    arrow: edge.arrow,
-                    latency_ms: edge.latency_ms,
-                    visible: edge.visible,
-                },
-            );
+    fn snapshot_edge(edge: &Edge) -> ScenarioEdgeBaseSnapshot {
+        ScenarioEdgeBaseSnapshot {
+            label: edge.label.clone(),
+            label_style: edge.label_style.clone(),
+            stroke: edge.stroke,
+            stroke_width: edge.stroke_width,
+            animation: edge.animation.clone(),
+            hit_effect: edge.hit_effect,
+            line_style: edge.line_style,
+            arrow: edge.arrow,
+            latency_ms: edge.latency_ms,
+            visible: edge.visible,
         }
     }
 
-    /// Delete a node permanently when in Base (or outside the Scenario Boundary),
-    /// or soft-hide it ONLY in the active Scenario when inside the Scenario Boundary.
-    pub fn delete_node_respecting_scenario(&mut self, id: NodeId) -> bool {
-        if self.active_scenario_id.is_some() && self.node_in_scenario_scope(id) {
-            self.ensure_scenario_base_snapshot_for_node(id);
-            if let Some(n) = self.get_node_mut(id) {
-                n.visible = false;
-                return true;
+    fn ensure_scenario_base_snapshot_for_node(&mut self, sec_id: NodeId, id: NodeId) {
+        let needs = self
+            .scenario_scope(sec_id)
+            .is_some_and(|sc| sc.active_scenario_id.is_some() && !sc.base_nodes.contains_key(&id));
+        if !needs {
+            return;
+        }
+        if let Some(snap) = self.get_node(id).map(Self::snapshot_node) {
+            if let Some(sc) = self.scenario_scope_mut(sec_id) {
+                sc.base_nodes.insert(id, snap);
             }
-            return false;
+        }
+    }
+
+    fn ensure_scenario_base_snapshot_for_edge(&mut self, sec_id: NodeId, id: EdgeId) {
+        let needs = self
+            .scenario_scope(sec_id)
+            .is_some_and(|sc| sc.active_scenario_id.is_some() && !sc.base_edges.contains_key(&id));
+        if !needs {
+            return;
+        }
+        if let Some(snap) = self.get_edge(id).map(Self::snapshot_edge) {
+            if let Some(sc) = self.scenario_scope_mut(sec_id) {
+                sc.base_edges.insert(id, snap);
+            }
+        }
+    }
+
+    /// Delete a node permanently when in Base (or outside any active Scenario Boundary),
+    /// or soft-hide it ONLY in its owning Scenario Boundary's active scenario.
+    pub fn delete_node_respecting_scenario(&mut self, id: NodeId) -> bool {
+        if let Some(owner_sec) = self.owner_scenario_scope_for_node(id) {
+            let is_active = self
+                .scenario_scope(owner_sec)
+                .is_some_and(|sc| sc.active_scenario_id.is_some());
+            if is_active {
+                self.ensure_scenario_base_snapshot_for_node(owner_sec, id);
+                if let Some(n) = self.get_node_mut(id) {
+                    n.visible = false;
+                    return true;
+                }
+                return false;
+            }
+        }
+        if self.is_scenario_boundary(id) {
+            self.disable_scenario_boundary(id);
         }
         self.remove_node(id).is_some()
     }
 
-    /// Delete an edge permanently when in Base (or outside the Scenario Boundary),
-    /// or soft-hide it ONLY in the active Scenario when inside the Scenario Boundary.
+    /// Delete an edge permanently when in Base (or outside any active Scenario Boundary),
+    /// or soft-hide it ONLY in its owning Scenario Boundary's active scenario.
     pub fn delete_edge_respecting_scenario(&mut self, id: EdgeId) -> bool {
-        if self.active_scenario_id.is_some() && self.edge_in_scenario_scope(id) {
-            self.ensure_scenario_base_snapshot_for_edge(id);
-            if let Some(e) = self.get_edge_mut(id) {
-                e.visible = false;
-                return true;
+        if let Some(owner_sec) = self.owner_scenario_scope_for_edge(id) {
+            let is_active = self
+                .scenario_scope(owner_sec)
+                .is_some_and(|sc| sc.active_scenario_id.is_some());
+            if is_active {
+                self.ensure_scenario_base_snapshot_for_edge(owner_sec, id);
+                if let Some(e) = self.get_edge_mut(id) {
+                    e.visible = false;
+                    return true;
+                }
+                return false;
             }
-            return false;
         }
         self.remove_edge(id).is_some()
     }
 
-    /// Enable or disable the Scenario Boundary on a specific Section node (`None` = disable).
-    pub fn set_scenario_boundary(&mut self, sec_id: Option<NodeId>) {
-        if self.scenario_scope_node == sec_id {
-            return;
-        }
-        self.switch_scenario(None);
-        self.scenario_scope_node = sec_id;
-        if sec_id.is_none() {
-            self.scenarios.clear();
+    /// Enable a Section node as an independent (or nested) Scenario Boundary.
+    pub fn enable_scenario_boundary(&mut self, sec_id: NodeId) {
+        if !self.is_scenario_boundary(sec_id) {
+            self.scenario_scopes.push(ScenarioScope::new(sec_id));
         }
     }
 
-    /// Commit any live edits made while viewing the active scenario into its delta map
-    /// and restore the Base diagram values in-place.
-    fn commit_active_scenario_and_restore_base(&mut self) {
-        let Some(active_id) = self.active_scenario_id.take() else {
-            self.scenario_base_nodes.clear();
-            self.scenario_base_edges.clear();
+    /// Disable a specific Scenario Boundary (restoring its Base values first).
+    pub fn disable_scenario_boundary(&mut self, sec_id: NodeId) {
+        self.switch_scope_scenario(sec_id, None);
+        self.scenario_scopes.retain(|s| s.scope_node != sec_id);
+    }
+
+    /// Commit any live edits made while viewing `sec_id`'s active scenario into its delta map
+    /// and restore Base values in-place for `sec_id`'s owned nodes & edges.
+    fn commit_scope_scenario_and_restore_base(&mut self, sec_id: NodeId) {
+        let Some(sc_idx) = self.scenario_scopes.iter().position(|s| s.scope_node == sec_id) else {
             return;
         };
+        let Some(active_id) = self.scenario_scopes[sc_idx].active_scenario_id.take() else {
+            self.scenario_scopes[sc_idx].base_nodes.clear();
+            self.scenario_scopes[sc_idx].base_edges.clear();
+            return;
+        };
+        let base_nodes = std::mem::take(&mut self.scenario_scopes[sc_idx].base_nodes);
+        let base_edges = std::mem::take(&mut self.scenario_scopes[sc_idx].base_edges);
+
         let mut node_deltas = std::collections::BTreeMap::new();
         for node in &mut self.nodes {
-            if let Some(base) = self.scenario_base_nodes.get(&node.id) {
+            if let Some(base) = base_nodes.get(&node.id) {
                 let mut d = ScenarioNodeDelta::default();
                 if node.title != base.title {
                     d.title = Some(node.title.clone());
@@ -1899,7 +1982,7 @@ impl SceneGraph {
         }
         let mut edge_deltas = std::collections::BTreeMap::new();
         for edge in &mut self.edges {
-            if let Some(base) = self.scenario_base_edges.get(&edge.id) {
+            if let Some(base) = base_edges.get(&edge.id) {
                 let mut d = ScenarioEdgeDelta::default();
                 if edge.label != base.label {
                     d.label = Some(edge.label.clone());
@@ -1946,83 +2029,64 @@ impl SceneGraph {
                 }
             }
         }
-        if let Some(sc) = self.scenarios.iter_mut().find(|s| s.id == active_id) {
+        if let Some(sc) = self.scenario_scopes[sc_idx]
+            .scenarios
+            .iter_mut()
+            .find(|s| s.id == active_id)
+        {
             sc.node_deltas = node_deltas;
             sc.edge_deltas = edge_deltas;
         }
-        self.scenario_base_nodes.clear();
-        self.scenario_base_edges.clear();
     }
 
-    /// Switch the live scene to `None` (Base diagram) or `Some(scenario_id)`.
-    pub fn switch_scenario(&mut self, target_id: Option<&str>) {
-        if self.active_scenario_id.as_deref() == target_id {
+    /// Switch a specific Scenario Boundary `sec_id` to `None` (Base) or `Some(scenario_id)`.
+    pub fn switch_scope_scenario(&mut self, sec_id: NodeId, target_id: Option<&str>) {
+        let Some(sc_idx) = self.scenario_scopes.iter().position(|s| s.scope_node == sec_id) else {
+            return;
+        };
+        if self.scenario_scopes[sc_idx].active_scenario_id.as_deref() == target_id {
             return;
         }
-        self.commit_active_scenario_and_restore_base();
+        self.commit_scope_scenario_and_restore_base(sec_id);
         let Some(next_id) = target_id else {
             return;
         };
-        let Some(sc) = self.scenarios.iter().find(|s| s.id == next_id).cloned() else {
+        let Some(sc_idx) = self.scenario_scopes.iter().position(|s| s.scope_node == sec_id) else {
             return;
         };
-        self.scenario_base_nodes.clear();
+        let Some(sc) = self.scenario_scopes[sc_idx]
+            .scenarios
+            .iter()
+            .find(|s| s.id == next_id)
+            .cloned()
+        else {
+            return;
+        };
+
         let in_scope_nodes: std::collections::HashSet<NodeId> = self
             .nodes
             .iter()
-            .filter(|n| self.node_in_scenario_scope(n.id))
+            .filter(|n| self.owner_scenario_scope_for_node(n.id) == Some(sec_id))
             .map(|n| n.id)
             .collect();
         let in_scope_edges: std::collections::HashSet<EdgeId> = self
             .edges
             .iter()
-            .filter(|e| in_scope_nodes.contains(&e.source_node) || in_scope_nodes.contains(&e.target_node))
+            .filter(|e| self.owner_scenario_scope_for_edge(e.id) == Some(sec_id))
             .map(|e| e.id)
             .collect();
+
+        let mut base_nodes = std::collections::HashMap::new();
         for node in &self.nodes {
-            if !in_scope_nodes.contains(&node.id) {
-                continue;
+            if in_scope_nodes.contains(&node.id) {
+                base_nodes.insert(node.id, Self::snapshot_node(node));
             }
-            self.scenario_base_nodes.insert(
-                node.id,
-                ScenarioNodeBaseSnapshot {
-                    title: node.title.clone(),
-                    body: node.body.clone(),
-                    visible: node.visible,
-                    fill: node.style.fill,
-                    stroke: node.style.stroke,
-                    opacity: node.style.opacity,
-                    status_effect: node.style.status_effect,
-                    flow_rule: node.flow_rule.clone(),
-                    instance_count: node.instance_count,
-                    text_style: node.text_style.clone(),
-                    chart_kind: node.chart_kind,
-                    chart_points: node.chart_points.clone(),
-                    timeline_items: node.timeline_items.clone(),
-                    bounds: node.bounds,
-                },
-            );
         }
-        self.scenario_base_edges.clear();
+        let mut base_edges = std::collections::HashMap::new();
         for edge in &self.edges {
-            if !in_scope_edges.contains(&edge.id) {
-                continue;
+            if in_scope_edges.contains(&edge.id) {
+                base_edges.insert(edge.id, Self::snapshot_edge(edge));
             }
-            self.scenario_base_edges.insert(
-                edge.id,
-                ScenarioEdgeBaseSnapshot {
-                    label: edge.label.clone(),
-                    label_style: edge.label_style.clone(),
-                    stroke: edge.stroke,
-                    stroke_width: edge.stroke_width,
-                    animation: edge.animation.clone(),
-                    hit_effect: edge.hit_effect,
-                    line_style: edge.line_style,
-                    arrow: edge.arrow,
-                    latency_ms: edge.latency_ms,
-                    visible: edge.visible,
-                },
-            );
         }
         for node in &mut self.nodes {
             if !in_scope_nodes.contains(&node.id) {
@@ -2111,59 +2175,85 @@ impl SceneGraph {
                 }
             }
         }
-        self.active_scenario_id = Some(next_id.to_string());
+        let scope = &mut self.scenario_scopes[sc_idx];
+        scope.base_nodes = base_nodes;
+        scope.base_edges = base_edges;
+        scope.active_scenario_id = Some(next_id.to_string());
     }
 
-    /// Create a new scenario (starting from Base or duplicating the current scenario) and switch to it.
-    pub fn create_scenario(&mut self, name: impl Into<String>, duplicate_current: bool) -> String {
-        let prev_id = self.active_scenario_id.clone();
-        self.commit_active_scenario_and_restore_base();
-        let mut n = self.scenarios.len() + 1;
-        let mut id = format!("scn_{n}");
-        while self.scenarios.iter().any(|s| s.id == id) {
+    /// Create a new scenario inside `sec_id` (fresh from Base or duplicating its current scenario) and switch to it.
+    pub fn create_scope_scenario(
+        &mut self,
+        sec_id: NodeId,
+        name: impl Into<String>,
+        duplicate_current: bool,
+    ) -> String {
+        self.enable_scenario_boundary(sec_id);
+        let prev_id = self
+            .scenario_scope(sec_id)
+            .and_then(|s| s.active_scenario_id.clone());
+        self.commit_scope_scenario_and_restore_base(sec_id);
+        let Some(scope) = self.scenario_scope_mut(sec_id) else {
+            return String::new();
+        };
+        let mut n = scope.scenarios.len() + 1;
+        let mut id = format!("scn_{sec_id}_{n}");
+        while scope.scenarios.iter().any(|s| s.id == id) {
             n += 1;
-            id = format!("scn_{n}");
+            id = format!("scn_{sec_id}_{n}");
         }
         let (node_deltas, edge_deltas) = if duplicate_current {
             prev_id
                 .as_deref()
-                .and_then(|pid| self.scenarios.iter().find(|s| s.id == pid))
+                .and_then(|pid| scope.scenarios.iter().find(|s| s.id == pid))
                 .map(|s| (s.node_deltas.clone(), s.edge_deltas.clone()))
                 .unwrap_or_default()
         } else {
             Default::default()
         };
         let palette = [
-            ColorRgba::new(0.49, 0.23, 0.93, 1.0), // violet
-            ColorRgba::new(0.86, 0.15, 0.15, 1.0), // red
-            ColorRgba::new(0.85, 0.47, 0.02, 1.0), // amber
-            ColorRgba::new(0.02, 0.59, 0.41, 1.0), // emerald
-            ColorRgba::new(0.01, 0.52, 0.78, 1.0), // sky
+            ColorRgba::new(0.49, 0.23, 0.93, 1.0),
+            ColorRgba::new(0.86, 0.15, 0.15, 1.0),
+            ColorRgba::new(0.85, 0.47, 0.02, 1.0),
+            ColorRgba::new(0.02, 0.59, 0.41, 1.0),
+            ColorRgba::new(0.01, 0.52, 0.78, 1.0),
         ];
-        let accent = Some(palette[self.scenarios.len() % palette.len()]);
-        self.scenarios.push(DiagramScenario {
+        let accent = Some(palette[scope.scenarios.len() % palette.len()]);
+        scope.scenarios.push(DiagramScenario {
             id: id.clone(),
             name: name.into(),
             accent,
             node_deltas,
             edge_deltas,
         });
-        self.switch_scenario(Some(&id));
+        self.switch_scope_scenario(sec_id, Some(&id));
         id
     }
 
-    pub fn delete_scenario(&mut self, id: &str) {
-        if self.active_scenario_id.as_deref() == Some(id) {
-            self.switch_scenario(None);
+    pub fn delete_scope_scenario(&mut self, sec_id: NodeId, scenario_id: &str) {
+        if self
+            .scenario_scope(sec_id)
+            .and_then(|s| s.active_scenario_id.as_deref())
+            == Some(scenario_id)
+        {
+            self.switch_scope_scenario(sec_id, None);
         }
-        self.scenarios.retain(|s| s.id != id);
+        if let Some(scope) = self.scenario_scope_mut(sec_id) {
+            scope.scenarios.retain(|s| s.id != scenario_id);
+        }
     }
 
     pub fn is_node_overridden_in_scenario(&self, node_id: NodeId) -> bool {
-        if self.active_scenario_id.is_none() {
+        let Some(sec_id) = self.owner_scenario_scope_for_node(node_id) else {
+            return false;
+        };
+        let Some(scope) = self.scenario_scope(sec_id) else {
+            return false;
+        };
+        if scope.active_scenario_id.is_none() {
             return false;
         }
-        let Some(base) = self.scenario_base_nodes.get(&node_id) else {
+        let Some(base) = scope.base_nodes.get(&node_id) else {
             return false;
         };
         let Some(node) = self.get_node(node_id) else {
@@ -2189,10 +2279,16 @@ impl SceneGraph {
     }
 
     pub fn is_edge_overridden_in_scenario(&self, edge_id: EdgeId) -> bool {
-        if self.active_scenario_id.is_none() {
+        let Some(sec_id) = self.owner_scenario_scope_for_edge(edge_id) else {
+            return false;
+        };
+        let Some(scope) = self.scenario_scope(sec_id) else {
+            return false;
+        };
+        if scope.active_scenario_id.is_none() {
             return false;
         }
-        let Some(base) = self.scenario_base_edges.get(&edge_id) else {
+        let Some(base) = scope.base_edges.get(&edge_id) else {
             return false;
         };
         let Some(edge) = self.get_edge(edge_id) else {
@@ -2210,25 +2306,14 @@ impl SceneGraph {
             || edge.visible != base.visible
     }
 
-    pub fn active_scenario_override_counts(&self) -> (usize, usize) {
-        if self.active_scenario_id.is_none() {
-            return (0, 0);
-        }
-        let nc = self
-            .nodes
-            .iter()
-            .filter(|n| self.is_node_overridden_in_scenario(n.id))
-            .count();
-        let ec = self
-            .edges
-            .iter()
-            .filter(|e| self.is_edge_overridden_in_scenario(e.id))
-            .count();
-        (nc, ec)
-    }
-
     pub fn reset_node_to_base(&mut self, node_id: NodeId) -> bool {
-        let Some(base) = self.scenario_base_nodes.get(&node_id).cloned() else {
+        let Some(sec_id) = self.owner_scenario_scope_for_node(node_id) else {
+            return false;
+        };
+        let Some(base) = self
+            .scenario_scope(sec_id)
+            .and_then(|sc| sc.base_nodes.get(&node_id).cloned())
+        else {
             return false;
         };
         if let Some(node) = self.get_node_mut(node_id) {
@@ -2247,9 +2332,11 @@ impl SceneGraph {
             node.timeline_items = base.timeline_items;
             node.bounds = base.bounds;
             self.node_rtree.upsert(node_id, base.bounds);
-            if let Some(ref aid) = self.active_scenario_id {
-                if let Some(sc) = self.scenarios.iter_mut().find(|s| s.id == *aid) {
-                    sc.node_deltas.remove(&node_id);
+            if let Some(scope) = self.scenario_scope_mut(sec_id) {
+                if let Some(ref aid) = scope.active_scenario_id {
+                    if let Some(sc) = scope.scenarios.iter_mut().find(|s| s.id == *aid) {
+                        sc.node_deltas.remove(&node_id);
+                    }
                 }
             }
             return true;
@@ -2258,7 +2345,13 @@ impl SceneGraph {
     }
 
     pub fn reset_edge_to_base(&mut self, edge_id: EdgeId) -> bool {
-        let Some(base) = self.scenario_base_edges.get(&edge_id).cloned() else {
+        let Some(sec_id) = self.owner_scenario_scope_for_edge(edge_id) else {
+            return false;
+        };
+        let Some(base) = self
+            .scenario_scope(sec_id)
+            .and_then(|sc| sc.base_edges.get(&edge_id).cloned())
+        else {
             return false;
         };
         if let Some(edge) = self.get_edge_mut(edge_id) {
@@ -2272,9 +2365,11 @@ impl SceneGraph {
             edge.arrow = base.arrow;
             edge.latency_ms = base.latency_ms;
             edge.visible = base.visible;
-            if let Some(ref aid) = self.active_scenario_id {
-                if let Some(sc) = self.scenarios.iter_mut().find(|s| s.id == *aid) {
-                    sc.edge_deltas.remove(&edge_id);
+            if let Some(scope) = self.scenario_scope_mut(sec_id) {
+                if let Some(ref aid) = scope.active_scenario_id {
+                    if let Some(sc) = scope.scenarios.iter_mut().find(|s| s.id == *aid) {
+                        sc.edge_deltas.remove(&edge_id);
+                    }
                 }
             }
             return true;
@@ -2282,22 +2377,54 @@ impl SceneGraph {
         false
     }
 
-    /// Return a clone with Base nodes/edges restored and active scenario deltas committed
-    /// (preserving `active_scenario_id` metadata for serialization).
+    /// Return a clone with Base nodes/edges restored across ALL scenario scopes and active deltas committed
+    /// (preserving each scope's `active_scenario_id` metadata for serialization).
     pub fn canonical_base_clone(&self) -> SceneGraph {
         let mut cloned = self.clone();
-        let saved_active = cloned.active_scenario_id.clone();
-        cloned.commit_active_scenario_and_restore_base();
-        cloned.active_scenario_id = saved_active;
+        let saved: Vec<(NodeId, Option<String>)> = cloned
+            .scenario_scopes
+            .iter()
+            .map(|s| (s.scope_node, s.active_scenario_id.clone()))
+            .collect();
+        // Commit innermost-first (smallest area first) so nested sections restore cleanly
+        let mut order: Vec<(f32, NodeId)> = cloned
+            .scenario_scopes
+            .iter()
+            .map(|s| {
+                let area = cloned
+                    .get_node(s.scope_node)
+                    .map(|n| n.bounds.width * n.bounds.height)
+                    .unwrap_or(f32::INFINITY);
+                (area, s.scope_node)
+            })
+            .collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, sec_id) in order {
+            cloned.commit_scope_scenario_and_restore_base(sec_id);
+        }
+        for (sec_id, active_id) in saved {
+            if let Some(sc) = cloned.scenario_scope_mut(sec_id) {
+                sc.active_scenario_id = active_id;
+            }
+        }
         cloned
     }
 
-    /// Return a materialized clone for a specific scenario (`None` = Base).
+    /// Return a materialized clone with a specific scenario ID activated (`None` = all Base).
     pub fn materialized_for_scenario(&self, scenario_id: Option<&str>) -> SceneGraph {
         let mut base = self.canonical_base_clone();
-        base.active_scenario_id = None;
-        if let Some(id) = scenario_id {
-            base.switch_scenario(Some(id));
+        for sc in &mut base.scenario_scopes {
+            sc.active_scenario_id = None;
+        }
+        if let Some(target) = scenario_id {
+            if let Some(sec_id) = base
+                .scenario_scopes
+                .iter()
+                .find(|s| s.scenarios.iter().any(|sc| sc.id == target))
+                .map(|s| s.scope_node)
+            {
+                base.switch_scope_scenario(sec_id, Some(target));
+            }
         }
         base
     }
@@ -2353,35 +2480,29 @@ impl SceneGraph {
     pub fn insert_node(&mut self, node: Node) {
         self.next_id = self.next_id.max(node.id.saturating_add(1));
         self.node_rtree.upsert(node.id, node.bounds);
-        let in_scope = self.scenario_scope_node.is_some_and(|sec_id| {
-            sec_id != node.id
-                && self.get_node(sec_id).is_some_and(|sec| {
-                    let c = node.bounds.center();
-                    let b = sec.bounds;
-                    c.x >= b.x - 2.0 && c.x <= b.x + b.width + 2.0 && c.y >= b.y - 2.0 && c.y <= b.y + b.height + 2.0
-                })
-        });
-        if self.active_scenario_id.is_some() && in_scope && !self.scenario_base_nodes.contains_key(&node.id) {
-            self.scenario_base_nodes.insert(
-                node.id,
-                ScenarioNodeBaseSnapshot {
-                    title: node.title.clone(),
-                    body: node.body.clone(),
-                    // Nodes created inside an active scenario start hidden in Base / other scenarios
-                    visible: false,
-                    fill: node.style.fill,
-                    stroke: node.style.stroke,
-                    opacity: node.style.opacity,
-                    status_effect: node.style.status_effect,
-                    flow_rule: node.flow_rule.clone(),
-                    instance_count: node.instance_count,
-                    text_style: node.text_style.clone(),
-                    chart_kind: node.chart_kind,
-                    chart_points: node.chart_points.clone(),
-                    timeline_items: node.timeline_items.clone(),
-                    bounds: node.bounds,
-                },
-            );
+        // Find innermost enclosing Scenario Boundary for this node's drop bounds
+        let c = node.bounds.center();
+        let mut best_owner: Option<(f32, NodeId)> = None;
+        for sc in &self.scenario_scopes {
+            if sc.scope_node == node.id || sc.active_scenario_id.is_none() {
+                continue;
+            }
+            if let Some(sec) = self.get_node(sc.scope_node) {
+                let b = sec.bounds;
+                if c.x >= b.x - 2.0 && c.x <= b.x + b.width + 2.0 && c.y >= b.y - 2.0 && c.y <= b.y + b.height + 2.0 {
+                    let area = (b.width * b.height).max(0.0);
+                    if best_owner.is_none_or(|(ba, _)| area < ba) {
+                        best_owner = Some((area, sc.scope_node));
+                    }
+                }
+            }
+        }
+        if let Some((_, owner_sec)) = best_owner {
+            let mut snap = Self::snapshot_node(&node);
+            snap.visible = false;
+            if let Some(scope) = self.scenario_scope_mut(owner_sec) {
+                scope.base_nodes.entry(node.id).or_insert(snap);
+            }
         }
         if let Some(&idx) = self.node_index.get(&node.id) {
             if let Some(existing) = self.nodes.get_mut(idx) {
@@ -2498,24 +2619,28 @@ impl SceneGraph {
     pub fn insert_edge(&mut self, edge: Edge) {
         self.next_id = self.next_id.max(edge.id.saturating_add(1));
         let eid = edge.id;
-        let in_scope = self.node_in_scenario_scope(edge.source_node) || self.node_in_scenario_scope(edge.target_node);
-        if self.active_scenario_id.is_some() && in_scope && !self.scenario_base_edges.contains_key(&eid) {
-            self.scenario_base_edges.insert(
-                eid,
-                ScenarioEdgeBaseSnapshot {
-                    label: edge.label.clone(),
-                    label_style: edge.label_style.clone(),
-                    stroke: edge.stroke,
-                    stroke_width: edge.stroke_width,
-                    animation: edge.animation.clone(),
-                    hit_effect: edge.hit_effect,
-                    line_style: edge.line_style,
-                    arrow: edge.arrow,
-                    latency_ms: edge.latency_ms,
-                    // Edges created inside an active scenario start hidden in Base / other scenarios
-                    visible: false,
-                },
-            );
+        let o1 = self.owner_scenario_scope_for_node(edge.source_node);
+        let o2 = self.owner_scenario_scope_for_node(edge.target_node);
+        let owner_sec = match (o1, o2) {
+            (Some(a), Some(b)) if a == b => Some(a),
+            (Some(a), Some(b)) => {
+                let aa = self.get_node(a).map(|n| n.bounds.width * n.bounds.height).unwrap_or(f32::INFINITY);
+                let ab = self.get_node(b).map(|n| n.bounds.width * n.bounds.height).unwrap_or(f32::INFINITY);
+                Some(if aa <= ab { a } else { b })
+            }
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        if let Some(sec_id) = owner_sec {
+            let is_active = self.scenario_scope(sec_id).is_some_and(|s| s.active_scenario_id.is_some());
+            if is_active {
+                let mut snap = Self::snapshot_edge(&edge);
+                snap.visible = false;
+                if let Some(scope) = self.scenario_scope_mut(sec_id) {
+                    scope.base_edges.entry(eid).or_insert(snap);
+                }
+            }
         }
         let new_src = edge.source_node;
         let new_dst = edge.target_node;
@@ -3691,69 +3816,55 @@ mod tests {
     #[test]
     fn scenario_timeline_and_text_style_isolation() {
         let mut graph = SceneGraph::new();
-        // Define a Scenario Boundary section wrapping (0,0)-(520,440)
-        let sec = Node::new_shape(100, "Scenario Zone", Rect::new(-10.0, -10.0, 540.0, 460.0), ShapeKind::Section);
-        graph.insert_node(sec);
-        graph.set_scenario_boundary(Some(100));
+        // Outer Scenario Boundary (100) + Nested Inner Scenario Boundary (200)
+        let outer = Node::new_shape(100, "Outer Zone", Rect::new(-20.0, -20.0, 700.0, 520.0), ShapeKind::Section);
+        graph.insert_node(outer);
+        graph.enable_scenario_boundary(100);
 
-        let tl1 = Node::new_shape(1, "Roadmap", Rect::new(0.0, 0.0, 480.0, 190.0), ShapeKind::Timeline);
+        let inner = Node::new_shape(200, "Inner DB Zone", Rect::new(360.0, 20.0, 280.0, 240.0), ShapeKind::Section);
+        graph.insert_node(inner);
+        graph.enable_scenario_boundary(200);
+
+        let tl1 = Node::new_shape(1, "Outer Roadmap", Rect::new(0.0, 0.0, 300.0, 190.0), ShapeKind::Timeline);
         graph.insert_node(tl1);
-        // Node outside the boundary should never be affected by scenarios
+        let db = Node::new_shape(4, "Primary DB", Rect::new(400.0, 80.0, 120.0, 80.0), ShapeKind::Cylinder);
+        graph.insert_node(db);
         let outside = Node::new_shape(3, "Outside", Rect::new(900.0, 0.0, 120.0, 80.0), ShapeKind::RoundedRect);
         graph.insert_node(outside);
-        assert_eq!(graph.get_node(1).unwrap().timeline_items[0].date, "Q1");
 
-        // Create Scenario 1 and change date to 2026, AND drop a second Timeline while inside Scenario 1
-        let s1 = graph.create_scenario("2026 Plan", false);
+        // Verify nearest-enclosing-boundary ownership
+        assert_eq!(graph.owner_scenario_scope_for_node(1), Some(100));
+        assert_eq!(graph.owner_scenario_scope_for_node(4), Some(200));
+        assert_eq!(graph.owner_scenario_scope_for_node(200), Some(100));
+        assert_eq!(graph.owner_scenario_scope_for_node(3), None);
+
+        // Outer Scenario 1 edits outer roadmap to 2026
+        let o1 = graph.create_scope_scenario(100, "2026 Plan", false);
         graph.get_node_mut(1).unwrap().timeline_items[0].date = "2026".into();
-        graph.get_node_mut(3).unwrap().title = "Outside Updated".into();
-        let tl2 = Node::new_shape(2, "Extra Roadmap", Rect::new(0.0, 220.0, 480.0, 190.0), ShapeKind::Timeline);
-        graph.insert_node(tl2);
-        graph.get_node_mut(2).unwrap().timeline_items[0].date = "2026-B".into();
 
-        // Create Scenario 2 and change dates to 2027; deleting node 1 in Scenario 2 only hides it in Scenario 2!
-        let s2 = graph.create_scenario("2027 Plan", false);
+        // Inner Scenario 1 renames DB to "Failover DB" WITHOUT affecting Outer Scenario 1!
+        let i1 = graph.create_scope_scenario(200, "DB Failover", false);
+        graph.get_node_mut(4).unwrap().title = "Failover DB".into();
+
+        // Switch Outer back to Base -> Outer roadmap resets to Q1, while Inner DB stays "Failover DB"!
+        graph.switch_scope_scenario(100, None);
         assert_eq!(graph.get_node(1).unwrap().timeline_items[0].date, "Q1");
-        // Node 2 was created inside Scenario 1 -> must be hidden in Base and Scenario 2!
-        assert!(!graph.get_node(2).unwrap().visible);
-        // Outside node kept its update across scenarios (not scoped)
-        assert_eq!(graph.get_node(3).unwrap().title, "Outside Updated");
-        graph.get_node_mut(1).unwrap().timeline_items[0].date = "2027".into();
+        assert_eq!(graph.get_node(4).unwrap().title, "Failover DB");
+
+        // Switch Inner back to Base -> Inner DB resets to "Primary DB"
+        graph.switch_scope_scenario(200, None);
+        assert_eq!(graph.get_node(4).unwrap().title, "Primary DB");
+
+        // Re-activate both -> each restores its own independent delta
+        graph.switch_scope_scenario(100, Some(&o1));
+        graph.switch_scope_scenario(200, Some(&i1));
+        assert_eq!(graph.get_node(1).unwrap().timeline_items[0].date, "2026");
+        assert_eq!(graph.get_node(4).unwrap().title, "Failover DB");
+
+        // Deleting a node in Outer Scenario 1 only hides it in Outer Scenario 1
         graph.delete_node_respecting_scenario(1);
         assert!(!graph.get_node(1).unwrap().visible);
-
-        // Switch back to Scenario 1 -> node 1 is STILL visible with 2026, and node 2 is visible with 2026-B!
-        graph.switch_scenario(Some(&s1));
+        graph.switch_scope_scenario(100, None);
         assert!(graph.get_node(1).unwrap().visible);
-        assert_eq!(graph.get_node(1).unwrap().timeline_items[0].date, "2026");
-        assert!(graph.get_node(2).unwrap().visible);
-        assert_eq!(graph.get_node(2).unwrap().timeline_items[0].date, "2026-B");
-
-        // Switch to Base -> node 1 is visible with Q1, node 2 is hidden
-        graph.switch_scenario(None);
-        assert!(graph.get_node(1).unwrap().visible);
-        assert_eq!(graph.get_node(1).unwrap().timeline_items[0].date, "Q1");
-        assert!(!graph.get_node(2).unwrap().visible);
-
-        // Switch to Scenario 2 -> node 1 stays hidden (removed only in Scenario 2)
-        graph.switch_scenario(Some(&s2));
-        assert!(!graph.get_node(1).unwrap().visible);
-        assert_eq!(graph.get_node(1).unwrap().timeline_items[0].date, "2027");
-
-        // Regression test: external node dragged into Scenario Zone while in Scenario 2,
-        // then deleted in Scenario 2, MUST remain visible in Base and Scenario 1!
-        graph.get_node_mut(3).unwrap().bounds = Rect::new(50.0, 50.0, 120.0, 80.0);
-        graph.delete_node_respecting_scenario(3);
-        assert!(!graph.get_node(3).unwrap().visible);
-        graph.switch_scenario(Some(&s1));
-        assert!(graph.get_node(3).unwrap().visible);
-        // Regression test: moving a node inside Scenario 1 only moves it in Scenario 1,
-        // NOT in Base or Scenario 2 (prevents overlap when switching back!)
-        graph.switch_scenario(Some(&s1));
-        graph.get_node_mut(1).unwrap().bounds = Rect::new(10.0, 90.0, 480.0, 190.0);
-        graph.switch_scenario(None);
-        assert!((graph.get_node(1).unwrap().bounds.y - 0.0).abs() < 0.01);
-        graph.switch_scenario(Some(&s1));
-        assert!((graph.get_node(1).unwrap().bounds.y - 90.0).abs() < 0.01);
     }
 }

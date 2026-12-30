@@ -1129,7 +1129,7 @@ pub(super) fn draw_node(
             painter.circle_stroke(Pos2::new(srect.center().x, srect.max.y - 10.0), 4.0, stroke);
         }
         ShapeKind::Section => {
-            let is_scenario_scope = app.bridge.scene.scenario_scope_node == Some(node.id);
+            let is_scenario_scope = app.bridge.scene.is_scenario_boundary(node.id);
             let zoom = app.bridge.viewport.zoom;
             let header_h = (24.0 * zoom).clamp(4.0, 96.0);
             if is_scenario_scope {
@@ -1168,7 +1168,7 @@ pub(super) fn draw_node(
                 }
                 // Minimal quiet inline tabs inside top-right of the boundary (no heavy boxes)
                 if header_h >= 12.0 && srect.width() >= 110.0 {
-                    let pills = section_scenario_pill_rects(srect, header_h, zoom, &app.bridge.scene);
+                    let pills = section_scenario_pill_rects(srect, header_h, zoom, node.id, &app.bridge.scene);
                     let pill_font = (9.5 * zoom).clamp(7.0, 13.0);
                     for (prect, label, is_active, _accent, action) in pills {
                         let is_add = matches!(action, SectionScenarioPillAction::AddScenario);
@@ -3041,7 +3041,7 @@ pub(super) fn draw_node(
                                 })
                         })
                 }));
-        let show_all_ports_on_node = app.bridge.scene.scenario_scope_node != Some(node.id)
+        let show_all_ports_on_node = !app.bridge.scene.is_scenario_boundary(node.id)
             && (single_selected
                 || is_hovered
                 || near_pointer
@@ -3246,24 +3246,28 @@ pub(super) fn section_scenario_pill_rects(
     srect: EguiRect,
     header_h: f32,
     zoom: f32,
+    sec_id: NodeId,
     scene: &rustflow_core::SceneGraph,
 ) -> Vec<(EguiRect, String, bool, Color32, SectionScenarioPillAction)> {
     let mut items: Vec<(String, bool, Color32, SectionScenarioPillAction)> = Vec::new();
-    let active_id = scene.active_scenario_id.as_deref();
+    let scope = scene.scenario_scope(sec_id);
+    let active_id = scope.and_then(|s| s.active_scenario_id.as_deref());
     items.push((
         "Base".to_string(),
         active_id.is_none(),
         Color32::from_rgb(37, 99, 235),
         SectionScenarioPillAction::SelectBase,
     ));
-    for sc in &scene.scenarios {
-        let ac = sc.accent.map(to_color32).unwrap_or(Color32::from_rgb(124, 58, 237));
-        items.push((
-            sc.name.clone(),
-            active_id == Some(sc.id.as_str()),
-            ac,
-            SectionScenarioPillAction::SelectScenario(sc.id.clone()),
-        ));
+    if let Some(sc_scope) = scope {
+        for sc in &sc_scope.scenarios {
+            let ac = sc.accent.map(to_color32).unwrap_or(Color32::from_rgb(124, 58, 237));
+            items.push((
+                sc.name.clone(),
+                active_id == Some(sc.id.as_str()),
+                ac,
+                SectionScenarioPillAction::SelectScenario(sc.id.clone()),
+            ));
+        }
     }
     items.push((
         "+".to_string(),

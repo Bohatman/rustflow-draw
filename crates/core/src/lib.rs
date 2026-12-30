@@ -27,8 +27,8 @@ pub use scene::{
     FlowDispatchMode, FlowUnit, FolderTreeItem, GroupId, LayerRow, Node, NodeFlowRule,
     NodeHitEffect, NodeId, NodeStatusEffect, NodeStyle, NodeTextPosition, PageId, PenStyle, Port,
     PortDensity, PortDirection, PortId, PortSide, QuickConnectDirection, ScenarioEdgeDelta,
-    ScenarioNodeDelta, SceneGraph, ShapeKind, SketchStroke, StoryStep, SymbolIcon, SymbolLayer,
-    SymbolShape, TextAlign, TextStyle, ThemeMode, TimelineItem,
+    ScenarioNodeDelta, ScenarioScope, SceneGraph, ShapeKind, SketchStroke, StoryStep, SymbolIcon,
+    SymbolLayer, SymbolShape, TextAlign, TextStyle, ThemeMode, TimelineItem,
 };
 pub use selection::{
     compute_smart_guides, AlignmentGuide, GuideOrientation, SelectionState, SmartSnapResult,
