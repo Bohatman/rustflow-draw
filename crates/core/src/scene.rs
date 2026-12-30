@@ -1446,6 +1446,8 @@ pub struct Edge {
     /// Per-edge network / wire latency in milliseconds (`0.0` = unset).
     #[serde(default)]
     pub latency_ms: f32,
+    #[serde(default = "default_true")]
+    pub visible: bool,
     pub z_index: i32,
 }
 
@@ -1470,6 +1472,7 @@ impl Edge {
             animation: EdgeAnimation::None,
             hit_effect: NodeHitEffect::None,
             latency_ms: 0.0,
+            visible: true,
             z_index: 0,
         }
     }
@@ -1576,6 +1579,8 @@ pub struct ScenarioEdgeDelta {
     pub animation: Option<EdgeAnimation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latency_ms: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<bool>,
 }
 
 impl ScenarioEdgeDelta {
@@ -1586,6 +1591,7 @@ impl ScenarioEdgeDelta {
             && self.stroke_width.is_none()
             && self.animation.is_none()
             && self.latency_ms.is_none()
+            && self.visible.is_none()
     }
 }
 
@@ -1627,6 +1633,7 @@ struct ScenarioEdgeBaseSnapshot {
     stroke_width: f32,
     animation: EdgeAnimation,
     latency_ms: f32,
+    visible: bool,
 }
 
 /// Scene graph storing nodes, edges, and R-Tree spatial indices.
@@ -1691,6 +1698,39 @@ impl SceneGraph {
             return false;
         };
         self.node_in_scenario_scope(edge.source_node) || self.node_in_scenario_scope(edge.target_node)
+    }
+
+    /// Returns true if an edge and both of its endpoints are currently visible.
+    pub fn is_edge_visible(&self, edge: &Edge) -> bool {
+        edge.visible
+            && self.get_node(edge.source_node).is_some_and(|n| n.visible)
+            && self.get_node(edge.target_node).is_some_and(|n| n.visible)
+    }
+
+    /// Delete a node permanently when in Base (or outside the Scenario Boundary),
+    /// or soft-hide it ONLY in the active Scenario when inside the Scenario Boundary.
+    pub fn delete_node_respecting_scenario(&mut self, id: NodeId) -> bool {
+        if self.active_scenario_id.is_some() && self.node_in_scenario_scope(id) {
+            if let Some(n) = self.get_node_mut(id) {
+                n.visible = false;
+                return true;
+            }
+            return false;
+        }
+        self.remove_node(id).is_some()
+    }
+
+    /// Delete an edge permanently when in Base (or outside the Scenario Boundary),
+    /// or soft-hide it ONLY in the active Scenario when inside the Scenario Boundary.
+    pub fn delete_edge_respecting_scenario(&mut self, id: EdgeId) -> bool {
+        if self.active_scenario_id.is_some() && self.edge_in_scenario_scope(id) {
+            if let Some(e) = self.get_edge_mut(id) {
+                e.visible = false;
+                return true;
+            }
+            return false;
+        }
+        self.remove_edge(id).is_some()
     }
 
     /// Enable or disable the Scenario Boundary on a specific Section node (`None` = disable).
@@ -1802,6 +1842,10 @@ impl SceneGraph {
                     d.latency_ms = Some(edge.latency_ms);
                     edge.latency_ms = base.latency_ms;
                 }
+                if edge.visible != base.visible {
+                    d.visible = Some(edge.visible);
+                    edge.visible = base.visible;
+                }
                 if !d.is_empty() {
                     edge_deltas.insert(edge.id, d);
                 }
@@ -1877,6 +1921,7 @@ impl SceneGraph {
                     stroke_width: edge.stroke_width,
                     animation: edge.animation.clone(),
                     latency_ms: edge.latency_ms,
+                    visible: edge.visible,
                 },
             );
         }
@@ -1948,6 +1993,9 @@ impl SceneGraph {
                 }
                 if let Some(ms) = d.latency_ms {
                     edge.latency_ms = ms;
+                }
+                if let Some(v) = d.visible {
+                    edge.visible = v;
                 }
             }
         }
@@ -2040,6 +2088,7 @@ impl SceneGraph {
             || (edge.stroke_width - base.stroke_width).abs() > 1e-4
             || edge.animation != base.animation
             || (edge.latency_ms - base.latency_ms).abs() > 1e-4
+            || edge.visible != base.visible
     }
 
     pub fn active_scenario_override_counts(&self) -> (usize, usize) {
@@ -2098,6 +2147,7 @@ impl SceneGraph {
             edge.stroke_width = base.stroke_width;
             edge.animation = base.animation;
             edge.latency_ms = base.latency_ms;
+            edge.visible = base.visible;
             if let Some(ref aid) = self.active_scenario_id {
                 if let Some(sc) = self.scenarios.iter_mut().find(|s| s.id == *aid) {
                     sc.edge_deltas.remove(&edge_id);
@@ -2193,7 +2243,8 @@ impl SceneGraph {
                 ScenarioNodeBaseSnapshot {
                     title: node.title.clone(),
                     body: node.body.clone(),
-                    visible: node.visible,
+                    // Nodes created inside an active scenario start hidden in Base / other scenarios
+                    visible: false,
                     fill: node.style.fill,
                     stroke: node.style.stroke,
                     opacity: node.style.opacity,
@@ -2333,6 +2384,8 @@ impl SceneGraph {
                     stroke_width: edge.stroke_width,
                     animation: edge.animation.clone(),
                     latency_ms: edge.latency_ms,
+                    // Edges created inside an active scenario start hidden in Base / other scenarios
+                    visible: false,
                 },
             );
         }
@@ -3530,28 +3583,33 @@ mod tests {
         graph.insert_node(tl2);
         graph.get_node_mut(2).unwrap().timeline_items[0].date = "2026-B".into();
 
-        // Create Scenario 2 and change dates to 2027
+        // Create Scenario 2 and change dates to 2027; deleting node 1 in Scenario 2 only hides it in Scenario 2!
         let s2 = graph.create_scenario("2027 Plan", false);
         assert_eq!(graph.get_node(1).unwrap().timeline_items[0].date, "Q1");
-        assert_eq!(graph.get_node(2).unwrap().timeline_items[0].date, "Q1");
+        // Node 2 was created inside Scenario 1 -> must be hidden in Base and Scenario 2!
+        assert!(!graph.get_node(2).unwrap().visible);
         // Outside node kept its update across scenarios (not scoped)
         assert_eq!(graph.get_node(3).unwrap().title, "Outside Updated");
         graph.get_node_mut(1).unwrap().timeline_items[0].date = "2027".into();
-        graph.get_node_mut(2).unwrap().timeline_items[0].date = "2027-B".into();
+        graph.delete_node_respecting_scenario(1);
+        assert!(!graph.get_node(1).unwrap().visible);
 
-        // Switch back to Scenario 1 -> must show 2026 / 2026-B
+        // Switch back to Scenario 1 -> node 1 is STILL visible with 2026, and node 2 is visible with 2026-B!
         graph.switch_scenario(Some(&s1));
+        assert!(graph.get_node(1).unwrap().visible);
         assert_eq!(graph.get_node(1).unwrap().timeline_items[0].date, "2026");
+        assert!(graph.get_node(2).unwrap().visible);
         assert_eq!(graph.get_node(2).unwrap().timeline_items[0].date, "2026-B");
 
-        // Switch to Base -> must show Q1 / Q1
+        // Switch to Base -> node 1 is visible with Q1, node 2 is hidden
         graph.switch_scenario(None);
+        assert!(graph.get_node(1).unwrap().visible);
         assert_eq!(graph.get_node(1).unwrap().timeline_items[0].date, "Q1");
-        assert_eq!(graph.get_node(2).unwrap().timeline_items[0].date, "Q1");
+        assert!(!graph.get_node(2).unwrap().visible);
 
-        // Switch to Scenario 2 -> must show 2027 / 2027-B
+        // Switch to Scenario 2 -> node 1 stays hidden (removed only in Scenario 2)
         graph.switch_scenario(Some(&s2));
+        assert!(!graph.get_node(1).unwrap().visible);
         assert_eq!(graph.get_node(1).unwrap().timeline_items[0].date, "2027");
-        assert_eq!(graph.get_node(2).unwrap().timeline_items[0].date, "2027-B");
     }
 }

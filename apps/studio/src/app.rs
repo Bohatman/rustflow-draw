@@ -2949,10 +2949,10 @@ impl BohatDrawApp {
         }
         self.push_undo();
         for id in nids {
-            self.bridge.scene.remove_node(id);
+            self.bridge.scene.delete_node_respecting_scenario(id);
         }
         for id in eids {
-            self.bridge.scene.remove_edge(id);
+            self.bridge.scene.delete_edge_respecting_scenario(id);
         }
         if skipped_locked {
             self.bridge

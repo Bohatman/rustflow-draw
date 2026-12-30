@@ -30,6 +30,9 @@ fn hit_test_edge_over_node(
     let hit_rank = hit_node.map(super::node_layer_rank);
     let mut best: Option<((u8, i32, NodeId), EdgeId)> = None;
     for edge in app.bridge.scene.edges() {
+        if !app.bridge.scene.is_edge_visible(edge) {
+            continue;
+        }
         let pts = tessellate_edge_path(&app.bridge.scene, edge);
         let mut hit = false;
         for w in pts.windows(2) {
@@ -2706,7 +2709,7 @@ pub(super) fn render_context_menu(app: &mut BohatDrawApp, response: &egui::Respo
             }
             if ui.button("Delete Edge").clicked() {
                 app.push_undo();
-                app.bridge.scene.remove_edge(eid);
+                app.bridge.scene.delete_edge_respecting_scenario(eid);
                 app.bridge.selection.clear();
                 app.broadcast_scene_snapshot();
                 ui.close_menu();

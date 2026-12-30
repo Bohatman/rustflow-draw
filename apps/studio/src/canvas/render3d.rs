@@ -888,6 +888,9 @@ fn draw_edges_3d(
     let zoom = app.bridge.viewport.zoom;
 
     for edge in app.bridge.scene.edges() {
+        if !app.bridge.scene.is_edge_visible(edge) {
+            continue;
+        }
         let pts_2d = tessellate_edge_path(&app.bridge.scene, edge);
         if pts_2d.len() < 2 {
             continue;

@@ -4002,6 +4002,9 @@ pub(super) fn draw_edge(
 ) -> bool {
     let (edge_id, fp) = {
         let edge = &app.bridge.scene.edges()[edge_idx];
+        if !app.bridge.scene.is_edge_visible(edge) {
+            return false;
+        }
         (edge.id, compute_edge_geom_fingerprint(&app.bridge.scene, edge))
     };
     let cache_hit = app
