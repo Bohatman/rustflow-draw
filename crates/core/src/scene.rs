@@ -1581,6 +1581,12 @@ pub struct ScenarioEdgeDelta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation: Option<EdgeAnimation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_effect: Option<NodeHitEffect>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_style: Option<BorderStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrow: Option<EdgeArrowStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latency_ms: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible: Option<bool>,
@@ -1593,6 +1599,9 @@ impl ScenarioEdgeDelta {
             && self.stroke.is_none()
             && self.stroke_width.is_none()
             && self.animation.is_none()
+            && self.hit_effect.is_none()
+            && self.line_style.is_none()
+            && self.arrow.is_none()
             && self.latency_ms.is_none()
             && self.visible.is_none()
     }
@@ -1636,6 +1645,9 @@ struct ScenarioEdgeBaseSnapshot {
     stroke: ColorRgba,
     stroke_width: f32,
     animation: EdgeAnimation,
+    hit_effect: NodeHitEffect,
+    line_style: BorderStyle,
+    arrow: EdgeArrowStyle,
     latency_ms: f32,
     visible: bool,
 }
@@ -1757,6 +1769,9 @@ impl SceneGraph {
                     stroke: edge.stroke,
                     stroke_width: edge.stroke_width,
                     animation: edge.animation.clone(),
+                    hit_effect: edge.hit_effect,
+                    line_style: edge.line_style,
+                    arrow: edge.arrow,
                     latency_ms: edge.latency_ms,
                     visible: edge.visible,
                 },
@@ -1906,6 +1921,18 @@ impl SceneGraph {
                     d.animation = Some(edge.animation.clone());
                     edge.animation = base.animation.clone();
                 }
+                if edge.hit_effect != base.hit_effect {
+                    d.hit_effect = Some(edge.hit_effect);
+                    edge.hit_effect = base.hit_effect;
+                }
+                if edge.line_style != base.line_style {
+                    d.line_style = Some(edge.line_style);
+                    edge.line_style = base.line_style;
+                }
+                if edge.arrow != base.arrow {
+                    d.arrow = Some(edge.arrow);
+                    edge.arrow = base.arrow;
+                }
                 if (edge.latency_ms - base.latency_ms).abs() > 1e-4 {
                     d.latency_ms = Some(edge.latency_ms);
                     edge.latency_ms = base.latency_ms;
@@ -1989,6 +2016,9 @@ impl SceneGraph {
                     stroke: edge.stroke,
                     stroke_width: edge.stroke_width,
                     animation: edge.animation.clone(),
+                    hit_effect: edge.hit_effect,
+                    line_style: edge.line_style,
+                    arrow: edge.arrow,
                     latency_ms: edge.latency_ms,
                     visible: edge.visible,
                 },
@@ -2063,6 +2093,15 @@ impl SceneGraph {
                 }
                 if let Some(ref a) = d.animation {
                     edge.animation = a.clone();
+                }
+                if let Some(he) = d.hit_effect {
+                    edge.hit_effect = he;
+                }
+                if let Some(ls) = d.line_style {
+                    edge.line_style = ls;
+                }
+                if let Some(arr) = d.arrow {
+                    edge.arrow = arr;
                 }
                 if let Some(ms) = d.latency_ms {
                     edge.latency_ms = ms;
@@ -2164,6 +2203,9 @@ impl SceneGraph {
             || edge.stroke != base.stroke
             || (edge.stroke_width - base.stroke_width).abs() > 1e-4
             || edge.animation != base.animation
+            || edge.hit_effect != base.hit_effect
+            || edge.line_style != base.line_style
+            || edge.arrow != base.arrow
             || (edge.latency_ms - base.latency_ms).abs() > 1e-4
             || edge.visible != base.visible
     }
@@ -2225,6 +2267,9 @@ impl SceneGraph {
             edge.stroke = base.stroke;
             edge.stroke_width = base.stroke_width;
             edge.animation = base.animation;
+            edge.hit_effect = base.hit_effect;
+            edge.line_style = base.line_style;
+            edge.arrow = base.arrow;
             edge.latency_ms = base.latency_ms;
             edge.visible = base.visible;
             if let Some(ref aid) = self.active_scenario_id {
@@ -2463,6 +2508,9 @@ impl SceneGraph {
                     stroke: edge.stroke,
                     stroke_width: edge.stroke_width,
                     animation: edge.animation.clone(),
+                    hit_effect: edge.hit_effect,
+                    line_style: edge.line_style,
+                    arrow: edge.arrow,
                     latency_ms: edge.latency_ms,
                     // Edges created inside an active scenario start hidden in Base / other scenarios
                     visible: false,

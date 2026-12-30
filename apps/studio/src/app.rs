@@ -1333,6 +1333,9 @@ impl BohatDrawApp {
         }
 
         for e in self.bridge.scene.edges() {
+            if !self.bridge.scene.is_edge_visible(e) {
+                continue;
+            }
             if cap_map.contains_key(&e.source_node) && cap_map.contains_key(&e.target_node) && e.source_node != e.target_node {
                 outgoing.entry(e.source_node).or_default().push((e.id, e.target_node));
                 incoming_edges.entry(e.target_node).or_default().push(e.id);
@@ -1549,6 +1552,9 @@ impl BohatDrawApp {
 
         // Propagate downstream backpressure slowdown to edges feeding overloaded nodes
         for e in self.bridge.scene.edges() {
+            if !self.bridge.scene.is_edge_visible(e) {
+                continue;
+            }
             let tps = edge_tps.get(&e.id).copied().unwrap_or(0.0);
             let elat = e.latency_ms.max(0.0);
             if tps <= 0.01 && elat <= 0.01 {
@@ -1607,7 +1613,7 @@ impl BohatDrawApp {
 
         // Compute End-to-End (E2E) cumulative latency & slowest critical path (cycle-safe DAG relaxation)
         let any_latency = self.capacity_sim.nodes.values().any(|n| n.effective_latency_ms > 0.01)
-            || self.bridge.scene.edges().iter().any(|e| e.latency_ms > 0.01);
+            || self.bridge.scene.edges().iter().any(|e| self.bridge.scene.is_edge_visible(e) && e.latency_ms > 0.01);
         if any_latency {
             self.capacity_sim.has_latency = true;
             let mut e2e_ms: HashMap<NodeId, f32> = HashMap::new();
@@ -1625,7 +1631,8 @@ impl BohatDrawApp {
                 .edges()
                 .iter()
                 .filter(|e| {
-                    e.source_node != e.target_node
+                    self.bridge.scene.is_edge_visible(e)
+                        && e.source_node != e.target_node
                         && cap_map.contains_key(&e.source_node)
                         && cap_map.contains_key(&e.target_node)
                 })
@@ -1826,6 +1833,9 @@ impl BohatDrawApp {
             .edges()
             .iter()
             .filter_map(|e| {
+                if !self.bridge.scene.is_edge_visible(e) {
+                    return None;
+                }
                 let dst_linked = self
                     .bridge
                     .scene
@@ -1872,7 +1882,7 @@ impl BohatDrawApp {
             .scene
             .edges()
             .iter()
-            .filter(|e| e.source_node != e.target_node)
+            .filter(|e| self.bridge.scene.is_edge_visible(e) && e.source_node != e.target_node)
             .map(|e| e.target_node)
             .collect();
         let source_linked: Vec<(NodeId, f32)> = self
@@ -1890,7 +1900,7 @@ impl BohatDrawApp {
                 .scene
                 .edges()
                 .iter()
-                .filter(|e| e.source_node == nid && e.target_node != nid)
+                .filter(|e| self.bridge.scene.is_edge_visible(e) && e.source_node == nid && e.target_node != nid)
                 .count()
                 .max(1);
             let is_single_rr = self
@@ -1983,7 +1993,8 @@ impl BohatDrawApp {
                 .edges()
                 .iter()
                 .filter(|e| {
-                    e.source_node == nid
+                    self.bridge.scene.is_edge_visible(e)
+                        && e.source_node == nid
                         && e.target_node != nid
                         && matches!(e.animation, EdgeAnimation::None)
                 })
