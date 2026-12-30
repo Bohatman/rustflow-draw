@@ -1287,6 +1287,61 @@ pub fn draw_tool_icon(painter: &Painter, rect: Rect, icon: ToolIcon, col: Color3
     }
 }
 
+/// Compact visual icon button for adding a new Diagram page (connected nodes +) or Doc page (document sheet +).
+pub fn page_add_icon_button(ui: &mut egui::Ui, is_doc: bool, tooltip: &str) -> bool {
+    let size = Vec2::new(26.0, 22.0);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let accent = if is_doc {
+        Color32::from_rgb(37, 99, 235)
+    } else {
+        Color32::from_rgb(15, 118, 110)
+    };
+    let bg = if resp.is_pointer_button_down_on() {
+        accent.gamma_multiply(0.85)
+    } else if resp.hovered() {
+        accent
+    } else {
+        Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 24)
+    };
+    let fg = if resp.hovered() || resp.is_pointer_button_down_on() {
+        Color32::WHITE
+    } else {
+        accent
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, 5.0, bg);
+    p.rect_stroke(
+        rect,
+        5.0,
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 110)),
+        egui::StrokeKind::Inside,
+    );
+    let c = rect.center() + Vec2::new(-1.5, 0.5);
+    let st = Stroke::new(1.3_f32, fg);
+    if is_doc {
+        // Mini document sheet with 2 text lines
+        let sheet = Rect::from_center_size(c, Vec2::new(9.5, 11.5));
+        p.rect_stroke(sheet, 1.5, st, egui::StrokeKind::Inside);
+        p.line_segment([Pos2::new(sheet.min.x + 2.2, sheet.min.y + 4.2), Pos2::new(sheet.max.x - 2.2, sheet.min.y + 4.2)], Stroke::new(1.1_f32, fg));
+        p.line_segment([Pos2::new(sheet.min.x + 2.2, sheet.min.y + 7.2), Pos2::new(sheet.max.x - 3.2, sheet.min.y + 7.2)], Stroke::new(1.1_f32, fg));
+    } else {
+        // Mini connected-nodes diagram icon
+        let n1 = Rect::from_center_size(c + Vec2::new(-3.2, -2.5), Vec2::new(4.8, 4.0));
+        let n2 = Rect::from_center_size(c + Vec2::new(3.0, 2.8), Vec2::new(4.8, 4.0));
+        p.rect_stroke(n1, 1.0, st, egui::StrokeKind::Inside);
+        p.rect_stroke(n2, 1.0, st, egui::StrokeKind::Inside);
+        p.line_segment([Pos2::new(n1.max.x, n1.center().y), Pos2::new(n2.center().x, n1.center().y)], Stroke::new(1.1_f32, fg));
+        p.line_segment([Pos2::new(n2.center().x, n1.center().y), Pos2::new(n2.center().x, n2.min.y)], Stroke::new(1.1_f32, fg));
+    }
+    // Crisp mini "+" badge at top-right
+    let pc = Pos2::new(rect.max.x - 5.2, rect.min.y + 5.2);
+    let pst = Stroke::new(1.4_f32, fg);
+    p.line_segment([Pos2::new(pc.x - 2.3, pc.y), Pos2::new(pc.x + 2.3, pc.y)], pst);
+    p.line_segment([Pos2::new(pc.x, pc.y - 2.3), Pos2::new(pc.x, pc.y + 2.3)], pst);
+
+    resp.on_hover_text(tooltip).clicked()
+}
+
 pub fn icon_button(
     ui: &mut egui::Ui,
     icon: ToolIcon,

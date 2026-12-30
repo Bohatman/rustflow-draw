@@ -325,10 +325,11 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
 
                                     ui.add_space(8.0);
                                     ui.horizontal(|ui| {
-                                        if ui.small_button("+ Doc").clicked() {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        if crate::theme::page_add_icon_button(ui, true, "New Document Page") {
                                             add_new_doc = true;
                                         }
-                                        if ui.small_button("+ Diagram").clicked() {
+                                        if crate::theme::page_add_icon_button(ui, false, "New Diagram Page") {
                                             add_new_diagram = true;
                                         }
                                     });

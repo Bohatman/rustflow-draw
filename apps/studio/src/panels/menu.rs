@@ -2305,38 +2305,13 @@ pub fn render_bottom_bar(app: &mut BohatDrawApp, ctx: &egui::Context) {
                         }
                     });
                 }
-                let add_resp = if is_phone {
-                    ui.add_sized([28.0, 24.0], egui::Button::new(RichText::new("+").strong()))
-                } else {
-                    ui.small_button("+ Diagram")
-                };
-                if add_resp.on_hover_text("Add Diagram Page").clicked() {
+                if crate::theme::page_add_icon_button(ui, false, "New Diagram Page") {
                     let next_num = app.bridge.document.pages().len() + 1;
                     app.bridge.add_page(format!("Page-{next_num}"));
                     app.mark_dirty();
                     app.broadcast_scene_snapshot();
                 }
-                let add_doc_resp = if is_phone {
-                    ui.add_sized(
-                        [44.0, 24.0],
-                        egui::Button::new(
-                            RichText::new("+Doc").size(10.5).strong().color(Color32::WHITE),
-                        )
-                        .fill(Color32::from_rgb(0, 82, 204)),
-                    )
-                } else {
-                    ui.add(
-                        egui::Button::new(
-                            RichText::new("+ Doc").size(11.0).strong().color(Color32::WHITE),
-                        )
-                        .fill(Color32::from_rgb(0, 82, 204))
-                        .corner_radius(4.0),
-                    )
-                };
-                if add_doc_resp
-                    .on_hover_text("Add Document Page with live diagram links")
-                    .clicked()
-                {
+                if crate::theme::page_add_icon_button(ui, true, "New Document Page") {
                     let next_num = app.bridge.document.pages().len() + 1;
                     app.bridge.add_doc_page(format!("Doc-{next_num}"));
                     app.mark_dirty();
