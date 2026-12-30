@@ -1546,6 +1546,7 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                     .pages()
                                                     .iter()
                                                     .find(|p| p.id == *page_id);
+                                                let target_exists = target_page.is_some();
                                                 let target_name = target_page
                                                     .map(|p| p.name.clone())
                                                     .unwrap_or_else(|| "Missing Diagram Tab".to_string());
@@ -1741,7 +1742,7 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                             ui.with_layout(
                                                                 egui::Layout::right_to_left(egui::Align::Center),
                                                                 |ui| {
-                                                                    if target_page.is_some()
+                                                                    if target_exists
                                                                         && ui
                                                                             .add(
                                                                                 egui::Button::new(
@@ -1943,7 +1944,8 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                             if is_preview { egui::Sense::click() } else { egui::Sense::click_and_drag() },
                                                         );
                                                         if let Some(ref sc) = target_scene {
-                                                            let eff_scale = render_embedded_scene_preview(
+                                                            let (eff_scale, has_anim) = crate::canvas::render_embedded_scene_2d(
+                                                                app,
                                                                 ui.painter(),
                                                                 prect,
                                                                 sc,
@@ -1952,6 +1954,9 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                                                 *pov_zoom,
                                                                 *pov_pan,
                                                             );
+                                                            if has_anim {
+                                                                ui.ctx().request_repaint();
+                                                            }
                                                             if !is_preview && presp.dragged() {
                                                                 let delta = presp.drag_delta();
                                                                 if delta.length_sq() > 0.0 && eff_scale > 0.01 {
@@ -2396,6 +2401,7 @@ fn doc_to_markdown(doc: &DocContent, diagram_pages: &[(PageId, String, usize, us
 /// Live vector preview renderer for an embedded Diagram tab inside a Doc page.
 /// Supports optional POV focus on a Section/Node, zoom multiplier, and world-space pan offset.
 /// Returns the effective world-to-screen scale factor.
+#[allow(dead_code)]
 fn render_embedded_scene_preview(
     painter: &egui::Painter,
     rect: EguiRect,

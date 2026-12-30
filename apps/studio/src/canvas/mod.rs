@@ -107,6 +107,183 @@ pub(super) fn port_handle_screen_pos(
     (edge_s, handle_s)
 }
 
+/// Render a read-only live 2D diagram preview (e.g. inside a Doc page `DiagramRef` block)
+/// using the exact same `draw_node` / `draw_edge` pipeline as the main canvas so icons,
+/// shapes, 2.5D models, charts, timelines, edge labels, and scenarios match 1:1.
+/// Returns `(effective_scale, has_visible_anim)`.
+pub fn render_embedded_scene_2d(
+    app: &mut BohatDrawApp,
+    painter: &egui::Painter,
+    rect: EguiRect,
+    scene: &rustflow_core::SceneGraph,
+    is_dark: bool,
+    focus_node_id: Option<NodeId>,
+    pov_zoom: f32,
+    pov_pan: [f32; 2],
+) -> (f32, bool) {
+    let bg = if is_dark {
+        Color32::from_rgb(18, 22, 31)
+    } else {
+        Color32::WHITE
+    };
+    let border = if is_dark {
+        Color32::from_rgb(51, 60, 78)
+    } else {
+        Color32::from_rgb(226, 232, 240)
+    };
+    painter.rect_filled(rect, 6.0, bg);
+    painter.rect_stroke(rect, 6.0, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+
+    let visible_nodes: Vec<&rustflow_core::Node> =
+        scene.nodes().iter().filter(|n| n.visible).collect();
+    if visible_nodes.is_empty() {
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "Empty diagram tab — double-click to open and draw",
+            egui::FontId::proportional(12.0),
+            Color32::from_rgb(148, 163, 184),
+        );
+        return (1.0, false);
+    }
+
+    let (min_x, min_y, max_x, max_y) =
+        if let Some(fnode) = focus_node_id.and_then(|fid| scene.get_node(fid)) {
+            let extra = if fnode.is_section || matches!(fnode.shape, ShapeKind::Section) {
+                24.0_f32
+            } else {
+                64.0_f32
+            };
+            (
+                fnode.bounds.x - extra,
+                fnode.bounds.y - extra,
+                fnode.bounds.right() + extra,
+                fnode.bounds.bottom() + extra,
+            )
+        } else {
+            let mut x0 = f32::INFINITY;
+            let mut y0 = f32::INFINITY;
+            let mut x1 = f32::NEG_INFINITY;
+            let mut y1 = f32::NEG_INFINITY;
+            for n in &visible_nodes {
+                x0 = x0.min(n.bounds.x);
+                y0 = y0.min(n.bounds.y);
+                x1 = x1.max(n.bounds.right());
+                y1 = y1.max(n.bounds.bottom());
+            }
+            (x0, y0, x1, y1)
+        };
+
+    let world_w = (max_x - min_x).max(40.0);
+    let world_h = (max_y - min_y).max(40.0);
+    let pad = 20.0_f32;
+    let base_scale = ((rect.width() - pad * 2.0) / world_w)
+        .min((rect.height() - pad * 2.0) / world_h)
+        .clamp(0.05, 2.0);
+    let scale = (base_scale * pov_zoom.clamp(0.4, 4.0)).clamp(0.05, 5.0);
+    let world_cx = min_x + world_w * 0.5;
+    let world_cy = min_y + world_h * 0.5;
+
+    // Temporarily swap app scene, viewport, selection, and edge path cache for 1:1 rendering.
+    let saved_scene = std::mem::replace(&mut app.bridge.scene, scene.clone());
+    let saved_vp = app.bridge.viewport.clone();
+    let saved_cache = std::mem::take(&mut app.edge_path_cache);
+    let saved_sel = std::mem::take(&mut app.bridge.selection);
+
+    app.bridge.viewport.zoom = scale;
+    app.bridge.viewport.pan = Point::new(
+        rect.width() * 0.5 - (world_cx - pov_pan[0]) * scale,
+        rect.height() * 0.5 - (world_cy - pov_pan[1]) * scale,
+    );
+    app.bridge.viewport.screen_width = rect.width().max(1.0);
+    app.bridge.viewport.screen_height = rect.height().max(1.0);
+
+    let clipped = painter.with_clip_rect(rect.shrink(2.0));
+    let cull_rect = rect.expand(48.0);
+    let now_f32 = app.anim_time;
+    let mut has_visible_anim = false;
+    let mut pending_hits: Vec<PendingHitEffect> = Vec::new();
+
+    #[derive(Clone, Copy)]
+    enum EmbedItem {
+        Node(usize),
+        Edge(usize),
+    }
+
+    let node_count = app.bridge.scene.nodes().len();
+    let edge_count = app.bridge.scene.edges().len();
+    let mut draw_items: Vec<((u8, i32, NodeId, u8, u64), EmbedItem)> =
+        Vec::with_capacity(node_count + edge_count);
+    for (idx, n) in app.bridge.scene.nodes().iter().enumerate() {
+        if !n.visible {
+            continue;
+        }
+        let (tier, z, id) = node_layer_rank(n);
+        draw_items.push(((tier, z, id, 0, id), EmbedItem::Node(idx)));
+    }
+    for (edge_idx, edge) in app.bridge.scene.edges().iter().enumerate() {
+        let (tier, z, id) = edge_layer_rank(&app.bridge.scene, edge);
+        draw_items.push(((tier, z, id, 1, edge.id), EmbedItem::Edge(edge_idx)));
+    }
+    draw_items.sort_by_key(|(key, _)| *key);
+
+    let skip_shadows = node_count > 36;
+    let mut placed_labels: Vec<Rect> = Vec::with_capacity(edge_count);
+    for (_, item) in draw_items {
+        match item {
+            EmbedItem::Node(idx) => {
+                let node = &app.bridge.scene.nodes()[idx];
+                if !rect_to_screen(rect, app, node.bounds).intersects(cull_rect) {
+                    continue;
+                }
+                if node.style.border_anim
+                    || !matches!(node.style.status_effect, rustflow_core::NodeStatusEffect::None)
+                {
+                    has_visible_anim = true;
+                }
+                draw_node(
+                    &clipped,
+                    rect,
+                    app,
+                    node,
+                    false,
+                    false,
+                    None,
+                    None,
+                    false,
+                    skip_shadows,
+                    now_f32,
+                );
+            }
+            EmbedItem::Edge(edge_idx) => {
+                if draw_edge(
+                    &clipped,
+                    rect,
+                    cull_rect,
+                    app,
+                    edge_idx,
+                    now_f32,
+                    &mut placed_labels,
+                    &mut pending_hits,
+                ) {
+                    has_visible_anim = true;
+                }
+            }
+        }
+    }
+    if !pending_hits.is_empty() {
+        draw_node_hit_effects(&clipped, rect, app, &pending_hits, now_f32);
+    }
+
+    // Restore live canvas state
+    app.bridge.scene = saved_scene;
+    app.bridge.viewport = saved_vp;
+    app.edge_path_cache = saved_cache;
+    app.bridge.selection = saved_sel;
+
+    (scale, has_visible_anim)
+}
+
 pub fn render_canvas(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
     let available = ui.available_size();
     let (response, painter) = ui.allocate_painter(available, Sense::click_and_drag());
