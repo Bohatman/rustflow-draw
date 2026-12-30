@@ -246,12 +246,16 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         .stroke(Stroke::new(1.0_f32, border))
                         .inner_margin(Margin::same(12))
                         .show(ui, |ui| {
+                            ui.vertical(|ui| {
                             ui.set_width(side_w);
+                            ui.set_max_width(side_w);
                             ui.set_min_height(total_h);
                             egui::ScrollArea::vertical()
                                 .id_salt("confluence_sidebar_scroll")
                                 .max_height(total_h - 24.0)
                                 .show(ui, |ui| {
+                                    ui.vertical(|ui| {
+                                    ui.set_width(side_w - 4.0);
                                     ui.label(
                                         RichText::new("SPACE PAGES")
                                             .size(10.0)
@@ -365,7 +369,9 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                             });
                                         }
                                     }
+                                    });
                                 });
+                            });
                         });
                 }
 
