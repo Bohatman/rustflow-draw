@@ -1687,6 +1687,10 @@ pub struct SceneGraph {
     pub story_steps: Vec<StoryStep>,
     /// Independent (sibling or nested) Scenario Boundaries owned by Section nodes.
     pub scenario_scopes: Vec<ScenarioScope>,
+    /// Nodes/edges newly created while a scenario is active outside any zone, so if they are
+    /// dragged into an active Scenario Boundary they stay isolated to that scenario.
+    scenario_created_nodes: std::collections::HashSet<NodeId>,
+    scenario_created_edges: std::collections::HashSet<EdgeId>,
     node_index: std::collections::HashMap<NodeId, usize>,
     edge_index: std::collections::HashMap<EdgeId, usize>,
     node_edges: std::collections::HashMap<NodeId, Vec<EdgeId>>,
@@ -1702,6 +1706,8 @@ impl SceneGraph {
             edges: Vec::new(),
             story_steps: Vec::new(),
             scenario_scopes: Vec::new(),
+            scenario_created_nodes: std::collections::HashSet::new(),
+            scenario_created_edges: std::collections::HashSet::new(),
             node_index: std::collections::HashMap::new(),
             edge_index: std::collections::HashMap::new(),
             node_edges: std::collections::HashMap::new(),
@@ -1907,6 +1913,18 @@ impl SceneGraph {
             self.scenario_scopes[sc_idx].base_edges.clear();
             return;
         };
+        let in_scope_nodes: std::collections::HashSet<NodeId> = self
+            .nodes
+            .iter()
+            .filter(|n| self.owner_scenario_scope_for_node(n.id) == Some(sec_id))
+            .map(|n| n.id)
+            .collect();
+        let in_scope_edges: std::collections::HashSet<EdgeId> = self
+            .edges
+            .iter()
+            .filter(|e| self.owner_scenario_scope_for_edge(e.id) == Some(sec_id))
+            .map(|e| e.id)
+            .collect();
         let base_nodes = std::mem::take(&mut self.scenario_scopes[sc_idx].base_nodes);
         let base_edges = std::mem::take(&mut self.scenario_scopes[sc_idx].base_edges);
 
@@ -1978,6 +1996,17 @@ impl SceneGraph {
                 if !d.is_empty() {
                     node_deltas.insert(node.id, d);
                 }
+            } else if in_scope_nodes.contains(&node.id)
+                && self.scenario_created_nodes.remove(&node.id)
+            {
+                // Node was newly created while a scenario was active (e.g. via Palette click outside)
+                // and then dragged into this Scenario Boundary: isolate it to this scenario only.
+                if node.visible {
+                    let mut d = ScenarioNodeDelta::default();
+                    d.visible = Some(true);
+                    node_deltas.insert(node.id, d);
+                    node.visible = false;
+                }
             }
         }
         let mut edge_deltas = std::collections::BTreeMap::new();
@@ -2027,6 +2056,15 @@ impl SceneGraph {
                 if !d.is_empty() {
                     edge_deltas.insert(edge.id, d);
                 }
+            } else if in_scope_edges.contains(&edge.id)
+                && self.scenario_created_edges.remove(&edge.id)
+            {
+                if edge.visible {
+                    let mut d = ScenarioEdgeDelta::default();
+                    d.visible = Some(true);
+                    edge_deltas.insert(edge.id, d);
+                    edge.visible = false;
+                }
             }
         }
         if let Some(sc) = self.scenario_scopes[sc_idx]
@@ -2036,6 +2074,10 @@ impl SceneGraph {
         {
             sc.node_deltas = node_deltas;
             sc.edge_deltas = edge_deltas;
+        }
+        if !self.scenario_scopes.iter().any(|s| s.active_scenario_id.is_some()) {
+            self.scenario_created_nodes.clear();
+            self.scenario_created_edges.clear();
         }
     }
 
@@ -2538,6 +2580,8 @@ impl SceneGraph {
             if let Some(scope) = self.scenario_scope_mut(owner_sec) {
                 scope.base_nodes.entry(node.id).or_insert(snap);
             }
+        } else if self.scenario_scopes.iter().any(|s| s.active_scenario_id.is_some()) {
+            self.scenario_created_nodes.insert(node.id);
         }
         if let Some(&idx) = self.node_index.get(&node.id) {
             if let Some(existing) = self.nodes.get_mut(idx) {
@@ -2676,6 +2720,8 @@ impl SceneGraph {
                     scope.base_edges.entry(eid).or_insert(snap);
                 }
             }
+        } else if self.scenario_scopes.iter().any(|s| s.active_scenario_id.is_some()) {
+            self.scenario_created_edges.insert(eid);
         }
         let new_src = edge.source_node;
         let new_dst = edge.target_node;
