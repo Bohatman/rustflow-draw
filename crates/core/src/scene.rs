@@ -1707,10 +1707,63 @@ impl SceneGraph {
             && self.get_node(edge.target_node).is_some_and(|n| n.visible)
     }
 
+    fn ensure_scenario_base_snapshot_for_node(&mut self, id: NodeId) {
+        if self.active_scenario_id.is_none() || self.scenario_base_nodes.contains_key(&id) {
+            return;
+        }
+        if !self.node_in_scenario_scope(id) {
+            return;
+        }
+        if let Some(node) = self.get_node(id) {
+            self.scenario_base_nodes.insert(
+                id,
+                ScenarioNodeBaseSnapshot {
+                    title: node.title.clone(),
+                    body: node.body.clone(),
+                    visible: node.visible,
+                    fill: node.style.fill,
+                    stroke: node.style.stroke,
+                    opacity: node.style.opacity,
+                    status_effect: node.style.status_effect,
+                    flow_rule: node.flow_rule.clone(),
+                    instance_count: node.instance_count,
+                    text_style: node.text_style.clone(),
+                    chart_kind: node.chart_kind,
+                    chart_points: node.chart_points.clone(),
+                    timeline_items: node.timeline_items.clone(),
+                },
+            );
+        }
+    }
+
+    fn ensure_scenario_base_snapshot_for_edge(&mut self, id: EdgeId) {
+        if self.active_scenario_id.is_none() || self.scenario_base_edges.contains_key(&id) {
+            return;
+        }
+        if !self.edge_in_scenario_scope(id) {
+            return;
+        }
+        if let Some(edge) = self.get_edge(id) {
+            self.scenario_base_edges.insert(
+                id,
+                ScenarioEdgeBaseSnapshot {
+                    label: edge.label.clone(),
+                    label_style: edge.label_style.clone(),
+                    stroke: edge.stroke,
+                    stroke_width: edge.stroke_width,
+                    animation: edge.animation.clone(),
+                    latency_ms: edge.latency_ms,
+                    visible: edge.visible,
+                },
+            );
+        }
+    }
+
     /// Delete a node permanently when in Base (or outside the Scenario Boundary),
     /// or soft-hide it ONLY in the active Scenario when inside the Scenario Boundary.
     pub fn delete_node_respecting_scenario(&mut self, id: NodeId) -> bool {
         if self.active_scenario_id.is_some() && self.node_in_scenario_scope(id) {
+            self.ensure_scenario_base_snapshot_for_node(id);
             if let Some(n) = self.get_node_mut(id) {
                 n.visible = false;
                 return true;
@@ -1724,6 +1777,7 @@ impl SceneGraph {
     /// or soft-hide it ONLY in the active Scenario when inside the Scenario Boundary.
     pub fn delete_edge_respecting_scenario(&mut self, id: EdgeId) -> bool {
         if self.active_scenario_id.is_some() && self.edge_in_scenario_scope(id) {
+            self.ensure_scenario_base_snapshot_for_edge(id);
             if let Some(e) = self.get_edge_mut(id) {
                 e.visible = false;
                 return true;
@@ -3611,5 +3665,15 @@ mod tests {
         graph.switch_scenario(Some(&s2));
         assert!(!graph.get_node(1).unwrap().visible);
         assert_eq!(graph.get_node(1).unwrap().timeline_items[0].date, "2027");
+
+        // Regression test: external node dragged into Scenario Zone while in Scenario 2,
+        // then deleted in Scenario 2, MUST remain visible in Base and Scenario 1!
+        graph.get_node_mut(3).unwrap().bounds = Rect::new(50.0, 50.0, 120.0, 80.0);
+        graph.delete_node_respecting_scenario(3);
+        assert!(!graph.get_node(3).unwrap().visible);
+        graph.switch_scenario(Some(&s1));
+        assert!(graph.get_node(3).unwrap().visible);
+        graph.switch_scenario(None);
+        assert!(graph.get_node(3).unwrap().visible);
     }
 }

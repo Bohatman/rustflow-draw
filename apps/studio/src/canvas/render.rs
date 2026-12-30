@@ -3041,11 +3041,12 @@ pub(super) fn draw_node(
                                 })
                         })
                 }));
-        let show_all_ports_on_node = single_selected
-            || is_hovered
-            || near_pointer
-            || hovered_port.is_some_and(|(hnid, _)| hnid == node.id)
-            || app.connecting_from.is_some_and(|(snid, _)| snid == node.id);
+        let show_all_ports_on_node = app.bridge.scene.scenario_scope_node != Some(node.id)
+            && (single_selected
+                || is_hovered
+                || near_pointer
+                || hovered_port.is_some_and(|(hnid, _)| hnid == node.id)
+                || app.connecting_from.is_some_and(|(snid, _)| snid == node.id));
 
         if show_all_ports_on_node {
             let r_idle = if is_touch_ui { 7.0_f32 } else { 4.2_f32 };
