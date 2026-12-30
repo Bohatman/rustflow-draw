@@ -422,7 +422,8 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
 
                 // Right / Main Centered Confluence Page Canvas (explicit vertical layout so children never lay out sideways!)
                 let main_w = ui.available_width().max(260.0);
-                let sheet_w = (main_w - if is_compact { 16.0 } else { 56.0 }).clamp(240.0, 820.0);
+                let main_h = ui.available_height().max(320.0);
+                let sheet_w = (main_w - if is_compact { 16.0 } else { 40.0 }).clamp(240.0, 1360.0);
                 let side_pad = ((main_w - sheet_w) * 0.5).max(8.0);
 
                 ui.vertical(|ui| {
@@ -431,7 +432,7 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                         .id_salt("confluence_doc_main_scroll")
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            ui.add_space(if is_compact { 10.0 } else { 22.0 });
+                            ui.add_space(if is_compact { 10.0 } else { 14.0 });
                             ui.horizontal(|ui| {
                                 ui.add_space(side_pad);
                                 egui::Frame::new()
@@ -445,13 +446,15 @@ pub fn render_confluence_doc_view(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                                         color: Color32::from_black_alpha(if is_dark { 60 } else { 14 }),
                                     })
                                     .inner_margin(Margin::symmetric(
-                                        if is_compact { 14 } else { 36 },
-                                        if is_compact { 16 } else { 30 },
+                                        if is_compact { 14 } else { 40 },
+                                        if is_compact { 16 } else { 28 },
                                     ))
                                     .show(ui, |ui| {
                                         ui.vertical(|ui| {
-                                            let inner_w = sheet_w - if is_compact { 28.0 } else { 72.0 };
+                                            let inner_w = sheet_w - if is_compact { 28.0 } else { 80.0 };
+                                            let inner_min_h = (main_h - if is_compact { 56.0 } else { 92.0 }).max(300.0);
                                             ui.set_width(inner_w.max(200.0));
+                                            ui.set_min_height(inner_min_h);
 
                                     // Confluence Page Title & Metadata Header
                                     if is_preview {
