@@ -33,6 +33,8 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
         return;
     }
     egui::TopBottomPanel::top("platinum_menubar")
+        .exact_height(30.0)
+        .resizable(false)
         .frame(
             Frame::new()
                 .fill(match app.theme_mode {

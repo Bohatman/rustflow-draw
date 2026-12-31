@@ -1,4 +1,4 @@
-use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Stroke, Vec2};
+use egui::{Align2, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, Vec2};
 
 /// Famous global & regional festivals with custom vector particle effects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,7 +299,7 @@ pub fn render_festival_overlay(
             .show(ctx, |ui| {
                 egui::Frame::new()
                     .fill(with_alpha(Color32::from_rgb(15, 23, 42), 0.90 * pill_alpha))
-                    .stroke(Stroke::new(1.5, with_alpha(accent, 0.85 * pill_alpha)))
+                    .stroke(Stroke::new(1.5_f32, with_alpha(accent, 0.85 * pill_alpha)))
                     .corner_radius(CornerRadius::same(16))
                     .inner_margin(egui::Margin::symmetric(14, 8))
                     .shadow(egui::epaint::Shadow {
@@ -366,7 +366,7 @@ fn paint_festival_badge_icon(
                 let ang = (i as f32) * std::f32::consts::FRAC_PI_4;
                 let inner = c + Vec2::angled(ang) * (r * 0.3);
                 let outer = c + Vec2::angled(ang) * r;
-                painter.line_segment([inner, outer], Stroke::new(1.8, col));
+                painter.line_segment([inner, outer], Stroke::new(1.8_f32, col));
             }
             painter.circle_filled(c, r * 0.25, with_alpha(Color32::WHITE, alpha));
         }
@@ -376,14 +376,14 @@ fn paint_festival_badge_icon(
             painter.circle_filled(c + Vec2::new(0.0, r * 0.15), r * 0.32, with_alpha(Color32::from_rgb(254, 240, 138), alpha));
             painter.line_segment(
                 [Pos2::new(c.x, body.max.y), Pos2::new(c.x, body.max.y + 3.5)],
-                Stroke::new(1.5, with_alpha(Color32::from_rgb(250, 204, 21), alpha)),
+                Stroke::new(1.5_f32, with_alpha(Color32::from_rgb(250, 204, 21), alpha)),
             );
         }
         FestivalKind::Christmas => {
             for i in 0..6 {
                 let ang = (i as f32) * std::f32::consts::FRAC_PI_3;
                 let p = c + Vec2::angled(ang) * r;
-                painter.line_segment([c, p], Stroke::new(1.6, col));
+                painter.line_segment([c, p], Stroke::new(1.6_f32, col));
             }
             painter.circle_filled(c, 2.0, with_alpha(Color32::WHITE, alpha));
         }
@@ -432,7 +432,7 @@ fn paint_fireworks_and_confetti(painter: &egui::Painter, screen: Rect, t: f32, a
             let cur_y = start_y + (cy - start_y) * (1.0 - (1.0 - p) * (1.0 - p));
             painter.line_segment(
                 [Pos2::new(cx, cur_y + 18.0), Pos2::new(cx, cur_y)],
-                Stroke::new(2.0, with_alpha(col, 0.75 * alpha)),
+                Stroke::new(2.0_f32, with_alpha(col, 0.75 * alpha)),
             );
             painter.circle_filled(Pos2::new(cx, cur_y), 2.5, with_alpha(Color32::WHITE, alpha));
         } else {
@@ -520,12 +520,12 @@ fn paint_lanterns(painter: &egui::Painter, screen: Rect, t: f32, alpha: f32, red
         let gold = with_alpha(Color32::from_rgb(250, 204, 21), 0.9 * alpha);
         painter.line_segment(
             [Pos2::new(c.x - w * 0.35, body.min.y), Pos2::new(c.x + w * 0.35, body.min.y)],
-            Stroke::new(2.0, gold),
+            Stroke::new(2.0_f32, gold),
         );
         if red_theme {
             painter.line_segment(
                 [Pos2::new(c.x, body.max.y), Pos2::new(c.x, body.max.y + 7.0 * scale)],
-                Stroke::new(1.6, gold),
+                Stroke::new(1.6_f32, gold),
             );
         }
     }
@@ -558,7 +558,7 @@ fn paint_snowflakes(painter: &egui::Painter, screen: Rect, t: f32, alpha: f32) {
             for arm in 0..6 {
                 let ang = rot + (arm as f32) * std::f32::consts::FRAC_PI_3;
                 let tip = c + Vec2::angled(ang) * r;
-                painter.line_segment([c, tip], Stroke::new(1.2, col));
+                painter.line_segment([c, tip], Stroke::new(1.2_f32, col));
             }
             painter.circle_filled(c, 1.4, with_alpha(Color32::WHITE, 0.9 * alpha));
         } else {
@@ -673,7 +673,7 @@ fn paint_halloween(painter: &egui::Painter, screen: Rect, t: f32, alpha: f32) {
         let s = 10.0 + hash01(i * 17) * 5.0;
         let c = Pos2::new(x, y);
         let col = with_alpha(Color32::from_rgb(30, 27, 75), 0.82 * alpha);
-        let stroke = Stroke::new(2.4, col);
+        let stroke = Stroke::new(2.4_f32, col);
         painter.line_segment([c, Pos2::new(c.x - s, c.y - flap)], stroke);
         painter.line_segment([c, Pos2::new(c.x + s, c.y - flap)], stroke);
         painter.circle_filled(c, 2.6, col);
