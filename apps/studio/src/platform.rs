@@ -207,6 +207,7 @@ static ACTIVE_LOCAL_SAVE_PATH: std::sync::OnceLock<std::sync::Mutex<Option<std::
     std::sync::OnceLock::new();
 
 #[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
 pub fn clear_active_local_file() {
     if let Ok(mut g) = ACTIVE_LOCAL_SAVE_PATH
         .get_or_init(|| std::sync::Mutex::new(None))
@@ -563,6 +564,7 @@ pub fn copy_animated_gif_or_save(gif_bytes: &[u8]) -> Result<String, String> {
 }
 
 #[cfg(target_arch = "wasm32")]
+#[allow(dead_code)]
 pub fn clear_active_local_file() {
     use wasm_bindgen::JsCast;
     if let Some(win) = web_sys::window() {

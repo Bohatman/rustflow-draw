@@ -2120,7 +2120,7 @@ mod tests {
         let admin_get_json: serde_json::Value = admin_get_ok.json().await.unwrap();
         assert_eq!(
             admin_get_json["catalog"]["categories"].as_array().unwrap().len(),
-            12
+            14
         );
         assert_eq!(
             admin_get_json["catalog"]["edge_animations"]

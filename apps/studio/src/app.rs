@@ -167,6 +167,7 @@ impl LinkedFlowState {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NodeLoadState {
     pub incoming_tps: f32,
+    #[allow(dead_code)]
     pub handled_tps: f32,
     pub redirected_tps: f32,
     pub effective_capacity: f32,
