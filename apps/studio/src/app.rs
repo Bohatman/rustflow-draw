@@ -348,6 +348,7 @@ pub struct BohatDrawApp {
     pub edge_path_cache: HashMap<EdgeId, (u64, std::sync::Arc<Vec<Point>>, Rect)>,
     pub scratch_screen_pts: Vec<Pos2>,
     pub anim_time: f32,
+    pub festival: crate::festival::FestivalEffectState,
     #[cfg(not(target_arch = "wasm32"))]
     pub frame_pacing_anchor: Option<std::time::Instant>,
     pub palette_cache_key: (String, u16, String),
@@ -881,6 +882,7 @@ impl BohatDrawApp {
             edge_path_cache: HashMap::new(),
             scratch_screen_pts: Vec::with_capacity(64),
             anim_time: 0.0,
+            festival: crate::festival::FestivalEffectState::new_for_today(),
             #[cfg(not(target_arch = "wasm32"))]
             frame_pacing_anchor: None,
             palette_cache_key: (String::new(), u16::MAX, String::new()),
@@ -4468,6 +4470,7 @@ impl eframe::App for BohatDrawApp {
         render_collab_and_duel_modals(self, ctx);
         render_extra_modals(self, ctx);
         render_inventory_modals(self, ctx);
+        crate::festival::render_festival_overlay(ctx, &mut self.festival, raw_frame_dt, self.embed_mode);
 
         // Fixed 120 FPS frame pacer on desktop (8,333 us per frame)
         #[cfg(not(target_arch = "wasm32"))]

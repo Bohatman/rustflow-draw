@@ -295,6 +295,22 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                                 app.show_collab_modal = true;
                                 ui.close_menu();
                             }
+                            ui.separator();
+                            ui.menu_button("Festival Greeting", |ui| {
+                                for &kind in crate::festival::FestivalKind::ALL {
+                                    if ui.button(kind.menu_label()).clicked() {
+                                        app.festival.trigger(kind);
+                                        ui.close_menu();
+                                    }
+                                }
+                                if app.festival.is_playing() {
+                                    ui.separator();
+                                    if ui.button("Dismiss Effect").clicked() {
+                                        app.festival.dismissed = true;
+                                        ui.close_menu();
+                                    }
+                                }
+                            });
                         });
 
                         ui.menu_button("Help", |ui| {
