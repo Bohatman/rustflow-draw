@@ -568,11 +568,21 @@ async fn frame_security_headers(
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     let path = req.uri().path();
-    let protect_framing = path == "/admin"
-        || path.starts_with("/admin/")
-        || path.starts_with("/api/auth/");
+    let is_embed_view = path == "/"
+        && req
+            .uri()
+            .query()
+            .is_some_and(|q| q.split('&').any(|pair| pair == "embed=1"));
     let mut resp = next.run(req).await;
-    if protect_framing {
+    if is_embed_view {
+        resp.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(
+                "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors *; form-action 'self'",
+            ),
+        );
+        resp.headers_mut().remove(header::X_FRAME_OPTIONS);
+    } else {
         resp.headers_mut().insert(
             header::CONTENT_SECURITY_POLICY,
             HeaderValue::from_static(
@@ -581,14 +591,6 @@ async fn frame_security_headers(
         );
         resp.headers_mut()
             .insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
-    } else {
-        resp.headers_mut().insert(
-            header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static(
-                "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors *; form-action 'self'",
-            ),
-        );
-        resp.headers_mut().remove(header::X_FRAME_OPTIONS);
     }
     resp
 }
@@ -1327,7 +1329,7 @@ mod tests {
 
         let client = reqwest::Client::new();
 
-        // 3. Security headers present on responses
+        // 3. Security headers present on responses (clickjacking protected by default; embed=1 allows framing)
         let health = client
             .get(format!("http://{addr}/healthz"))
             .send()
@@ -1341,12 +1343,27 @@ mod tests {
             .unwrap()
             .to_str()
             .unwrap()
-            .contains("frame-ancestors *"));
+            .contains("frame-ancestors 'self'"));
         assert!(hdrs.contains_key("permissions-policy"));
         assert_eq!(hdrs.get("x-content-type-options").unwrap(), "nosniff");
-        assert!(!hdrs.contains_key("x-frame-options"));
+        assert_eq!(hdrs.get("x-frame-options").unwrap(), "SAMEORIGIN");
 
-        // Admin stays clickjacking-protected
+        // Explicit embed view (/?embed=1) permits cross-origin iframe embedding
+        let embed_res = client
+            .get(format!("http://{addr}/?embed=1"))
+            .send()
+            .await
+            .unwrap();
+        assert!(embed_res
+            .headers()
+            .get("content-security-policy")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("frame-ancestors *"));
+        assert!(!embed_res.headers().contains_key("x-frame-options"));
+
+        // Admin & KM stay clickjacking-protected
         let admin_res = client.get(format!("http://{addr}/admin")).send().await.unwrap();
         assert_eq!(admin_res.headers().get("x-frame-options").unwrap(), "SAMEORIGIN");
         assert!(admin_res
@@ -1356,6 +1373,8 @@ mod tests {
             .to_str()
             .unwrap()
             .contains("frame-ancestors 'self'"));
+        let km_res = client.get(format!("http://{addr}/km")).send().await.unwrap();
+        assert_eq!(km_res.headers().get("x-frame-options").unwrap(), "SAMEORIGIN");
 
         // 4. OAuth callback escapes reflected error parameter
         let cb = client
@@ -2387,7 +2406,7 @@ mod tests {
             other => panic!("expected Snapshot, got {other:?}"),
         }
 
-        // 5. Public MCP initialize + tools/list + tools/call (NO auth header required!)
+        // 5. MCP discovery is public, but room tools require valid authentication
         let mcp_init = http
             .post(format!("{base}/api/mcp"))
             .json(&serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" }))
@@ -2411,8 +2430,24 @@ mod tests {
         let list_json: serde_json::Value = mcp_list.json().await.unwrap();
         assert_eq!(list_json["result"]["tools"].as_array().unwrap().len(), 5);
 
+        // Unauthenticated read_diagram / clear_diagram must be rejected with 401
+        let mcp_unauth = http
+            .post(format!("{base}/api/mcp"))
+            .json(&serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 30,
+                "method": "tools/call",
+                "params": { "name": "read_diagram", "arguments": { "room_id": "demo-ai" } }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mcp_unauth.status(), StatusCode::UNAUTHORIZED);
+
+        // Authenticated MCP read_diagram succeeds
         let mcp_read = http
             .post(format!("{base}/api/mcp"))
+            .bearer_auth(&api_key)
             .json(&serde_json::json!({
                 "jsonrpc": "2.0",
                 "id": 3,
@@ -2422,6 +2457,7 @@ mod tests {
             .send()
             .await
             .unwrap();
+        assert_eq!(mcp_read.status(), StatusCode::OK);
         let read_json: serde_json::Value = mcp_read.json().await.unwrap();
         assert_eq!(read_json["result"]["isError"], false);
         assert!(read_json["result"]["content"][0]["text"]

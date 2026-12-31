@@ -1527,9 +1527,7 @@ pub async fn mcp_handler(
     Json(req): Json<McpRequest>,
 ) -> impl IntoResponse {
     let cors = mcp_cors_headers();
-    let caller = authenticate_ai_caller(&state, &headers)
-        .await
-        .unwrap_or_else(|_| "public-mcp".to_string());
+    let authed_caller = authenticate_ai_caller(&state, &headers).await.ok();
 
     if req.method == "notifications/initialized" {
         return (StatusCode::ACCEPTED, cors).into_response();
@@ -1555,6 +1553,34 @@ pub async fn mcp_handler(
             let params = req.params.unwrap_or_else(|| json!({}));
             let tool_name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+
+            // Room read/write/clear tools require valid AI API key or active authenticated session.
+            let requires_auth = matches!(
+                tool_name,
+                "read_diagram" | "draw_diagram" | "patch_diagram" | "clear_diagram"
+            );
+            let caller = if requires_auth {
+                match authed_caller.as_deref() {
+                    Some(c) => c,
+                    None => {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            cors,
+                            Json(json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "error": {
+                                    "code": -32001,
+                                    "message": "Authentication required: provide Authorization: Bearer <api_key> or X-API-Key"
+                                }
+                            })),
+                        )
+                            .into_response();
+                    }
+                }
+            } else {
+                authed_caller.as_deref().unwrap_or("public-mcp")
+            };
 
             let tool_result: Result<Value, String> = match tool_name {
                 "get_diagram_catalog" => Ok(catalog_json()),

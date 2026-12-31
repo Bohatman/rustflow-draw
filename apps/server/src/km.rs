@@ -123,6 +123,8 @@ pub struct KmStore {
     posts: RwLock<Vec<KmPost>>,
     store_path: Option<PathBuf>,
     persist_lock: Mutex<()>,
+    clap_rate: std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, (u64, u32)>>,
+    last_clap_persist: std::sync::atomic::AtomicU64,
 }
 
 impl KmStore {
@@ -139,6 +141,8 @@ impl KmStore {
             posts: RwLock::new(Vec::new()),
             store_path: None,
             persist_lock: Mutex::new(()),
+            clap_rate: std::sync::Mutex::new(std::collections::HashMap::new()),
+            last_clap_persist: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -154,6 +158,41 @@ impl KmStore {
             posts: RwLock::new(loaded),
             store_path: Some(path),
             persist_lock: Mutex::new(()),
+            clap_rate: std::sync::Mutex::new(std::collections::HashMap::new()),
+            last_clap_persist: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    fn allow_clap_from_ip(&self, ip: std::net::IpAddr) -> bool {
+        let now = unix_now();
+        let Ok(mut map) = self.clap_rate.lock() else {
+            return true;
+        };
+        if map.len() > 4096 {
+            map.retain(|_, (window_start, _)| now.saturating_sub(*window_start) < 60);
+        }
+        let entry = map.entry(ip).or_insert((now, 0));
+        if now.saturating_sub(entry.0) >= 60 {
+            *entry = (now, 1);
+            true
+        } else if entry.1 < 30 {
+            entry.1 += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn should_persist_clap(&self) -> bool {
+        use std::sync::atomic::Ordering;
+        let now = unix_now();
+        let prev = self.last_clap_persist.load(Ordering::Relaxed);
+        if now.saturating_sub(prev) >= 5 {
+            self.last_clap_persist
+                .compare_exchange(prev, now, Ordering::SeqCst, Ordering::Relaxed)
+                .is_ok()
+        } else {
+            false
         }
     }
 
@@ -765,11 +804,24 @@ pub async fn delete_post(
     Json(serde_json::json!({ "ok": true, "deleted": removed_slug })).into_response()
 }
 
-/// `POST /api/km/posts/{id}/clap` — Public Medium-style clap counter.
+/// `POST /api/km/posts/{id}/clap` — Public Medium-style clap counter (rate-limited & disk-debounced).
 pub async fn clap_post(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
+    headers: HeaderMap,
+    extensions: axum::http::Extensions,
 ) -> Response {
+    let peer = extensions
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|c| c.0);
+    let ip = crate::client_ip(peer, &headers);
+    if !state.km.allow_clap_from_ip(ip) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(serde_json::json!({ "error": "Too many claps — please try again in a minute" })),
+        )
+            .into_response();
+    }
     let new_claps = {
         let mut posts = state.km.posts.write().await;
         let Some(post) = posts
@@ -785,7 +837,9 @@ pub async fn clap_post(
         post.claps = post.claps.saturating_add(1);
         post.claps
     };
-    state.km.persist().await;
+    if state.km.should_persist_clap() {
+        state.km.persist().await;
+    }
     Json(serde_json::json!({ "claps": new_claps })).into_response()
 }
 
