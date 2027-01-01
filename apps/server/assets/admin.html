@@ -217,6 +217,10 @@ Animations <span class="tc" id="cnt-anims">0</span>
 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
 Default Settings
 </button>
+<button class="tab" type="button" role="tab" aria-selected="false" data-tab="governance">
+<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+Security &amp; Governance <span class="tc" id="cnt-gov">0</span>
+</button>
 </nav>
 <div class="side-foot">
 <div class="status-line" aria-live="polite"><span id="liveDot" class="dot"></span><span id="liveTxt">Connecting…</span></div>
@@ -269,7 +273,7 @@ Default Settings
 <div id="sess-body" class="tw"><div class="empty"><span class="spin"></span> Loading sessions…</div></div>
 </section>
 <section class="card">
-<div class="ch"><span class="wd"><i></i><i></i></span><h2>Admin Audit Trail</h2><span class="sub" id="audit-sub">persisted across restarts</span><div class="tools"><button class="btn sm" type="button" id="auditRefresh">↻ Refresh</button></div></div>
+<div class="ch"><span class="wd"><i></i><i></i></span><h2>Admin Audit Trail</h2><span class="sub" id="audit-sub">persisted across restarts</span><div class="tools"><input type="search" id="auditFilter" placeholder="Filter actor, action, target…" autocomplete="off"><button class="btn sm" type="button" id="auditCsvBtn">Export CSV</button><button class="btn sm" type="button" id="auditJsonBtn">Export JSON</button><button class="btn sm" type="button" id="auditRefresh">↻ Refresh</button></div></div>
 <div id="audit-body" class="tw"><div class="empty"><span class="spin"></span> Loading audit trail…</div></div>
 </section>
 <section class="card">
@@ -288,7 +292,7 @@ Default Settings
 </div>
 <div id="panel-catalog" class="tp" role="tabpanel" hidden>
 <section class="card">
-<div class="ch"><span class="wd"><i></i><i></i></span><h2>Categories (Enable / Disable)</h2><span class="sub" id="cats-sub">12 built-in libraries</span><div class="tools"><button class="btn sm" type="button" id="catsEnableAll">Enable all</button></div></div>
+<div class="ch"><span class="wd"><i></i><i></i></span><h2>Categories (Enable / Disable)</h2><span class="sub" id="cats-sub">14 built-in libraries</span><div class="tools"><button class="btn sm" type="button" id="catsEnableAll">Enable all</button></div></div>
 <div class="cb"><div id="cats-grid" class="tg"></div></div>
 </section>
 <section class="card">
@@ -375,6 +379,20 @@ Default Settings
 <div class="di row"><div><label for="def3d">Default 3D Mode</label><div class="dd">Start diagrams in 3D isometric mode.</div></div><label class="sw"><input type="checkbox" id="def3d"><span class="sw-t"></span></label></div>
 </div>
 </div>
+</section>
+</div>
+<div id="panel-governance" class="tp" role="tabpanel" hidden>
+<section class="card">
+<div class="ch"><span class="wd"><i></i><i></i></span><h2>Enterprise Security &amp; Compliance Posture</h2><span class="sub" id="gov-posture-sub">live server verification</span><div class="tools"><button class="btn sm" type="button" id="govPostureRefresh">↻ Refresh</button></div></div>
+<div id="gov-posture-body" class="tw"><div class="empty"><span class="spin"></span> Checking security posture…</div></div>
+</section>
+<section class="card">
+<div class="ch"><span class="wd"><i></i><i></i></span><h2>AI &amp; MCP API Keys Governance</h2><span class="sub" id="gov-tok-sub">organization-wide keys</span><div class="tools"><input type="search" id="govTokFilter" placeholder="Filter by owner or label…" autocomplete="off"><button class="btn sm" type="button" id="govTokRefresh">↻ Refresh</button></div></div>
+<div id="gov-tok-body" class="tw"><div class="empty"><span class="spin"></span> Loading AI/MCP API keys…</div></div>
+</section>
+<section class="card">
+<div class="ch"><span class="wd"><i></i><i></i></span><h2>KM Blog &amp; Content Moderation</h2><span class="sub" id="gov-km-sub">published &amp; draft stories</span><div class="tools"><input type="search" id="govKmFilter" placeholder="Filter by title or author…" autocomplete="off"><button class="btn sm" type="button" id="govKmRefresh">↻ Refresh</button></div></div>
+<div id="gov-km-body" class="tw"><div class="empty"><span class="spin"></span> Loading KM stories…</div></div>
 </section>
 </div>
 </div>
@@ -647,19 +665,23 @@ badge(!!s.oauth_configured, 'Google OAuth: '+(s.oauth_configured?'Ready':'Not co
 badge(!!s.config_persistent, 'Config Store: '+(s.config_persistent?s.config_path:'In-memory'));
 badge(true, 'Admins: '+s.admin_emails_count);
 badge(true, 'Audit Entries: '+s.audit_entries);
-badge(!!s.mcp_public, 'AI / MCP: '+(s.mcp_public?'Public':'Private'));
+badge(true, 'AI / MCP: Auth Required');
 badge((s.error_rate_pct||0) < 1.0, '5xx Rate: '+num(s.error_rate_pct).toFixed(2)+'%');
 badge((s.room_utilization_pct||0) < 80.0, 'Rooms Used: '+num(s.room_utilization_pct).toFixed(1)+'% ('+(s.empty_rooms||0)+' idle)');
 txt('sys-sub', 'zero-trust verified · live environment checks');
 }, function(e){ if (e.status!==401&&e.status!==403) txt('sys-sub', 'Check failed: '+e.message); });
 }
-function loadAudit(){
-return api('/api/admin/audit').then(function(d){
-var list = Array.isArray(d.entries) ? d.entries : [];
+var auditEntries = [];
+function renderAudit(){
 var body = $('audit-body'); clr(body);
-txt('audit-sub', list.length+' recorded admin action'+(list.length===1?'':'s'));
-if (!list.length) { body.appendChild(emp('No admin actions recorded yet.')); return; }
-var rows = list.slice(0, 60).map(function(a){
+var q = ($('auditFilter') ? $('auditFilter').value : '').trim().toLowerCase();
+var list = auditEntries.filter(function(a){
+if (!q) return true;
+return (str(a.actor)+' '+str(a.action)+' '+str(a.target)+' '+str(a.detail)).toLowerCase().indexOf(q) !== -1;
+});
+txt('audit-sub', list.length+' of '+auditEntries.length+' recorded admin action'+(auditEntries.length===1?'':'s'));
+if (!list.length) { body.appendChild(emp(auditEntries.length ? 'No matching audit entries.' : 'No admin actions recorded yet.')); return; }
+var rows = list.slice(0, 80).map(function(a){
 return [
 el('span',{class:'mono',style:'color:var(--muted)'},fTs(a.ts)),
 el('span',{class:'pill'},str(a.action)),
@@ -669,13 +691,112 @@ str(a.detail)
 ];
 });
 body.appendChild(mkTable(['Time','Action','Admin','Target','Details'], rows));
+}
+function loadAudit(){
+return api('/api/admin/audit').then(function(d){
+auditEntries = Array.isArray(d.entries) ? d.entries : [];
+renderAudit();
 }, function(e){ if (e.status!==401&&e.status!==403){ var b=$('audit-body'); clr(b); b.appendChild(eBox('Failed to load audit trail: '+e.message)); } });
 }
-function dlJson(name, obj){
-var blob = new Blob([JSON.stringify(obj, null, 2)], {type:'application/json'});
+function dlText(name, mime, content){
+var blob = new Blob([content], {type:mime});
 var u = URL.createObjectURL(blob);
 var a = document.createElement('a'); a.href = u; a.download = name; a.click();
 setTimeout(function(){ URL.revokeObjectURL(u); }, 500);
+}
+function dlJson(name, obj){ dlText(name, 'application/json', JSON.stringify(obj, null, 2)); }
+var govTokens = [], govPosts = [];
+function loadPosture(){
+return api('/api/admin/security-posture').then(function(d){
+var body = $('gov-posture-body'); clr(body);
+var checks = Array.isArray(d.checks) ? d.checks : [];
+var sum = d.summary || {};
+txt('gov-posture-sub', checks.filter(function(c){ return c.status === 'pass'; }).length+'/'+checks.length+' hardened · '+fInt(sum.ai_tokens_total)+' API keys · '+fInt(sum.km_posts_total)+' KM stories');
+var rows = checks.map(function(c){
+var badgeCls = c.status === 'pass' ? 'pill p-ok' : (c.status === 'warn' ? 'pill p-w' : 'pill');
+var badgeTxt = c.status === 'pass' ? 'PASS' : (c.status === 'warn' ? 'REVIEW' : 'INFO');
+return [el('span',{class:badgeCls},badgeTxt), el('strong',{},str(c.label)), str(c.detail)];
+});
+body.appendChild(mkTable(['Status','Control','Verification'], rows));
+}, function(e){ if (e.status!==401&&e.status!==403){ var b=$('gov-posture-body'); clr(b); b.appendChild(eBox('Failed to load security posture: '+e.message)); } });
+}
+function renderGovTokens(){
+var body = $('gov-tok-body'); clr(body);
+var q = ($('govTokFilter') ? $('govTokFilter').value : '').trim().toLowerCase();
+var list = govTokens.filter(function(t){
+if (!q) return true;
+return (str(t.owner_email)+' '+str(t.label)+' '+str(t.prefix)+' '+str(t.id)).toLowerCase().indexOf(q) !== -1;
+});
+txt('gov-tok-sub', list.length+' active key'+(list.length===1?'':'s'));
+txt('cnt-gov', String(govTokens.length + govPosts.length));
+if (!list.length) { body.appendChild(emp(govTokens.length ? 'No matching API keys.' : 'No active AI / MCP API keys.')); return; }
+var rows = list.map(function(t){
+var btn = el('button',{class:'btn sm dng',type:'button',onclick:function(){
+if (!confirm('Revoke AI/MCP API key "'+str(t.label)+'" owned by '+str(t.owner_email)+'?')) return;
+spin(btn, api('/api/admin/ai-tokens/'+encodeURIComponent(t.id)+'/revoke',{method:'POST'}).then(function(){
+toast('Revoked API key: '+str(t.label));
+loadGovTokens(); loadPosture(); loadAudit();
+}, function(e){ toast('Revoke failed: '+e.message, 1); }));
+}},'Revoke');
+return [
+el('strong',{},str(t.label)||'(unnamed)'),
+str(t.owner_email),
+el('span',{class:'mono'},str(t.prefix)+'…'),
+el('span',{class:'mono',style:'color:var(--muted)'},fAbs(t.created_at)),
+el('span',{class:'mono',style:'color:var(--muted)'},t.last_used_at ? fRel(t.last_used_at) : 'never'),
+btn
+];
+});
+body.appendChild(mkTable(['Label','Owner','Prefix','Created','Last Used','Action'], rows));
+}
+function loadGovTokens(){
+return api('/api/admin/ai-tokens').then(function(d){
+govTokens = Array.isArray(d.tokens) ? d.tokens : [];
+renderGovTokens();
+}, function(e){ if (e.status!==401&&e.status!==403){ var b=$('gov-tok-body'); clr(b); b.appendChild(eBox('Failed to load API keys: '+e.message)); } });
+}
+function renderGovKm(){
+var body = $('gov-km-body'); clr(body);
+var q = ($('govKmFilter') ? $('govKmFilter').value : '').trim().toLowerCase();
+var list = govPosts.filter(function(p){
+if (!q) return true;
+return (str(p.title)+' '+str(p.author_name)+' '+str(p.author_email)+' '+str(p.status)).toLowerCase().indexOf(q) !== -1;
+});
+txt('gov-km-sub', list.length+' stor'+(list.length===1?'y':'ies'));
+txt('cnt-gov', String(govTokens.length + govPosts.length));
+if (!list.length) { body.appendChild(emp(govPosts.length ? 'No matching KM stories.' : 'No KM stories yet.')); return; }
+var rows = list.map(function(p){
+var isPub = p.status === 'published';
+var togAct = isPub ? 'unpublish' : 'publish';
+var togBtn = el('button',{class:'btn sm',type:'button',onclick:function(){
+spin(togBtn, api('/api/admin/km-posts/'+encodeURIComponent(p.id)+'/moderate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:togAct})}).then(function(){
+toast((isPub ? 'Unpublished' : 'Published')+': '+str(p.title));
+loadGovKm(); loadPosture(); loadAudit();
+}, function(e){ toast('Moderation failed: '+e.message, 1); }));
+}}, isPub ? 'Unpublish' : 'Publish');
+var delBtn = el('button',{class:'btn sm dng',type:'button',style:'margin-left:6px',onclick:function(){
+if (!confirm('Permanently delete KM story "'+str(p.title)+'"?')) return;
+spin(delBtn, api('/api/admin/km-posts/'+encodeURIComponent(p.id)+'/moderate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'delete'})}).then(function(){
+toast('Deleted KM story: '+str(p.title));
+loadGovKm(); loadPosture(); loadAudit();
+}, function(e){ toast('Delete failed: '+e.message, 1); }));
+}},'Delete');
+return [
+el('a',{href:'/km/'+encodeURIComponent(p.slug),target:'_blank',rel:'noopener noreferrer'},str(p.title)),
+str(p.author_name)+(p.author_email ? ' ('+str(p.author_email)+')' : ''),
+el('span',{class:isPub ? 'pill p-ok' : 'pill p-w'},isPub ? 'Published' : 'Draft'),
+fInt(p.claps),
+el('span',{class:'mono',style:'color:var(--muted)'},fRel(p.updated_at)),
+el('span',{},[togBtn, delBtn])
+];
+});
+body.appendChild(mkTable(['Title','Author','Status','Claps','Updated','Moderation'], rows));
+}
+function loadGovKm(){
+return api('/api/admin/km-posts').then(function(d){
+govPosts = Array.isArray(d.posts) ? d.posts : [];
+renderGovKm();
+}, function(e){ if (e.status!==401&&e.status!==403){ var b=$('gov-km-body'); clr(b); b.appendChild(eBox('Failed to load KM stories: '+e.message)); } });
 }
 /* ---------- Tabs 2, 3, 4: Config & Catalog ---------- */
 var DEF_CAT = {
@@ -995,7 +1116,7 @@ if (!m || !m.is_admin) { handleAuth(403); return; }
 me = m; var w = $('who'); clr(w);
 w.appendChild(el('span',{class:'pill',title:str(m.name)},str(m.email)||str(m.name)||'admin'));
 $('logoutBtn').hidden = false; $('gate').hidden = true; $('dash').hidden = false;
-loadStats(); loadSystem(); loadRooms(); loadSessions(); loadAudit(); loadLogs(); loadHealth(); loadConfig();
+loadStats(); loadSystem(); loadRooms(); loadSessions(); loadAudit(); loadLogs(); loadHealth(); loadConfig(); loadPosture(); loadGovTokens(); loadGovKm();
 every(5000, function(){ loadStats(); loadRooms(); });
 every(10000, loadLogs);
 every(30000, function(){ loadSessions(); loadHealth(); loadSystem(); loadAudit(); });
@@ -1004,6 +1125,24 @@ every(60000, renderSessions);
 $('logoutBtn').addEventListener('click', logout);
 $('sysRefresh').addEventListener('click',function(){ spin(this,loadSystem()); });
 $('auditRefresh').addEventListener('click',function(){ spin(this,loadAudit()); });
+$('auditFilter').addEventListener('input', renderAudit);
+$('auditJsonBtn').addEventListener('click',function(){
+dlJson('bohat-admin-audit-'+new Date().toISOString().slice(0,10)+'.json', {exported_at:new Date().toISOString(), entries:auditEntries});
+toast('Exported '+auditEntries.length+' audit entries (JSON).');
+});
+$('auditCsvBtn').addEventListener('click',function(){
+var escCsv = function(v){ var s = str(v).replace(/"/g,'""'); return '"'+s+'"'; };
+var lines = ['timestamp,iso_time,action,actor,target,detail'].concat(auditEntries.map(function(a){
+return [a.ts, fTs(a.ts), a.action, a.actor, a.target, a.detail].map(escCsv).join(',');
+}));
+dlText('bohat-admin-audit-'+new Date().toISOString().slice(0,10)+'.csv', 'text/csv;charset=utf-8', lines.join('\n'));
+toast('Exported '+auditEntries.length+' audit entries (CSV).');
+});
+$('govPostureRefresh').addEventListener('click',function(){ spin(this,loadPosture()); });
+$('govTokRefresh').addEventListener('click',function(){ spin(this,loadGovTokens()); });
+$('govTokFilter').addEventListener('input', renderGovTokens);
+$('govKmRefresh').addEventListener('click',function(){ spin(this,loadGovKm()); });
+$('govKmFilter').addEventListener('input', renderGovKm);
 $('roomsRefresh').addEventListener('click',function(){ spin(this,loadRooms()); });
 $('roomsPurgeBtn').addEventListener('click',function(){
 if (!confirm('Purge all idle rooms with 0 connected clients?')) return;

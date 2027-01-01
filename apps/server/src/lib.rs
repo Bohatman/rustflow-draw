@@ -407,6 +407,17 @@ pub fn build_router_with_state(config: &ServerConfig, state: Arc<AppState>) -> R
             post(admin::admin_revoke_session),
         )
         .route("/api/admin/logs", get(admin::admin_logs))
+        .route("/api/admin/security-posture", get(admin::admin_security_posture))
+        .route("/api/admin/ai-tokens", get(admin::admin_ai_tokens))
+        .route(
+            "/api/admin/ai-tokens/{id}/revoke",
+            post(admin::admin_revoke_ai_token),
+        )
+        .route("/api/admin/km-posts", get(admin::admin_km_posts))
+        .route(
+            "/api/admin/km-posts/{id}/moderate",
+            post(admin::admin_moderate_km_post),
+        )
         .route("/api/auth/google/login", get(auth::google_login))
         .route("/api/auth/google/callback", get(auth::google_callback))
         .route("/api/auth/me", get(auth::auth_me))
@@ -1965,6 +1976,33 @@ mod tests {
         assert_eq!(audit_resp.status(), StatusCode::OK);
         let audit_json: serde_json::Value = audit_resp.json().await.unwrap();
         assert!(audit_json["entries"].as_array().unwrap().len() >= 4);
+
+        // Enterprise governance endpoints require admin & return structured posture/tokens/posts
+        let sec_resp = client
+            .get(format!("http://{addr}/api/admin/security-posture"))
+            .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(sec_resp.status(), StatusCode::OK);
+        let sec_json: serde_json::Value = sec_resp.json().await.unwrap();
+        assert!(sec_json["checks"].as_array().unwrap().len() >= 6);
+
+        let tok_resp = client
+            .get(format!("http://{addr}/api/admin/ai-tokens"))
+            .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(tok_resp.status(), StatusCode::OK);
+
+        let km_resp = client
+            .get(format!("http://{addr}/api/admin/km-posts"))
+            .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(km_resp.status(), StatusCode::OK);
 
         let _ = std::fs::remove_file(&state.auth.store_path);
         server_task.abort();

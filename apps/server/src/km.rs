@@ -196,6 +196,44 @@ impl KmStore {
         }
     }
 
+    pub(crate) async fn admin_list_all(&self) -> Vec<KmPost> {
+        let mut list = self.posts.read().await.clone();
+        list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        list
+    }
+
+    pub(crate) async fn admin_moderate(
+        &self,
+        id: &str,
+        action: &str,
+    ) -> Result<(String, String), &'static str> {
+        let outcome = {
+            let mut posts = self.posts.write().await;
+            let Some(pos) = posts.iter().position(|p| p.id == id || p.slug == id) else {
+                return Err("Story not found");
+            };
+            match action {
+                "delete" => {
+                    let removed = posts.remove(pos);
+                    (removed.slug, "deleted".to_string())
+                }
+                "unpublish" => {
+                    posts[pos].status = "draft".to_string();
+                    posts[pos].updated_at = unix_now();
+                    (posts[pos].slug.clone(), "unpublished".to_string())
+                }
+                "publish" => {
+                    posts[pos].status = "published".to_string();
+                    posts[pos].updated_at = unix_now();
+                    (posts[pos].slug.clone(), "published".to_string())
+                }
+                _ => return Err("Unsupported moderation action"),
+            }
+        };
+        self.persist().await;
+        Ok(outcome)
+    }
+
     async fn persist(&self) {
         let Some(path) = self.store_path.as_ref() else {
             return;

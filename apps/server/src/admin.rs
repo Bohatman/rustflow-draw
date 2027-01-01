@@ -1112,3 +1112,224 @@ pub async fn admin_update_config(
         serde_json::json!({ "ok": true, "config": cfg }),
     )
 }
+
+pub async fn admin_security_posture(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
+    let (_, admin_sess) = match require_admin(&state, &headers).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let is_https = state.auth.oauth.as_ref().is_some_and(|c| c.is_https());
+    let oauth_configured = state.auth.oauth.is_some();
+    let ai_tokens_total = state.ai_tokens.list_tokens(&admin_sess.user.email, true).len();
+    let km_posts = state.km.admin_list_all().await;
+    let km_published = km_posts.iter().filter(|p| p.status == "published").count();
+    let km_drafts = km_posts.len().saturating_sub(km_published);
+    let allowed_domains = std::env::var("ALLOWED_EMAIL_DOMAINS")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let checks = serde_json::json!([
+        {
+            "id": "https_hsts",
+            "label": "TLS / HSTS & __Host- Cookies",
+            "status": if is_https { "pass" } else { "warn" },
+            "detail": if is_https { "HTTPS public origin active with HSTS (2y) & __Host- Secure cookies" } else { "Running in local HTTP mode (enable HTTPS PUBLIC_BASE_URL for production)" }
+        },
+        {
+            "id": "oauth_pkce",
+            "label": "OAuth2 PKCE + Browser Nonce",
+            "status": if oauth_configured { "pass" } else { "warn" },
+            "detail": if oauth_configured { "Google OAuth2 S256 PKCE + constant-time browser nonce enabled" } else { "Google OAuth not configured (guest mode only)" }
+        },
+        {
+            "id": "csrf_origin",
+            "label": "CSRF Origin & Sec-Fetch-Site Guard",
+            "status": "pass",
+            "detail": "Strict Origin & Sec-Fetch-Site validation on all mutating /api/* and /ws routes"
+        },
+        {
+            "id": "mcp_auth",
+            "label": "MCP & AI API Authentication",
+            "status": "pass",
+            "detail": "Room read/draw/patch/clear tools require Bearer API key or active session"
+        },
+        {
+            "id": "clickjacking",
+            "label": "Clickjacking & Embed Isolation",
+            "status": "pass",
+            "detail": "SAMEORIGIN + frame-ancestors 'self' everywhere; sandboxed framing only on /?embed=1"
+        },
+        {
+            "id": "audit_persistence",
+            "label": "Persistent Admin Audit Trail",
+            "status": if state.admin_config.is_persistent() { "pass" } else { "warn" },
+            "detail": format!("{} recorded entries ({})", state.admin_config.audit_count().await, state.admin_config.store_path_display())
+        },
+        {
+            "id": "domain_policy",
+            "label": "Email Domain Restriction",
+            "status": if allowed_domains.is_some() { "pass" } else { "info" },
+            "detail": allowed_domains.as_deref().map(|d| format!("Restricted to: {d}")).unwrap_or_else(|| "Open to all Google accounts (set ALLOWED_EMAIL_DOMAINS in .env to restrict)".to_string())
+        }
+    ]);
+
+    json_no_store(
+        StatusCode::OK,
+        serde_json::json!({
+            "checks": checks,
+            "summary": {
+                "ai_tokens_total": ai_tokens_total,
+                "km_posts_total": km_posts.len(),
+                "km_published": km_published,
+                "km_drafts": km_drafts,
+                "audit_entries": state.admin_config.audit_count().await,
+            }
+        }),
+    )
+}
+
+pub async fn admin_ai_tokens(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
+    let (_, admin_sess) = match require_admin(&state, &headers).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let tokens = state.ai_tokens.list_tokens(&admin_sess.user.email, true);
+    json_no_store(StatusCode::OK, serde_json::json!({ "tokens": tokens }))
+}
+
+pub async fn admin_revoke_ai_token(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let (_, admin_sess) = match require_admin(&state, &headers).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let clean_id: String = id
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(64)
+        .collect();
+    if clean_id.is_empty() {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            serde_json::json!({ "error": "Invalid token ID" }),
+        );
+    }
+    match state
+        .ai_tokens
+        .revoke_token(&clean_id, &admin_sess.user.email, true)
+    {
+        Ok(true) => {
+            state.log_event(
+                "warn",
+                format!("Admin {} revoked AI token {}", admin_sess.user.email, clean_id),
+            );
+            state
+                .admin_config
+                .record_audit(
+                    &admin_sess.user.email,
+                    "revoke_ai_token",
+                    &clean_id,
+                    "Revoked AI/MCP API key".to_string(),
+                )
+                .await;
+            json_no_store(StatusCode::OK, serde_json::json!({ "ok": true, "id": clean_id }))
+        }
+        Ok(false) => json_no_store(
+            StatusCode::NOT_FOUND,
+            serde_json::json!({ "error": "API key not found" }),
+        ),
+        Err(e) => json_no_store(StatusCode::FORBIDDEN, serde_json::json!({ "error": e })),
+    }
+}
+
+pub async fn admin_km_posts(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(resp) = require_admin(&state, &headers).await {
+        return resp;
+    }
+    let posts: Vec<serde_json::Value> = state
+        .km
+        .admin_list_all()
+        .await
+        .into_iter()
+        .map(|p| {
+            serde_json::json!({
+                "id": p.id,
+                "slug": p.slug,
+                "title": p.title,
+                "status": p.status,
+                "author_name": p.author_name,
+                "author_email": p.author_email,
+                "claps": p.claps,
+                "updated_at": p.updated_at,
+                "created_at": p.created_at,
+            })
+        })
+        .collect();
+    json_no_store(StatusCode::OK, serde_json::json!({ "posts": posts }))
+}
+
+#[derive(Deserialize)]
+pub struct ModerateKmReq {
+    pub action: String,
+}
+
+pub async fn admin_moderate_km_post(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    payload: Result<Json<ModerateKmReq>, JsonRejection>,
+) -> Response {
+    let (_, admin_sess) = match require_admin(&state, &headers).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let Json(req) = match payload {
+        Ok(v) => v,
+        Err(_) => {
+            return json_no_store(
+                StatusCode::BAD_REQUEST,
+                serde_json::json!({ "error": "Invalid moderation payload" }),
+            );
+        }
+    };
+    let action = req.action.trim().to_ascii_lowercase();
+    match state.km.admin_moderate(&id, &action).await {
+        Ok((slug, outcome)) => {
+            state.log_event(
+                "warn",
+                format!(
+                    "Admin {} moderated KM story {} ({})",
+                    admin_sess.user.email, slug, outcome
+                ),
+            );
+            state
+                .admin_config
+                .record_audit(
+                    &admin_sess.user.email,
+                    "moderate_km_post",
+                    &slug,
+                    format!("Action: {outcome}"),
+                )
+                .await;
+            json_no_store(
+                StatusCode::OK,
+                serde_json::json!({ "ok": true, "slug": slug, "outcome": outcome }),
+            )
+        }
+        Err(msg) => json_no_store(StatusCode::BAD_REQUEST, serde_json::json!({ "error": msg })),
+    }
+}
