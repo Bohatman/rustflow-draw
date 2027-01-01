@@ -299,12 +299,30 @@ pub fn render_menu_and_toolbar(app: &mut BohatDrawApp, ctx: &egui::Context, narr
                             }
                             ui.separator();
                             ui.menu_button("Festival Greeting", |ui| {
-                                for &kind in crate::festival::FestivalKind::ALL {
+                                ui.label(
+                                    RichText::new(format!("Region: {}", app.festival.region.label()))
+                                        .size(10.5)
+                                        .color(Color32::from_rgb(100, 116, 139)),
+                                );
+                                ui.separator();
+                                for &kind in crate::festival::FestivalKind::GLOBAL {
                                     if ui.button(kind.menu_label()).clicked() {
                                         app.festival.trigger(kind);
                                         ui.close_menu();
                                     }
                                 }
+                                ui.menu_button("Local / Country Festivals", |ui| {
+                                    egui::ScrollArea::vertical()
+                                        .max_height(320.0)
+                                        .show(ui, |ui| {
+                                            for &kind in crate::festival::FestivalKind::LOCAL {
+                                                if ui.button(kind.menu_label()).clicked() {
+                                                    app.festival.trigger(kind);
+                                                    ui.close_menu();
+                                                }
+                                            }
+                                        });
+                                });
                                 if app.festival.is_playing() {
                                     ui.separator();
                                     if ui.button("Dismiss Effect").clicked() {
