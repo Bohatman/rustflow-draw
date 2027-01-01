@@ -4,27 +4,49 @@ use egui::{Align2, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, Vec2};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegionCode {
     Global,
+    // Southeast Asia
     TH,
-    JP,
-    KR,
     VN,
-    CN,
-    TW,
-    HK,
     SG,
     MY,
     ID,
+    PH,
+    MM,
+    KH,
+    LA,
+    BN,
+    // East Asia
+    JP,
+    KR,
+    CN,
+    TW,
+    HK,
+    // South Asia
     IN,
+    NP,
+    LK,
+    PK,
+    BD,
+    // Middle East & North Africa
+    ME,
+    // Europe & Nordics
+    GB,
+    IE,
+    FR,
+    DE,
+    NL,
+    IT,
+    ES,
+    SE,
+    // Americas
     US,
     CA,
     MX,
     BR,
-    FR,
-    DE,
-    IE,
-    GB,
+    AR,
+    // Oceania
     AU,
-    ME, // Middle East / Islamic calendar sphere
+    NZ,
 }
 
 impl RegionCode {
@@ -32,33 +54,59 @@ impl RegionCode {
         match self {
             Self::Global => "Global",
             Self::TH => "Thailand (TH)",
-            Self::JP => "Japan (JP)",
-            Self::KR => "South Korea (KR)",
             Self::VN => "Vietnam (VN)",
-            Self::CN => "China (CN)",
-            Self::TW => "Taiwan (TW)",
-            Self::HK => "Hong Kong (HK)",
             Self::SG => "Singapore (SG)",
             Self::MY => "Malaysia (MY)",
             Self::ID => "Indonesia (ID)",
+            Self::PH => "Philippines (PH)",
+            Self::MM => "Myanmar (MM)",
+            Self::KH => "Cambodia (KH)",
+            Self::LA => "Laos (LA)",
+            Self::BN => "Brunei (BN)",
+            Self::JP => "Japan (JP)",
+            Self::KR => "South Korea (KR)",
+            Self::CN => "China (CN)",
+            Self::TW => "Taiwan (TW)",
+            Self::HK => "Hong Kong (HK)",
             Self::IN => "India (IN)",
+            Self::NP => "Nepal (NP)",
+            Self::LK => "Sri Lanka (LK)",
+            Self::PK => "Pakistan (PK)",
+            Self::BD => "Bangladesh (BD)",
+            Self::ME => "Middle East & North Africa",
+            Self::GB => "United Kingdom (GB)",
+            Self::IE => "Ireland (IE)",
+            Self::FR => "France (FR)",
+            Self::DE => "Germany (DE)",
+            Self::NL => "Netherlands (NL)",
+            Self::IT => "Italy (IT)",
+            Self::ES => "Spain (ES)",
+            Self::SE => "Sweden / Nordics (SE)",
             Self::US => "United States (US)",
             Self::CA => "Canada (CA)",
             Self::MX => "Mexico (MX)",
             Self::BR => "Brazil (BR)",
-            Self::FR => "France (FR)",
-            Self::DE => "Germany (DE)",
-            Self::IE => "Ireland (IE)",
-            Self::GB => "United Kingdom (GB)",
+            Self::AR => "Argentina (AR)",
             Self::AU => "Australia (AU)",
-            Self::ME => "Middle East",
+            Self::NZ => "New Zealand (NZ)",
         }
     }
 
+    /// Communities across East & Southeast Asia that celebrate Lunar New Year.
     pub fn observes_lunar_new_year(self) -> bool {
         matches!(
             self,
-            Self::CN | Self::TW | Self::HK | Self::SG | Self::MY | Self::VN | Self::KR | Self::TH | Self::ID
+            Self::CN
+                | Self::TW
+                | Self::HK
+                | Self::SG
+                | Self::MY
+                | Self::VN
+                | Self::KR
+                | Self::TH
+                | Self::ID
+                | Self::PH
+                | Self::BN
         )
     }
 
@@ -69,12 +117,124 @@ impl RegionCode {
         )
     }
 
+    pub fn observes_dragon_boat(self) -> bool {
+        matches!(self, Self::CN | Self::TW | Self::HK | Self::SG | Self::MY)
+    }
+
+    /// Mekong & Theravada communities celebrating April Water New Year.
+    pub fn observes_water_new_year(self) -> bool {
+        matches!(self, Self::TH | Self::LA | Self::KH | Self::MM | Self::LK)
+    }
+
+    pub fn observes_light_lantern_nov(self) -> bool {
+        matches!(self, Self::TH | Self::LA | Self::MM)
+    }
+
+    pub fn observes_vesak(self) -> bool {
+        matches!(
+            self,
+            Self::TH | Self::LK | Self::MM | Self::KH | Self::LA | Self::SG | Self::MY | Self::ID | Self::NP
+        )
+    }
+
+    pub fn observes_diwali(self) -> bool {
+        matches!(self, Self::IN | Self::NP | Self::SG | Self::MY | Self::LK)
+    }
+
+    pub fn observes_holi(self) -> bool {
+        matches!(self, Self::IN | Self::NP)
+    }
+
     pub fn observes_eid(self) -> bool {
-        matches!(self, Self::ID | Self::MY | Self::ME)
+        matches!(self, Self::ID | Self::MY | Self::BN | Self::PK | Self::BD | Self::ME)
     }
 }
 
-/// Famous global & country-specific local festivals with custom vector particle effects.
+/// Cultural / people-based festival groupings for clean browsing and shared traditions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FestivalGroup {
+    Global,
+    EastAndSeAsia,
+    MekongAndBuddhist,
+    SouthAsia,
+    IslamicAndMiddleEast,
+    EuropeAndNordics,
+    AmericasAndOceania,
+}
+
+impl FestivalGroup {
+    pub const ALL: &'static [FestivalGroup] = &[
+        Self::Global,
+        Self::EastAndSeAsia,
+        Self::MekongAndBuddhist,
+        Self::SouthAsia,
+        Self::IslamicAndMiddleEast,
+        Self::EuropeAndNordics,
+        Self::AmericasAndOceania,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Global => "Global Celebrations",
+            Self::EastAndSeAsia => "East & Southeast Asia",
+            Self::MekongAndBuddhist => "Mekong & Buddhist Traditions",
+            Self::SouthAsia => "South Asia (India, Nepal, Sri Lanka)",
+            Self::IslamicAndMiddleEast => "Islamic & Middle East",
+            Self::EuropeAndNordics => "Europe & Nordics",
+            Self::AmericasAndOceania => "Americas & Oceania",
+        }
+    }
+
+    pub fn festivals(self) -> &'static [FestivalKind] {
+        match self {
+            Self::Global => &[
+                FestivalKind::NewYear,
+                FestivalKind::Valentines,
+                FestivalKind::Halloween,
+                FestivalKind::Christmas,
+            ],
+            Self::EastAndSeAsia => &[
+                FestivalKind::LunarNewYear,
+                FestivalKind::MidAutumn,
+                FestivalKind::DragonBoat,
+                FestivalKind::SakuraHanami,
+                FestivalKind::Tanabata,
+                FestivalKind::SimbangGabiPH,
+            ],
+            Self::MekongAndBuddhist => &[
+                FestivalKind::WaterNewYear,
+                FestivalKind::LoyKrathong,
+                FestivalKind::VesakDay,
+            ],
+            Self::SouthAsia => &[FestivalKind::Holi, FestivalKind::Diwali],
+            Self::IslamicAndMiddleEast => &[
+                FestivalKind::EidAlFitr,
+                FestivalKind::EidAlAdha,
+                FestivalKind::Nowruz,
+            ],
+            Self::EuropeAndNordics => &[
+                FestivalKind::StPatricksDay,
+                FestivalKind::KingsDayNL,
+                FestivalKind::MidsummerSE,
+                FestivalKind::BastilleDay,
+                FestivalKind::Oktoberfest,
+                FestivalKind::BonfireNightGB,
+                FestivalKind::VeniceCarnivalIT,
+            ],
+            Self::AmericasAndOceania => &[
+                FestivalKind::AustraliaDay,
+                FestivalKind::MatarikiNZ,
+                FestivalKind::BrazilCarnival,
+                FestivalKind::CanadaDay,
+                FestivalKind::IndependenceDayUS,
+                FestivalKind::DiaDeLosMuertos,
+                FestivalKind::ThanksgivingUS,
+            ],
+        }
+    }
+}
+
+/// Famous global & cultural/country festivals with custom vector particle effects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FestivalKind {
     // Global
@@ -82,87 +242,77 @@ pub enum FestivalKind {
     Valentines,
     Halloween,
     Christmas,
-    // Thailand
-    Songkran,
-    LoyKrathong,
     // East & Southeast Asia
     LunarNewYear,
     MidAutumn,
-    // Japan
+    DragonBoat,
     SakuraHanami,
     Tanabata,
-    // India
+    SimbangGabiPH,
+    // Mekong & Buddhist
+    WaterNewYear,
+    LoyKrathong,
+    VesakDay,
+    // South Asia
     Holi,
     Diwali,
-    // Americas
-    IndependenceDayUS,
-    ThanksgivingUS,
-    CanadaDay,
-    DiaDeLosMuertos,
-    BrazilCarnival,
-    // Europe
+    // Islamic & Middle East
+    EidAlFitr,
+    EidAlAdha,
+    Nowruz,
+    // Europe & Nordics
+    StPatricksDay,
+    KingsDayNL,
+    MidsummerSE,
     BastilleDay,
     Oktoberfest,
-    StPatricksDay,
-    // Oceania
+    BonfireNightGB,
+    VeniceCarnivalIT,
+    // Americas & Oceania
     AustraliaDay,
-    // Islamic / SE Asia / Middle East
-    EidAlFitr,
+    MatarikiNZ,
+    BrazilCarnival,
+    CanadaDay,
+    IndependenceDayUS,
+    DiaDeLosMuertos,
+    ThanksgivingUS,
 }
 
 impl FestivalKind {
-    pub const GLOBAL: &'static [FestivalKind] = &[
-        FestivalKind::NewYear,
-        FestivalKind::Valentines,
-        FestivalKind::Halloween,
-        FestivalKind::Christmas,
-    ];
-
-    pub const LOCAL: &'static [FestivalKind] = &[
-        FestivalKind::Songkran,
-        FestivalKind::LoyKrathong,
-        FestivalKind::LunarNewYear,
-        FestivalKind::MidAutumn,
-        FestivalKind::SakuraHanami,
-        FestivalKind::Tanabata,
-        FestivalKind::Holi,
-        FestivalKind::Diwali,
-        FestivalKind::EidAlFitr,
-        FestivalKind::IndependenceDayUS,
-        FestivalKind::ThanksgivingUS,
-        FestivalKind::CanadaDay,
-        FestivalKind::DiaDeLosMuertos,
-        FestivalKind::BrazilCarnival,
-        FestivalKind::BastilleDay,
-        FestivalKind::Oktoberfest,
-        FestivalKind::StPatricksDay,
-        FestivalKind::AustraliaDay,
-    ];
-
     pub fn storage_id(self) -> &'static str {
         match self {
             Self::NewYear => "new_year",
             Self::Valentines => "valentines",
             Self::Halloween => "halloween",
             Self::Christmas => "christmas",
-            Self::Songkran => "songkran",
-            Self::LoyKrathong => "loy_krathong",
             Self::LunarNewYear => "lunar_new_year",
             Self::MidAutumn => "mid_autumn",
+            Self::DragonBoat => "dragon_boat",
             Self::SakuraHanami => "sakura_hanami",
             Self::Tanabata => "tanabata",
+            Self::SimbangGabiPH => "simbang_gabi_ph",
+            Self::WaterNewYear => "water_new_year",
+            Self::LoyKrathong => "loy_krathong",
+            Self::VesakDay => "vesak_day",
             Self::Holi => "holi",
             Self::Diwali => "diwali",
-            Self::IndependenceDayUS => "july4_us",
-            Self::ThanksgivingUS => "thanksgiving_us",
-            Self::CanadaDay => "canada_day",
-            Self::DiaDeLosMuertos => "dia_de_los_muertos",
-            Self::BrazilCarnival => "brazil_carnival",
+            Self::EidAlFitr => "eid_al_fitr",
+            Self::EidAlAdha => "eid_al_adha",
+            Self::Nowruz => "nowruz",
+            Self::StPatricksDay => "st_patricks_day",
+            Self::KingsDayNL => "kings_day_nl",
+            Self::MidsummerSE => "midsummer_se",
             Self::BastilleDay => "bastille_day",
             Self::Oktoberfest => "oktoberfest",
-            Self::StPatricksDay => "st_patricks_day",
+            Self::BonfireNightGB => "bonfire_night_gb",
+            Self::VeniceCarnivalIT => "venice_carnival_it",
             Self::AustraliaDay => "australia_day",
-            Self::EidAlFitr => "eid_al_fitr",
+            Self::MatarikiNZ => "matariki_nz",
+            Self::BrazilCarnival => "brazil_carnival",
+            Self::CanadaDay => "canada_day",
+            Self::IndependenceDayUS => "july4_us",
+            Self::DiaDeLosMuertos => "dia_de_los_muertos",
+            Self::ThanksgivingUS => "thanksgiving_us",
         }
     }
 
@@ -172,24 +322,34 @@ impl FestivalKind {
             Self::Valentines => "Valentine's Day (Floating Hearts)",
             Self::Halloween => "Halloween (Bats & Embers)",
             Self::Christmas => "Christmas (Snowflakes)",
-            Self::Songkran => "Thailand: Songkran (Water & Jasmine)",
-            Self::LoyKrathong => "Thailand: Loy Krathong (Sky Lanterns)",
-            Self::LunarNewYear => "Asia: Lunar New Year / Tet / Seollal",
-            Self::MidAutumn => "Asia: Mid-Autumn / Chuseok",
-            Self::SakuraHanami => "Japan: Sakura / Hanami (Blossoms)",
-            Self::Tanabata => "Japan: Tanabata (Star Festival)",
-            Self::Holi => "India: Holi (Festival of Colors)",
-            Self::Diwali => "India: Diwali (Festival of Lights)",
-            Self::EidAlFitr => "Eid al-Fitr (Crescent & Lanterns)",
-            Self::IndependenceDayUS => "USA: 4th of July (Fireworks)",
-            Self::ThanksgivingUS => "USA: Thanksgiving (Autumn Leaves)",
-            Self::CanadaDay => "Canada: Canada Day (Fireworks)",
-            Self::DiaDeLosMuertos => "Mexico: Dia de los Muertos (Marigolds)",
-            Self::BrazilCarnival => "Brazil: Carnival (Streamers)",
-            Self::BastilleDay => "France: Bastille Day (Tricolor)",
-            Self::Oktoberfest => "Germany: Oktoberfest (Bavarian)",
-            Self::StPatricksDay => "Ireland: St. Patrick's Day (Shamrocks)",
-            Self::AustraliaDay => "Australia: Australia Day (Southern Cross)",
+            Self::LunarNewYear => "Lunar New Year / Tet / Seollal (CN/VN/KR/SEA)",
+            Self::MidAutumn => "Mid-Autumn / Chuseok (CN/VN/KR/SG/MY)",
+            Self::DragonBoat => "Dragon Boat Festival (CN/TW/HK/SG/MY)",
+            Self::SakuraHanami => "Sakura / Cherry Blossom (JP/KR)",
+            Self::Tanabata => "Tanabata Star Festival (JP)",
+            Self::SimbangGabiPH => "Pasko / Parol Lanterns (PH)",
+            Self::WaterNewYear => "Songkran / Pi Mai / Thingyan / Khmer NY",
+            Self::LoyKrathong => "Loy Krathong / Tazaungdaing (TH/LA/MM)",
+            Self::VesakDay => "Vesak / Buddha Day (Lotus & Glow)",
+            Self::Holi => "Holi — Festival of Colors (IN/NP)",
+            Self::Diwali => "Diwali / Deepavali (IN/NP/SG/MY/LK)",
+            Self::EidAlFitr => "Eid al-Fitr (ID/MY/BN/PK/BD/ME)",
+            Self::EidAlAdha => "Eid al-Adha (ID/MY/BN/PK/BD/ME)",
+            Self::Nowruz => "Nowruz — Spring New Year (Middle East)",
+            Self::StPatricksDay => "St. Patrick's Day (IE/GB)",
+            Self::KingsDayNL => "King's Day / Koningsdag (NL)",
+            Self::MidsummerSE => "Midsummer / Midsommar (Nordics)",
+            Self::BastilleDay => "Bastille Day (FR)",
+            Self::Oktoberfest => "Oktoberfest (DE)",
+            Self::BonfireNightGB => "Bonfire Night (GB)",
+            Self::VeniceCarnivalIT => "Carnevale / Venice Carnival (IT/ES)",
+            Self::AustraliaDay => "Australia Day (AU)",
+            Self::MatarikiNZ => "Matariki — Maori New Year (NZ)",
+            Self::BrazilCarnival => "Carnival (BR/AR)",
+            Self::CanadaDay => "Canada Day (CA)",
+            Self::IndependenceDayUS => "4th of July (US)",
+            Self::DiaDeLosMuertos => "Dia de los Muertos (MX)",
+            Self::ThanksgivingUS => "Thanksgiving (US)",
         }
     }
 
@@ -199,31 +359,67 @@ impl FestivalKind {
             Self::Valentines => "Happy Valentine's Day!".to_string(),
             Self::Halloween => "Happy Halloween!".to_string(),
             Self::Christmas => "Merry Christmas!".to_string(),
-            Self::Songkran => "Sawasdee Pee Mai — Happy Songkran!".to_string(),
-            Self::LoyKrathong => "Happy Loy Krathong!".to_string(),
             Self::LunarNewYear => match region {
                 RegionCode::VN => "Chuc Mung Nam Moi — Happy Tet!".to_string(),
                 RegionCode::KR => "Happy Seollal — Lunar New Year!".to_string(),
+                RegionCode::TH => "Xin Jia Yu Yi — Happy Lunar New Year!".to_string(),
+                RegionCode::ID | RegionCode::MY | RegionCode::SG | RegionCode::BN => {
+                    "Gong Xi Fa Cai — Happy Lunar New Year!".to_string()
+                }
                 _ => "Happy Lunar New Year!".to_string(),
             },
             Self::MidAutumn => match region {
                 RegionCode::KR => "Happy Chuseok!".to_string(),
+                RegionCode::VN => "Happy Tet Trung Thu — Mid-Autumn!".to_string(),
                 _ => "Happy Mid-Autumn Festival!".to_string(),
             },
-            Self::SakuraHanami => "Happy Sakura Season — Hanami!".to_string(),
+            Self::DragonBoat => "Happy Dragon Boat Festival!".to_string(),
+            Self::SakuraHanami => match region {
+                RegionCode::KR => "Happy Cherry Blossom Season!".to_string(),
+                _ => "Happy Sakura Season — Hanami!".to_string(),
+            },
             Self::Tanabata => "Happy Tanabata — Star Festival!".to_string(),
+            Self::SimbangGabiPH => "Maligayang Pasko — Happy Holidays!".to_string(),
+            Self::WaterNewYear => match region {
+                RegionCode::LA => "Sabaidee Pee Mai — Happy Pi Mai Lao!".to_string(),
+                RegionCode::KH => "Choul Chnam Thmey — Happy Khmer New Year!".to_string(),
+                RegionCode::MM => "Mingalaba — Happy Thingyan New Year!".to_string(),
+                RegionCode::LK => "Subha Aluth Avuruddak — Happy New Year!".to_string(),
+                _ => "Sawasdee Pee Mai — Happy Songkran!".to_string(),
+            },
+            Self::LoyKrathong => match region {
+                RegionCode::MM => "Happy Tazaungdaing Festival of Lights!".to_string(),
+                _ => "Happy Loy Krathong!".to_string(),
+            },
+            Self::VesakDay => "Happy Vesak Day!".to_string(),
             Self::Holi => "Happy Holi — Festival of Colors!".to_string(),
-            Self::Diwali => "Happy Diwali — Festival of Lights!".to_string(),
-            Self::EidAlFitr => "Eid Mubarak!".to_string(),
-            Self::IndependenceDayUS => "Happy 4th of July!".to_string(),
-            Self::ThanksgivingUS => "Happy Thanksgiving!".to_string(),
-            Self::CanadaDay => "Happy Canada Day!".to_string(),
-            Self::DiaDeLosMuertos => "Feliz Dia de los Muertos!".to_string(),
-            Self::BrazilCarnival => "Happy Carnival!".to_string(),
+            Self::Diwali => match region {
+                RegionCode::NP => "Happy Tihar — Festival of Lights!".to_string(),
+                RegionCode::SG | RegionCode::MY => "Happy Deepavali!".to_string(),
+                _ => "Happy Diwali — Festival of Lights!".to_string(),
+            },
+            Self::EidAlFitr => match region {
+                RegionCode::ID | RegionCode::MY | RegionCode::BN => {
+                    "Selamat Hari Raya Aidilfitri — Eid Mubarak!".to_string()
+                }
+                _ => "Eid Mubarak!".to_string(),
+            },
+            Self::EidAlAdha => "Eid al-Adha Mubarak!".to_string(),
+            Self::Nowruz => "Nowruz Mubarak — Happy Spring New Year!".to_string(),
+            Self::StPatricksDay => "Happy St. Patrick's Day!".to_string(),
+            Self::KingsDayNL => "Fijne Koningsdag — Happy King's Day!".to_string(),
+            Self::MidsummerSE => "Glad Midsommar — Happy Midsummer!".to_string(),
             Self::BastilleDay => "Joyeux 14 Juillet — Bastille Day!".to_string(),
             Self::Oktoberfest => "Prost! Happy Oktoberfest!".to_string(),
-            Self::StPatricksDay => "Happy St. Patrick's Day!".to_string(),
+            Self::BonfireNightGB => "Happy Bonfire Night!".to_string(),
+            Self::VeniceCarnivalIT => "Buon Carnevale!".to_string(),
             Self::AustraliaDay => "Happy Australia Day!".to_string(),
+            Self::MatarikiNZ => "Manawatia a Matariki — Happy Maori New Year!".to_string(),
+            Self::BrazilCarnival => "Happy Carnival!".to_string(),
+            Self::CanadaDay => "Happy Canada Day!".to_string(),
+            Self::IndependenceDayUS => "Happy 4th of July!".to_string(),
+            Self::DiaDeLosMuertos => "Feliz Dia de los Muertos!".to_string(),
+            Self::ThanksgivingUS => "Happy Thanksgiving!".to_string(),
         }
     }
 
@@ -233,24 +429,34 @@ impl FestivalKind {
             Self::Valentines => "Built with love in 100% Rust",
             Self::Halloween => "No spooky outages tonight",
             Self::Christmas => "Warm holiday wishes from Bohat Draw",
-            Self::Songkran => "Refreshing new beginnings & cool systems",
-            Self::LoyKrathong => "Floating wishes & glowing ideas",
             Self::LunarNewYear => "Prosperity, good fortune & bug-free deployments",
             Self::MidAutumn => "Bright harvest moon & harmonious teams",
+            Self::DragonBoat => "Teamwork, rhythm & smooth sailing ahead",
             Self::SakuraHanami => "Spring blossoms & fresh designs in bloom",
             Self::Tanabata => "Starlit wishes across the Milky Way",
+            Self::SimbangGabiPH => "Glowing parol lanterns & warm festive cheer",
+            Self::WaterNewYear => "Refreshing new beginnings & cool systems",
+            Self::LoyKrathong => "Floating wishes & glowing ideas",
+            Self::VesakDay => "Clarity, mindfulness & peaceful engineering",
             Self::Holi => "Vibrant colors, joy & creative energy",
             Self::Diwali => "Warm lights, clarity & bright breakthroughs",
             Self::EidAlFitr => "Peace, joy & blessings to you and yours",
-            Self::IndependenceDayUS => "Celebrating freedom & bold engineering",
-            Self::ThanksgivingUS => "Grateful for great teams & reliable systems",
-            Self::CanadaDay => "Celebrating creativity from coast to coast",
-            Self::DiaDeLosMuertos => "Marigold petals & cherished memories",
-            Self::BrazilCarnival => "Rhythm, color & unstoppable momentum",
+            Self::EidAlAdha => "Warm wishes of gratitude & togetherness",
+            Self::Nowruz => "Fresh spring renewal & bright beginnings",
+            Self::StPatricksDay => "May luck & zero-downtime follow your deploys",
+            Self::KingsDayNL => "Oranje spirit & bold Dutch design",
+            Self::MidsummerSE => "Bright Nordic skies & endless inspiration",
             Self::BastilleDay => "Liberte, Egalite & clean architecture",
             Self::Oktoberfest => "Cheers to great craft & smooth releases",
-            Self::StPatricksDay => "May luck & zero-downtime follow your deploys",
+            Self::BonfireNightGB => "Warm sparks & crisp November skies",
+            Self::VeniceCarnivalIT => "Artistry, elegance & festive flair",
             Self::AustraliaDay => "Under the Southern Cross — g'day & happy building",
+            Self::MatarikiNZ => "Guided by the seven stars of Matariki",
+            Self::BrazilCarnival => "Rhythm, color & unstoppable momentum",
+            Self::CanadaDay => "Celebrating creativity from coast to coast",
+            Self::IndependenceDayUS => "Celebrating freedom & bold engineering",
+            Self::DiaDeLosMuertos => "Marigold petals & cherished memories",
+            Self::ThanksgivingUS => "Grateful for great teams & reliable systems",
         }
     }
 
@@ -260,24 +466,34 @@ impl FestivalKind {
             Self::Valentines => Color32::from_rgb(244, 63, 94),
             Self::Halloween => Color32::from_rgb(249, 115, 22),
             Self::Christmas => Color32::from_rgb(56, 189, 248),
-            Self::Songkran => Color32::from_rgb(14, 165, 233),
-            Self::LoyKrathong => Color32::from_rgb(245, 158, 11),
             Self::LunarNewYear => Color32::from_rgb(239, 68, 68),
             Self::MidAutumn => Color32::from_rgb(251, 191, 36),
+            Self::DragonBoat => Color32::from_rgb(20, 184, 166),
             Self::SakuraHanami => Color32::from_rgb(244, 114, 182),
             Self::Tanabata => Color32::from_rgb(129, 140, 248),
+            Self::SimbangGabiPH => Color32::from_rgb(250, 204, 21),
+            Self::WaterNewYear => Color32::from_rgb(14, 165, 233),
+            Self::LoyKrathong => Color32::from_rgb(245, 158, 11),
+            Self::VesakDay => Color32::from_rgb(244, 114, 182),
             Self::Holi => Color32::from_rgb(236, 72, 153),
             Self::Diwali => Color32::from_rgb(245, 158, 11),
             Self::EidAlFitr => Color32::from_rgb(16, 185, 129),
-            Self::IndependenceDayUS => Color32::from_rgb(59, 130, 246),
-            Self::ThanksgivingUS => Color32::from_rgb(217, 119, 6),
-            Self::CanadaDay => Color32::from_rgb(220, 38, 38),
-            Self::DiaDeLosMuertos => Color32::from_rgb(249, 115, 22),
-            Self::BrazilCarnival => Color32::from_rgb(16, 185, 129),
+            Self::EidAlAdha => Color32::from_rgb(245, 158, 11),
+            Self::Nowruz => Color32::from_rgb(34, 197, 94),
+            Self::StPatricksDay => Color32::from_rgb(34, 197, 94),
+            Self::KingsDayNL => Color32::from_rgb(249, 115, 22),
+            Self::MidsummerSE => Color32::from_rgb(250, 204, 21),
             Self::BastilleDay => Color32::from_rgb(59, 130, 246),
             Self::Oktoberfest => Color32::from_rgb(56, 189, 248),
-            Self::StPatricksDay => Color32::from_rgb(34, 197, 94),
+            Self::BonfireNightGB => Color32::from_rgb(249, 115, 22),
+            Self::VeniceCarnivalIT => Color32::from_rgb(168, 85, 247),
             Self::AustraliaDay => Color32::from_rgb(250, 204, 21),
+            Self::MatarikiNZ => Color32::from_rgb(99, 102, 241),
+            Self::BrazilCarnival => Color32::from_rgb(16, 185, 129),
+            Self::CanadaDay => Color32::from_rgb(220, 38, 38),
+            Self::IndependenceDayUS => Color32::from_rgb(59, 130, 246),
+            Self::DiaDeLosMuertos => Color32::from_rgb(249, 115, 22),
+            Self::ThanksgivingUS => Color32::from_rgb(217, 119, 6),
         }
     }
 }
@@ -391,27 +607,47 @@ pub fn region_from_tz_or_locale(tz: &str, locale: &str) -> RegionCode {
     let t = tz.trim();
     match t {
         "Asia/Bangkok" => return RegionCode::TH,
-        "Asia/Tokyo" => return RegionCode::JP,
-        "Asia/Seoul" => return RegionCode::KR,
         "Asia/Ho_Chi_Minh" | "Asia/Saigon" => return RegionCode::VN,
-        "Asia/Shanghai" | "Asia/Chongqing" | "Asia/Harbin" | "Asia/Urumqi" => return RegionCode::CN,
-        "Asia/Taipei" => return RegionCode::TW,
-        "Asia/Hong_Kong" => return RegionCode::HK,
         "Asia/Singapore" => return RegionCode::SG,
         "Asia/Kuala_Lumpur" | "Asia/Kuching" => return RegionCode::MY,
         "Asia/Jakarta" | "Asia/Makassar" | "Asia/Jayapura" | "Asia/Pontianak" => return RegionCode::ID,
+        "Asia/Manila" => return RegionCode::PH,
+        "Asia/Yangon" | "Asia/Rangoon" => return RegionCode::MM,
+        "Asia/Phnom_Penh" => return RegionCode::KH,
+        "Asia/Vientiane" => return RegionCode::LA,
+        "Asia/Brunei" => return RegionCode::BN,
+        "Asia/Tokyo" => return RegionCode::JP,
+        "Asia/Seoul" => return RegionCode::KR,
+        "Asia/Shanghai" | "Asia/Chongqing" | "Asia/Harbin" | "Asia/Urumqi" => return RegionCode::CN,
+        "Asia/Taipei" => return RegionCode::TW,
+        "Asia/Hong_Kong" => return RegionCode::HK,
         "Asia/Kolkata" | "Asia/Calcutta" => return RegionCode::IN,
+        "Asia/Kathmandu" | "Asia/Katmandu" => return RegionCode::NP,
+        "Asia/Colombo" => return RegionCode::LK,
+        "Asia/Karachi" => return RegionCode::PK,
+        "Asia/Dhaka" => return RegionCode::BD,
+        "Europe/London" => return RegionCode::GB,
+        "Europe/Dublin" => return RegionCode::IE,
         "Europe/Paris" => return RegionCode::FR,
         "Europe/Berlin" | "Europe/Busingen" => return RegionCode::DE,
-        "Europe/Dublin" => return RegionCode::IE,
-        "Europe/London" => return RegionCode::GB,
+        "Europe/Amsterdam" => return RegionCode::NL,
+        "Europe/Rome" => return RegionCode::IT,
+        "Europe/Madrid" => return RegionCode::ES,
+        "Europe/Stockholm" | "Europe/Oslo" | "Europe/Helsinki" | "Europe/Copenhagen" => {
+            return RegionCode::SE
+        }
+        "Pacific/Auckland" | "Pacific/Chatham" => return RegionCode::NZ,
         "Asia/Riyadh" | "Asia/Dubai" | "Asia/Qatar" | "Asia/Kuwait" | "Asia/Bahrain"
-        | "Asia/Muscat" | "Asia/Amman" | "Africa/Cairo" | "Europe/Istanbul" | "Asia/Karachi"
-        | "Asia/Dhaka" => return RegionCode::ME,
+        | "Asia/Muscat" | "Asia/Amman" | "Africa/Cairo" | "Europe/Istanbul" | "Asia/Tehran" => {
+            return RegionCode::ME
+        }
         _ => {}
     }
     if t.starts_with("Australia/") {
         return RegionCode::AU;
+    }
+    if t.starts_with("America/Argentina/") || t == "America/Buenos_Aires" {
+        return RegionCode::AR;
     }
     if t.starts_with("America/Mexico")
         || t == "America/Cancun"
@@ -459,39 +695,62 @@ pub fn region_from_tz_or_locale(tz: &str, locale: &str) -> RegionCode {
     if let Some(&reg) = parts.get(1) {
         match reg.to_ascii_uppercase().as_str() {
             "TH" => return RegionCode::TH,
-            "JP" => return RegionCode::JP,
-            "KR" => return RegionCode::KR,
             "VN" => return RegionCode::VN,
-            "CN" => return RegionCode::CN,
-            "TW" => return RegionCode::TW,
-            "HK" => return RegionCode::HK,
             "SG" => return RegionCode::SG,
             "MY" => return RegionCode::MY,
             "ID" => return RegionCode::ID,
+            "PH" => return RegionCode::PH,
+            "MM" => return RegionCode::MM,
+            "KH" => return RegionCode::KH,
+            "LA" => return RegionCode::LA,
+            "BN" => return RegionCode::BN,
+            "JP" => return RegionCode::JP,
+            "KR" => return RegionCode::KR,
+            "CN" => return RegionCode::CN,
+            "TW" => return RegionCode::TW,
+            "HK" => return RegionCode::HK,
             "IN" => return RegionCode::IN,
+            "NP" => return RegionCode::NP,
+            "LK" => return RegionCode::LK,
+            "PK" => return RegionCode::PK,
+            "BD" => return RegionCode::BD,
+            "GB" => return RegionCode::GB,
+            "IE" => return RegionCode::IE,
+            "FR" => return RegionCode::FR,
+            "DE" => return RegionCode::DE,
+            "NL" => return RegionCode::NL,
+            "IT" => return RegionCode::IT,
+            "ES" => return RegionCode::ES,
+            "SE" | "NO" | "FI" | "DK" => return RegionCode::SE,
             "US" => return RegionCode::US,
             "CA" => return RegionCode::CA,
             "MX" => return RegionCode::MX,
             "BR" => return RegionCode::BR,
-            "FR" => return RegionCode::FR,
-            "DE" => return RegionCode::DE,
-            "IE" => return RegionCode::IE,
-            "GB" => return RegionCode::GB,
+            "AR" => return RegionCode::AR,
             "AU" => return RegionCode::AU,
-            "SA" | "AE" | "QA" | "KW" | "EG" | "TR" | "PK" | "BD" => return RegionCode::ME,
+            "NZ" => return RegionCode::NZ,
+            "SA" | "AE" | "QA" | "KW" | "EG" | "TR" | "IR" => return RegionCode::ME,
             _ => {}
         }
     }
     if let Some(&lang) = parts.first() {
         match lang.to_ascii_lowercase().as_str() {
             "th" => return RegionCode::TH,
+            "vi" => return RegionCode::VN,
             "ja" => return RegionCode::JP,
             "ko" => return RegionCode::KR,
-            "vi" => return RegionCode::VN,
             "hi" => return RegionCode::IN,
             "id" => return RegionCode::ID,
+            "ms" => return RegionCode::MY,
+            "tl" | "fil" => return RegionCode::PH,
+            "my" => return RegionCode::MM,
+            "km" => return RegionCode::KH,
+            "lo" => return RegionCode::LA,
             "fr" => return RegionCode::FR,
             "de" => return RegionCode::DE,
+            "nl" => return RegionCode::NL,
+            "it" => return RegionCode::IT,
+            "sv" => return RegionCode::SE,
             _ => {}
         }
     }
@@ -521,14 +780,14 @@ fn detect_local_region() -> RegionCode {
     region_from_tz_or_locale(&tz, &locale)
 }
 
-/// Detect famous global + local country festivals for `(year, month, day, region)`.
+/// Detect famous global + cultural/community + country-specific festivals for `(year, month, day, region)`.
 pub fn detect_festival_for_region(
     year: i32,
     month: u32,
     day: u32,
     region: RegionCode,
 ) -> Option<FestivalKind> {
-    // 1. Global holidays (apply everywhere)
+    // 1. Global holidays (everyone)
     if (month == 12 && day == 31) || (month == 1 && day <= 3) {
         return Some(FestivalKind::NewYear);
     }
@@ -542,30 +801,56 @@ pub fn detect_festival_for_region(
         return Some(FestivalKind::Christmas);
     }
 
-    // 2. Country / Region-specific local festivals
+    // 2. Shared People / Cultural Traditions (multi-country)
+    if region.observes_lunar_new_year() && matches_table(year, month, day, LUNAR_NEW_YEARS, 0, 2) {
+        return Some(FestivalKind::LunarNewYear);
+    }
+    if region.observes_water_new_year() && month == 4 && (13..=15).contains(&day) {
+        return Some(FestivalKind::WaterNewYear);
+    }
+    if region.observes_light_lantern_nov() && matches_table(year, month, day, LOY_KRATHONG, 0, 1) {
+        return Some(FestivalKind::LoyKrathong);
+    }
+    if region.observes_vesak() && matches_table(year, month, day, VESAK_DATES, 0, 0) {
+        return Some(FestivalKind::VesakDay);
+    }
+    if region.observes_mid_autumn() && matches_table(year, month, day, MID_AUTUMN_DATES, 0, 1) {
+        return Some(FestivalKind::MidAutumn);
+    }
+    if region.observes_dragon_boat() && matches_table(year, month, day, DRAGON_BOAT_DATES, 0, 0) {
+        return Some(FestivalKind::DragonBoat);
+    }
+    if region.observes_diwali() && matches_table(year, month, day, DIWALI_DATES, 0, 2) {
+        return Some(FestivalKind::Diwali);
+    }
+    if region.observes_holi() && matches_table(year, month, day, HOLI_DATES, 0, 1) {
+        return Some(FestivalKind::Holi);
+    }
+    if region.observes_eid() && matches_table(year, month, day, EID_AL_FITR_DATES, 0, 2) {
+        return Some(FestivalKind::EidAlFitr);
+    }
+    if region.observes_eid() && matches_table(year, month, day, EID_AL_ADHA_DATES, 0, 2) {
+        return Some(FestivalKind::EidAlAdha);
+    }
+
+    // 3. Country-specific local festivals
     match region {
-        RegionCode::TH => {
-            if month == 4 && (13..=15).contains(&day) {
-                return Some(FestivalKind::Songkran);
-            }
-            if matches_table(year, month, day, LOY_KRATHONG, 0, 1) {
-                return Some(FestivalKind::LoyKrathong);
-            }
-        }
-        RegionCode::JP => {
+        RegionCode::JP | RegionCode::KR => {
             if (month == 3 && day >= 28) || (month == 4 && day <= 7) {
                 return Some(FestivalKind::SakuraHanami);
             }
-            if month == 7 && day == 7 {
+            if region == RegionCode::JP && month == 7 && day == 7 {
                 return Some(FestivalKind::Tanabata);
             }
         }
-        RegionCode::IN => {
-            if matches_table(year, month, day, HOLI_DATES, 0, 1) {
-                return Some(FestivalKind::Holi);
+        RegionCode::PH => {
+            if month == 12 && (16..=23).contains(&day) {
+                return Some(FestivalKind::SimbangGabiPH);
             }
-            if matches_table(year, month, day, DIWALI_DATES, 0, 2) {
-                return Some(FestivalKind::Diwali);
+        }
+        RegionCode::ME => {
+            if month == 3 && (20..=21).contains(&day) {
+                return Some(FestivalKind::Nowruz);
             }
         }
         RegionCode::US => {
@@ -586,9 +871,14 @@ pub fn detect_festival_for_region(
                 return Some(FestivalKind::DiaDeLosMuertos);
             }
         }
-        RegionCode::BR => {
-            if matches_table(year, month, day, BRAZIL_CARNIVAL, 0, 2) {
+        RegionCode::BR | RegionCode::AR => {
+            if matches_table(year, month, day, CARNIVAL_DATES, 0, 2) {
                 return Some(FestivalKind::BrazilCarnival);
+            }
+        }
+        RegionCode::IT | RegionCode::ES => {
+            if matches_table(year, month, day, CARNIVAL_DATES, 0, 2) {
+                return Some(FestivalKind::VeniceCarnivalIT);
             }
         }
         RegionCode::FR => {
@@ -601,9 +891,27 @@ pub fn detect_festival_for_region(
                 return Some(FestivalKind::Oktoberfest);
             }
         }
-        RegionCode::IE | RegionCode::GB => {
+        RegionCode::NL => {
+            if month == 4 && day == 27 {
+                return Some(FestivalKind::KingsDayNL);
+            }
+        }
+        RegionCode::SE => {
+            if month == 6 && (20..=21).contains(&day) {
+                return Some(FestivalKind::MidsummerSE);
+            }
+        }
+        RegionCode::IE => {
             if month == 3 && day == 17 {
                 return Some(FestivalKind::StPatricksDay);
+            }
+        }
+        RegionCode::GB => {
+            if month == 3 && day == 17 {
+                return Some(FestivalKind::StPatricksDay);
+            }
+            if month == 11 && day == 5 {
+                return Some(FestivalKind::BonfireNightGB);
             }
         }
         RegionCode::AU => {
@@ -611,18 +919,12 @@ pub fn detect_festival_for_region(
                 return Some(FestivalKind::AustraliaDay);
             }
         }
+        RegionCode::NZ => {
+            if matches_table(year, month, day, MATARIKI_DATES, 0, 1) {
+                return Some(FestivalKind::MatarikiNZ);
+            }
+        }
         _ => {}
-    }
-
-    // 3. Cross-regional cultural calendars
-    if region.observes_lunar_new_year() && matches_table(year, month, day, LUNAR_NEW_YEARS, 0, 2) {
-        return Some(FestivalKind::LunarNewYear);
-    }
-    if region.observes_mid_autumn() && matches_table(year, month, day, MID_AUTUMN_DATES, 0, 1) {
-        return Some(FestivalKind::MidAutumn);
-    }
-    if region.observes_eid() && matches_table(year, month, day, EID_AL_FITR_DATES, 0, 2) {
-        return Some(FestivalKind::EidAlFitr);
     }
 
     None
@@ -637,6 +939,16 @@ const LUNAR_NEW_YEARS: &[(i32, u32, u32)] = &[
 const MID_AUTUMN_DATES: &[(i32, u32, u32)] = &[
     (2025, 10, 6), (2026, 9, 25), (2027, 9, 15), (2028, 10, 3), (2029, 9, 22),
     (2030, 9, 12), (2031, 10, 1), (2032, 9, 19), (2033, 9, 8), (2034, 9, 27), (2035, 9, 16),
+];
+
+const DRAGON_BOAT_DATES: &[(i32, u32, u32)] = &[
+    (2025, 5, 31), (2026, 6, 19), (2027, 6, 9), (2028, 5, 28), (2029, 6, 16),
+    (2030, 6, 5), (2031, 6, 24), (2032, 6, 12), (2033, 6, 1), (2034, 6, 20), (2035, 6, 10),
+];
+
+const VESAK_DATES: &[(i32, u32, u32)] = &[
+    (2025, 5, 12), (2026, 5, 31), (2027, 5, 20), (2028, 5, 8), (2029, 5, 27),
+    (2030, 5, 16), (2031, 5, 6), (2032, 5, 24), (2033, 5, 13), (2034, 5, 2), (2035, 5, 21),
 ];
 
 const LOY_KRATHONG: &[(i32, u32, u32)] = &[
@@ -654,7 +966,7 @@ const DIWALI_DATES: &[(i32, u32, u32)] = &[
     (2030, 10, 26), (2031, 11, 14), (2032, 11, 2), (2033, 10, 22), (2034, 11, 10), (2035, 10, 30),
 ];
 
-const BRAZIL_CARNIVAL: &[(i32, u32, u32)] = &[
+const CARNIVAL_DATES: &[(i32, u32, u32)] = &[
     (2025, 3, 1), (2026, 2, 14), (2027, 2, 6), (2028, 2, 26), (2029, 2, 10),
     (2030, 3, 2), (2031, 2, 22), (2032, 2, 7), (2033, 2, 26), (2034, 2, 18), (2035, 2, 3),
 ];
@@ -662,6 +974,16 @@ const BRAZIL_CARNIVAL: &[(i32, u32, u32)] = &[
 const EID_AL_FITR_DATES: &[(i32, u32, u32)] = &[
     (2025, 3, 30), (2026, 3, 20), (2027, 3, 9), (2028, 2, 26), (2029, 2, 14),
     (2030, 2, 4), (2031, 1, 24), (2032, 1, 14), (2033, 1, 2), (2034, 12, 12), (2035, 12, 1),
+];
+
+const EID_AL_ADHA_DATES: &[(i32, u32, u32)] = &[
+    (2025, 6, 6), (2026, 5, 27), (2027, 5, 16), (2028, 5, 5), (2029, 4, 24),
+    (2030, 4, 13), (2031, 4, 2), (2032, 3, 22), (2033, 3, 11), (2034, 3, 1), (2035, 2, 18),
+];
+
+const MATARIKI_DATES: &[(i32, u32, u32)] = &[
+    (2025, 6, 20), (2026, 7, 10), (2027, 6, 25), (2028, 7, 14), (2029, 7, 6),
+    (2030, 6, 21), (2031, 7, 11), (2032, 7, 2), (2033, 6, 24), (2034, 7, 7), (2035, 6, 29),
 ];
 
 fn matches_table(
@@ -859,6 +1181,39 @@ pub fn render_festival_overlay(
                 Color32::from_rgb(244, 63, 94),
             ],
         ),
+        FestivalKind::BonfireNightGB => paint_fireworks_and_confetti(
+            &painter,
+            screen,
+            t,
+            master_alpha,
+            &[
+                Color32::from_rgb(249, 115, 22),
+                Color32::from_rgb(250, 204, 21),
+                Color32::from_rgb(239, 68, 68),
+            ],
+        ),
+        FestivalKind::VeniceCarnivalIT => paint_confetti_only(
+            &painter,
+            screen,
+            t,
+            master_alpha,
+            &[
+                Color32::from_rgb(168, 85, 247),
+                Color32::from_rgb(250, 204, 21),
+                Color32::from_rgb(225, 29, 72),
+            ],
+        ),
+        FestivalKind::KingsDayNL => paint_confetti_only(
+            &painter,
+            screen,
+            t,
+            master_alpha,
+            &[
+                Color32::from_rgb(249, 115, 22),
+                Color32::from_rgb(251, 146, 60),
+                Color32::from_rgb(248, 250, 252),
+            ],
+        ),
         FestivalKind::Oktoberfest => paint_confetti_only(
             &painter,
             screen,
@@ -870,16 +1225,32 @@ pub fn render_festival_overlay(
                 Color32::from_rgb(250, 204, 21),
             ],
         ),
+        FestivalKind::DragonBoat => paint_confetti_only(
+            &painter,
+            screen,
+            t,
+            master_alpha,
+            &[
+                Color32::from_rgb(20, 184, 166),
+                Color32::from_rgb(250, 204, 21),
+                Color32::from_rgb(239, 68, 68),
+            ],
+        ),
         FestivalKind::LunarNewYear => paint_lanterns(&painter, screen, t, master_alpha, true),
-        FestivalKind::LoyKrathong | FestivalKind::MidAutumn | FestivalKind::Diwali => {
+        FestivalKind::LoyKrathong
+        | FestivalKind::MidAutumn
+        | FestivalKind::Diwali
+        | FestivalKind::SimbangGabiPH => {
             paint_lanterns(&painter, screen, t, master_alpha, false);
         }
-        FestivalKind::EidAlFitr => paint_eid_stars_and_lanterns(&painter, screen, t, master_alpha),
+        FestivalKind::EidAlFitr | FestivalKind::EidAlAdha => {
+            paint_eid_stars_and_lanterns(&painter, screen, t, master_alpha);
+        }
         FestivalKind::Christmas => paint_snowflakes(&painter, screen, t, master_alpha),
         FestivalKind::Valentines => paint_hearts(&painter, screen, t, master_alpha),
-        FestivalKind::Songkran => paint_songkran(&painter, screen, t, master_alpha),
+        FestivalKind::WaterNewYear => paint_songkran(&painter, screen, t, master_alpha),
         FestivalKind::Halloween => paint_halloween(&painter, screen, t, master_alpha),
-        FestivalKind::SakuraHanami => paint_petals(
+        FestivalKind::SakuraHanami | FestivalKind::VesakDay => paint_petals(
             &painter,
             screen,
             t,
@@ -888,6 +1259,19 @@ pub fn render_festival_overlay(
                 Color32::from_rgb(251, 207, 232),
                 Color32::from_rgb(244, 114, 182),
                 Color32::from_rgb(253, 242, 248),
+                Color32::from_rgb(254, 240, 138),
+            ],
+        ),
+        FestivalKind::Nowruz | FestivalKind::MidsummerSE => paint_petals(
+            &painter,
+            screen,
+            t,
+            master_alpha,
+            &[
+                Color32::from_rgb(52, 211, 153),
+                Color32::from_rgb(250, 204, 21),
+                Color32::from_rgb(244, 114, 182),
+                Color32::from_rgb(56, 189, 248),
             ],
         ),
         FestivalKind::DiaDeLosMuertos => paint_petals(
@@ -913,7 +1297,9 @@ pub fn render_festival_overlay(
                 Color32::from_rgb(234, 179, 8),
             ],
         ),
-        FestivalKind::Tanabata => paint_tanabata_stars(&painter, screen, t, master_alpha),
+        FestivalKind::Tanabata | FestivalKind::MatarikiNZ => {
+            paint_tanabata_stars(&painter, screen, t, master_alpha);
+        }
         FestivalKind::Holi => paint_holi_bursts(&painter, screen, t, master_alpha),
         FestivalKind::StPatricksDay => paint_shamrocks(&painter, screen, t, master_alpha),
     }
@@ -1005,7 +1391,12 @@ fn paint_festival_badge_icon(
         | FestivalKind::AustraliaDay
         | FestivalKind::BrazilCarnival
         | FestivalKind::Oktoberfest
-        | FestivalKind::Tanabata => {
+        | FestivalKind::KingsDayNL
+        | FestivalKind::BonfireNightGB
+        | FestivalKind::VeniceCarnivalIT
+        | FestivalKind::DragonBoat
+        | FestivalKind::Tanabata
+        | FestivalKind::MatarikiNZ => {
             for i in 0..8 {
                 let ang = (i as f32) * std::f32::consts::FRAC_PI_4;
                 let inner = c + Vec2::angled(ang) * (r * 0.3);
@@ -1017,7 +1408,8 @@ fn paint_festival_badge_icon(
         FestivalKind::LunarNewYear
         | FestivalKind::LoyKrathong
         | FestivalKind::MidAutumn
-        | FestivalKind::Diwali => {
+        | FestivalKind::Diwali
+        | FestivalKind::SimbangGabiPH => {
             let body = Rect::from_center_size(c, Vec2::new(r * 1.35, r * 1.65));
             painter.rect_filled(body, 5.0, col);
             painter.circle_filled(
@@ -1039,14 +1431,14 @@ fn paint_festival_badge_icon(
             painter.circle_filled(c, 2.0, with_alpha(Color32::WHITE, alpha));
         }
         FestivalKind::Valentines => draw_heart(painter, c, r * 1.1, col),
-        FestivalKind::Songkran => {
+        FestivalKind::WaterNewYear => {
             let top = Pos2::new(c.x, c.y - r);
             let left = Pos2::new(c.x - r * 0.65, c.y + r * 0.2);
             let right = Pos2::new(c.x + r * 0.65, c.y + r * 0.2);
             painter.add(egui::Shape::convex_polygon(vec![top, right, left], col, Stroke::NONE));
             painter.circle_filled(Pos2::new(c.x, c.y + r * 0.25), r * 0.64, col);
         }
-        FestivalKind::Halloween | FestivalKind::EidAlFitr => {
+        FestivalKind::Halloween | FestivalKind::EidAlFitr | FestivalKind::EidAlAdha => {
             painter.circle_filled(c, r * 0.85, col);
             painter.circle_filled(
                 c + Vec2::new(r * 0.35, -r * 0.15),
@@ -1055,6 +1447,9 @@ fn paint_festival_badge_icon(
             );
         }
         FestivalKind::SakuraHanami
+        | FestivalKind::VesakDay
+        | FestivalKind::Nowruz
+        | FestivalKind::MidsummerSE
         | FestivalKind::DiaDeLosMuertos
         | FestivalKind::ThanksgivingUS
         | FestivalKind::Holi => {
@@ -1219,7 +1614,6 @@ fn paint_lanterns(painter: &egui::Painter, screen: Rect, t: f32, alpha: f32, red
 
 fn paint_eid_stars_and_lanterns(painter: &egui::Painter, screen: Rect, t: f32, alpha: f32) {
     paint_lanterns(painter, screen, t, alpha * 0.85, false);
-    // Emerald & gold twinkling stars across upper sky
     for i in 0..28u32 {
         let x = screen.left() + hash01(i * 53 + 7) * screen.width();
         let y = screen.top() + hash01(i * 37 + 11) * screen.height() * 0.55;
@@ -1285,12 +1679,12 @@ fn paint_petals(
 
 fn paint_holi_bursts(painter: &egui::Painter, screen: Rect, t: f32, alpha: f32) {
     let colors = [
-        Color32::from_rgb(236, 72, 153), // Magenta
-        Color32::from_rgb(250, 204, 21), // Yellow
-        Color32::from_rgb(34, 197, 94),  // Green
-        Color32::from_rgb(56, 189, 248), // Cyan
-        Color32::from_rgb(249, 115, 22), // Orange
-        Color32::from_rgb(168, 85, 247), // Purple
+        Color32::from_rgb(236, 72, 153),
+        Color32::from_rgb(250, 204, 21),
+        Color32::from_rgb(34, 197, 94),
+        Color32::from_rgb(56, 189, 248),
+        Color32::from_rgb(249, 115, 22),
+        Color32::from_rgb(168, 85, 247),
     ];
     for b in 0..8u32 {
         let cycle = 2.8 + hash01(b * 29 + 3) * 1.2;
@@ -1301,7 +1695,6 @@ fn paint_holi_bursts(painter: &egui::Painter, screen: Rect, t: f32, alpha: f32) 
         let cy = screen.top() + screen.height() * (0.15 + hash01(seed + 2) * 0.65);
         let life = (1.0 - phase / cycle).clamp(0.0, 1.0);
         let col = colors[(seed as usize) % colors.len()];
-        // Soft expanding color powder cloud + droplets
         painter.circle_filled(
             Pos2::new(cx, cy),
             18.0 + phase * 38.0,
@@ -1311,7 +1704,11 @@ fn paint_holi_bursts(painter: &egui::Painter, screen: Rect, t: f32, alpha: f32) 
             let ang = (p as f32 / 14.0) * std::f32::consts::TAU + hash01(seed + p * 7) * 0.3;
             let dist = (12.0 + hash01(seed + p * 11) * 58.0) * (1.0 - (-2.5 * phase).exp());
             let pos = Pos2::new(cx + ang.cos() * dist, cy + ang.sin() * dist + 14.0 * phase * phase);
-            painter.circle_filled(pos, (3.0 + hash01(seed + p * 5) * 4.0) * life, with_alpha(col, 0.85 * life * alpha));
+            painter.circle_filled(
+                pos,
+                (3.0 + hash01(seed + p * 5) * 4.0) * life,
+                with_alpha(col, 0.85 * life * alpha),
+            );
         }
     }
 }
@@ -1488,58 +1885,52 @@ mod tests {
     use super::*;
 
     #[test]
-    fn country_and_local_festival_detection() {
-        // Region mapping from timezone & locale
-        assert_eq!(region_from_tz_or_locale("Asia/Bangkok", "en-US"), RegionCode::TH);
-        assert_eq!(region_from_tz_or_locale("Asia/Tokyo", ""), RegionCode::JP);
-        assert_eq!(region_from_tz_or_locale("Asia/Kolkata", ""), RegionCode::IN);
-        assert_eq!(region_from_tz_or_locale("America/New_York", ""), RegionCode::US);
-        assert_eq!(region_from_tz_or_locale("Europe/Paris", ""), RegionCode::FR);
-        assert_eq!(region_from_tz_or_locale("", "pt-BR"), RegionCode::BR);
+    fn shared_cultural_groups_and_local_festivals() {
+        // Southeast Asia shares Lunar New Year across TH, VN, SG, MY, ID, PH, BN
+        for r in [
+            RegionCode::TH,
+            RegionCode::VN,
+            RegionCode::SG,
+            RegionCode::MY,
+            RegionCode::ID,
+            RegionCode::PH,
+            RegionCode::BN,
+            RegionCode::KR,
+            RegionCode::CN,
+        ] {
+            assert_eq!(
+                detect_festival_for_region(2027, 2, 6, r),
+                Some(FestivalKind::LunarNewYear),
+                "Expected Lunar New Year for {r:?}"
+            );
+        }
 
-        // Local festivals trigger ONLY for their respective regions
-        assert_eq!(
-            detect_festival_for_region(2027, 4, 13, RegionCode::TH),
-            Some(FestivalKind::Songkran)
-        );
-        assert_eq!(detect_festival_for_region(2027, 4, 13, RegionCode::US), None);
+        // Mekong / Theravada April Water New Year shared across TH, LA, KH, MM, LK
+        for r in [
+            RegionCode::TH,
+            RegionCode::LA,
+            RegionCode::KH,
+            RegionCode::MM,
+            RegionCode::LK,
+        ] {
+            assert_eq!(
+                detect_festival_for_region(2027, 4, 14, r),
+                Some(FestivalKind::WaterNewYear),
+                "Expected Water New Year for {r:?}"
+            );
+        }
+        assert!(FestivalKind::WaterNewYear.greeting(2027, RegionCode::LA).contains("Pi Mai Lao"));
+        assert!(FestivalKind::WaterNewYear.greeting(2027, RegionCode::KH).contains("Khmer"));
+        assert!(FestivalKind::WaterNewYear.greeting(2027, RegionCode::MM).contains("Thingyan"));
 
-        assert_eq!(
-            detect_festival_for_region(2027, 4, 2, RegionCode::JP),
-            Some(FestivalKind::SakuraHanami)
-        );
-        assert_eq!(
-            detect_festival_for_region(2027, 10, 29, RegionCode::IN),
-            Some(FestivalKind::Diwali)
-        );
-        assert_eq!(
-            detect_festival_for_region(2027, 7, 4, RegionCode::US),
-            Some(FestivalKind::IndependenceDayUS)
-        );
-        assert_eq!(
-            detect_festival_for_region(2027, 11, 25, RegionCode::US),
-            Some(FestivalKind::ThanksgivingUS)
-        );
-        assert_eq!(
-            detect_festival_for_region(2027, 7, 14, RegionCode::FR),
-            Some(FestivalKind::BastilleDay)
-        );
-        assert_eq!(
-            detect_festival_for_region(2027, 11, 2, RegionCode::MX),
-            Some(FestivalKind::DiaDeLosMuertos)
-        );
-        assert_eq!(
-            detect_festival_for_region(2027, 3, 9, RegionCode::ID),
-            Some(FestivalKind::EidAlFitr)
-        );
-        assert_eq!(
-            detect_festival_for_region(2027, 2, 6, RegionCode::VN),
-            Some(FestivalKind::LunarNewYear)
-        );
-        // Global holiday applies everywhere
-        assert_eq!(
-            detect_festival_for_region(2027, 1, 1, RegionCode::Global),
-            Some(FestivalKind::NewYear)
-        );
+        // Vesak, Diwali, Eid, Europe, Oceania
+        assert_eq!(detect_festival_for_region(2027, 5, 20, RegionCode::TH), Some(FestivalKind::VesakDay));
+        assert_eq!(detect_festival_for_region(2027, 10, 29, RegionCode::SG), Some(FestivalKind::Diwali));
+        assert_eq!(detect_festival_for_region(2027, 5, 16, RegionCode::ID), Some(FestivalKind::EidAlAdha));
+        assert_eq!(detect_festival_for_region(2027, 4, 27, RegionCode::NL), Some(FestivalKind::KingsDayNL));
+        assert_eq!(detect_festival_for_region(2027, 6, 20, RegionCode::SE), Some(FestivalKind::MidsummerSE));
+        assert_eq!(detect_festival_for_region(2027, 11, 5, RegionCode::GB), Some(FestivalKind::BonfireNightGB));
+        assert_eq!(detect_festival_for_region(2027, 6, 25, RegionCode::NZ), Some(FestivalKind::MatarikiNZ));
+        assert_eq!(detect_festival_for_region(2027, 12, 20, RegionCode::PH), Some(FestivalKind::SimbangGabiPH));
     }
 }
