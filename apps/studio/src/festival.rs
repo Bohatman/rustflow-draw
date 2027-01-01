@@ -23,6 +23,18 @@ impl FestivalKind {
         FestivalKind::Christmas,
     ];
 
+    pub fn storage_id(self) -> &'static str {
+        match self {
+            Self::NewYear => "new_year",
+            Self::LunarNewYear => "lunar_new_year",
+            Self::Valentines => "valentines",
+            Self::Songkran => "songkran",
+            Self::Halloween => "halloween",
+            Self::LoyKrathong => "loy_krathong",
+            Self::Christmas => "christmas",
+        }
+    }
+
     pub fn menu_label(self) -> &'static str {
         match self {
             Self::NewYear => "New Year (Fireworks & Confetti)",
@@ -79,19 +91,22 @@ pub struct FestivalEffectState {
     pub elapsed: f32,
     pub duration: f32,
     pub dismissed: bool,
+    pub marked_seen: bool,
 }
 
 impl FestivalEffectState {
     pub fn new_for_today() -> Self {
         let (year, month, day) = current_local_ymd();
-        let active = detect_festival(year, month, day);
         let display_year = if month == 12 && day == 31 { year + 1 } else { year };
+        let active = detect_festival(year, month, day)
+            .filter(|&kind| !has_seen_festival(kind, display_year));
         Self {
             active,
             year: display_year,
             elapsed: 0.0,
             duration: 13.0,
             dismissed: false,
+            marked_seen: false,
         }
     }
 
@@ -102,11 +117,72 @@ impl FestivalEffectState {
         self.elapsed = 0.0;
         self.duration = 13.0;
         self.dismissed = false;
+        self.marked_seen = true;
     }
 
     pub fn is_playing(&self) -> bool {
         self.active.is_some() && !self.dismissed && self.elapsed < self.duration
     }
+}
+
+fn festival_seen_key(kind: FestivalKind, year: i32) -> String {
+    format!("bohat_festival_seen_v1:{}:{year}", kind.storage_id())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn has_seen_festival(kind: FestivalKind, year: i32) -> bool {
+    let key = festival_seen_key(kind, year);
+    web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|s| s.get_item(&key).ok().flatten())
+        .is_some_and(|v| v == "1")
+}
+
+#[cfg(target_arch = "wasm32")]
+fn mark_festival_seen(kind: FestivalKind, year: i32) {
+    let key = festival_seen_key(kind, year);
+    if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+        let _ = storage.set_item(&key, "1");
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn native_seen_file_path() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(std::path::PathBuf::from(home).join(".bohat-draw").join("festival_seen.txt"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn has_seen_festival(kind: FestivalKind, year: i32) -> bool {
+    let key = festival_seen_key(kind, year);
+    let Some(path) = native_seen_file_path() else {
+        return false;
+    };
+    std::fs::read_to_string(path)
+        .map(|content| content.lines().any(|line| line.trim() == key))
+        .unwrap_or(false)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn mark_festival_seen(kind: FestivalKind, year: i32) {
+    let key = festival_seen_key(kind, year);
+    let Some(path) = native_seen_file_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    if existing.lines().any(|line| line.trim() == key) {
+        return;
+    }
+    let mut updated = existing;
+    if !updated.is_empty() && !updated.ends_with('\n') {
+        updated.push('\n');
+    }
+    updated.push_str(&key);
+    updated.push('\n');
+    let _ = std::fs::write(&path, updated);
 }
 
 /// Detect famous festivals for a given `(year, month, day)`.
@@ -261,6 +337,11 @@ pub fn render_festival_overlay(
     let Some(kind) = state.active else {
         return;
     };
+
+    if !state.marked_seen {
+        state.marked_seen = true;
+        mark_festival_seen(kind, state.year);
+    }
 
     state.elapsed += dt.clamp(0.0, 0.05);
     if state.elapsed >= state.duration {
