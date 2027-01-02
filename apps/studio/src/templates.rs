@@ -57,6 +57,10 @@ pub fn template_config_labels(template_id: &str) -> (&'static str, &'static str,
         "db-sharding" => ("App Nodes", "DB Shards", "Replicas"),
         "deployment-strategy" => ("Blue/Stable", "LB / Ingress", "Green/Canary"),
         "net-vpc-subnets" => ("App Nodes", "NAT / TGW", "DB Subnets"),
+        "sec-threat-web-owasp" => ("WAF Edges", "API Guards", "DB Roles"),
+        "sec-ddos-bot-defense" => ("Scrub PoPs", "WAF / RL", "Origins"),
+        "sec-lateral-movement" => ("Mesh Proxies", "Core Svcs", "SIEM / Alerts"),
+        "sec-supply-chain-ci" => ("CI Runners", "Signers", "Cluster Gates"),
         "net-hybrid-vpn" => ("VPN Tunnels", "Routers", "Cloud Apps"),
         "net-dmz-waf" => ("WAF / Proxy", "Firewalls", "Core Apps"),
         "net-cdn-lb" => ("Edge PoPs", "Load Balancers", "Origins"),
@@ -1035,6 +1039,97 @@ pub const TEMPLATES: &[DiagramTemplate] = &[
                 short_label: "Anycast + L7",
                 label: "Anycast DNS -> Edge CDN -> L7 LB -> Origin Pool",
                 architecture_note: "Serves static/cached content from nearest Edge PoP and load-balances dynamic traffic to origins.",
+            },
+        ],
+    },
+    // --- Cybersecurity Threat Modeling & Defense Patterns ---
+    DiagramTemplate {
+        id: "sec-threat-web-owasp",
+        short_name: "OWASP Defense",
+        name: "Web Threat Model (SQLi / XSS / CSRF / SSRF)",
+        vendor: "Security / Threat Model",
+        category: TemplateCategory::Network,
+        icon: SymbolIcon::Firewall,
+        accent_rgb: [220, 38, 38],
+        summary: "Defensive threat-modeling diagram showing how WAF, CSP, parameterized SQL, and egress firewalls block OWASP attacks.",
+        variants: &[
+            TemplateVariant {
+                id: "owasp-sqli-xss-csrf",
+                short_label: "SQLi / XSS / CSRF",
+                label: "SQLi, XSS & CSRF Defense-in-Depth",
+                architecture_note: "Blocks malicious payloads across Edge WAF + CSP, Origin/CSRF guard, prepared SQL statements, and least-privilege DB roles.",
+            },
+            TemplateVariant {
+                id: "ssrf-imds-defense",
+                short_label: "SSRF & IMDSv2",
+                label: "SSRF Prevention & Cloud Metadata Isolation",
+                architecture_note: "Validates outbound URLs via allowlist + egress proxy blocking RFC1918 / 169.254.169.254 and enforces IMDSv2 hop-limit=1.",
+            },
+        ],
+    },
+    DiagramTemplate {
+        id: "sec-ddos-bot-defense",
+        short_name: "DDoS & Bots",
+        name: "DDoS Scrubbing & Credential Stuffing Defense",
+        vendor: "Security / Threat Model",
+        category: TemplateCategory::Network,
+        icon: SymbolIcon::Firewall,
+        accent_rgb: [234, 88, 12],
+        summary: "Absorb L3/L4/L7 volumetric DDoS floods and block automated credential stuffing before reaching origin servers.",
+        variants: &[
+            TemplateVariant {
+                id: "ddos-l3-l7",
+                short_label: "L3/L4/L7 DDoS",
+                label: "Anycast Scrubbing -> L7 WAF -> Origin Shield",
+                architecture_note: "Drops volumetric SYN/UDP floods at Anycast PoPs, rate-limits L7 spikes at WAF, and shields origin capacity.",
+            },
+            TemplateVariant {
+                id: "credential-stuffing",
+                short_label: "Cred Stuffing",
+                label: "Credential Stuffing & Account Takeover Guard",
+                architecture_note: "Detects login velocity anomalies, enforces MFA step-up challenge, and alerts SIEM on brute-force waves.",
+            },
+        ],
+    },
+    DiagramTemplate {
+        id: "sec-lateral-movement",
+        short_name: "Lateral Containment",
+        name: "Zero-Trust & Lateral Movement Containment",
+        vendor: "Security / Threat Model",
+        category: TemplateCategory::Network,
+        icon: SymbolIcon::LoadBalancer,
+        accent_rgb: [124, 58, 237],
+        summary: "Contain a compromised edge workload using SPIFFE mTLS micro-segmentation, short-lived IAM tokens, and runtime SIEM.",
+        variants: &[
+            TemplateVariant {
+                id: "mtls-segmentation",
+                short_label: "mTLS Segment",
+                label: "Compromised Edge Pod -> mTLS Deny-by-Default",
+                architecture_note: "NetworkPolicy + mTLS service mesh blocks east-west pivoting while Falco streams runtime anomalies to SIEM.",
+            },
+            TemplateVariant {
+                id: "short-lived-iam",
+                short_label: "Ephemeral IAM",
+                label: "Short-Lived OIDC Tokens & Dynamic DB Secrets",
+                architecture_note: "Eliminates static credentials with 15-min OIDC tokens, dynamic Vault DB leases, and automated key revocation.",
+            },
+        ],
+    },
+    DiagramTemplate {
+        id: "sec-supply-chain-ci",
+        short_name: "Supply Chain (SLSA)",
+        name: "CI/CD Supply Chain Security (SLSA & Cosign)",
+        vendor: "Security / Threat Model",
+        category: TemplateCategory::Network,
+        icon: SymbolIcon::Monitor,
+        accent_rgb: [16, 185, 129],
+        summary: "Prevent dependency tampering and unauthorized image deploys with signed commits, SBOM/SAST, Cosign, and admission gates.",
+        variants: &[
+            TemplateVariant {
+                id: "slsa-cosign",
+                short_label: "SLSA + Cosign",
+                label: "Signed Git -> Ephemeral CI + SBOM -> Admission Gate",
+                architecture_note: "Builds in isolated ephemeral runners, signs container digests with Cosign, and blocks unsigned images in Kubernetes.",
             },
         ],
     },
@@ -2841,6 +2936,151 @@ pub fn instantiate_template(
             b.edge(dns, cdn, "Resolve PoP", blue, EdgeArrowStyle::OneWay);
             b.edge(cdn, lb, "Cache Miss", indigo, EdgeArrowStyle::OneWay);
             b.edge(lb, orig, "Balanced", emerald, EdgeArrowStyle::TwoWay);
+        }
+        // --- Cybersecurity Threat Modeling & Defense Patterns ---
+        ("sec-threat-web-owasp", "ssrf-imds-defense") => {
+            let s1 = b.section("1. Threat Vector (SSRF)", X1, TOP_Y, W1, H2, red);
+            let att = b.node("Untrusted URL Input", "Internal IP / Metadata?", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::User), red, s1);
+
+            let s2 = b.section("2. Validator & Egress Proxy", X2, TOP_Y, W2, H2, amber);
+            let val = b.node("URL Allowlist Guard", "HTTPS Only + DNS Pin", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Firewall), amber, s2);
+            let egp = b.node("Egress Firewall", "Deny RFC1918 & 169.254", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Firewall), indigo, s2);
+            let blk = b.node("Blocked + SIEM Alert", "403 Forbidden Log", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), red, s2);
+            b.set_instances(val, pri);
+            b.set_instances(egp, ctl);
+
+            let s3 = b.section("3. Protected Targets", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let ext = b.node("Approved External API", "Allowlisted Host", C3_W2, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Globe), emerald, s3);
+            let imds = b.node("Cloud IMDSv2", "Hop-Limit=1 (Isolated)", C3_W2, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Storage), slate, s3);
+            b.set_instances(ext, wrk);
+
+            b.edge(att, val, "Webhook / Fetch URL", red, EdgeArrowStyle::OneWay);
+            b.edge(val, egp, "Valid Host", indigo, EdgeArrowStyle::OneWay);
+            b.edge(val, blk, "Internal IP Blocked", red, EdgeArrowStyle::OneWay);
+            b.edge(egp, ext, "Safe Egress", emerald, EdgeArrowStyle::TwoWay);
+            b.edge(blk, imds, "Protected", slate, EdgeArrowStyle::OneWay);
+        }
+        ("sec-threat-web-owasp", _) => {
+            let s1 = b.section("1. Untrusted Web Traffic", X1, TOP_Y, W1, H2, red);
+            let att = b.node("Malicious / User Req", "SQLi / XSS / CSRF Probe", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::User), red, s1);
+
+            let s2 = b.section("2. Edge & App Defenses", X2, TOP_Y, W2, H2, amber);
+            let waf = b.node("WAF + Strict CSP", "Block XSS / Signatures", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Firewall), amber, s2);
+            let api = b.node("Hardened API", "Origin Guard + Prep SQL", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), indigo, s2);
+            let drp = b.node("Dropped + Alert", "403 WAF / CSRF Reject", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), red, s2);
+            b.set_instances(waf, pri);
+            b.set_instances(api, ctl);
+
+            let s3 = b.section("3. Least-Privilege Data", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let db = b.node("Database (App Role)", "Parameterized Queries", C3_W2, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s3);
+            b.set_instances(db, wrk);
+
+            b.edge(att, waf, "HTTPS Req", red, EdgeArrowStyle::OneWay);
+            b.edge(waf, api, "Clean + Valid Origin", indigo, EdgeArrowStyle::TwoWay);
+            b.edge(waf, drp, "Blocked Attack", red, EdgeArrowStyle::OneWay);
+            b.edge(api, db, "Bind Params Only", emerald, EdgeArrowStyle::TwoWay);
+        }
+        ("sec-ddos-bot-defense", "credential-stuffing") => {
+            let s1 = b.section("1. Automated Login Wave", X1, TOP_Y, W1, H2, red);
+            let bot = b.node("Credential Stuffing", "Leaked Password Lists", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::User), red, s1);
+
+            let s2 = b.section("2. Bot & Risk Engine", X2, TOP_Y, W2, H2, amber);
+            let rsk = b.node("Risk & Velocity Guard", "IP/Account Rate Limit", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Firewall), amber, s2);
+            let mfa = b.node("MFA / Step-Up Gate", "WebAuthn / Passkey", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::LoadBalancer), indigo, s2);
+            let blk = b.node("Tarpit / Lockout", "Block + SIEM Event", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), red, s2);
+            b.set_instances(rsk, pri);
+            b.set_instances(mfa, ctl);
+
+            let s3 = b.section("3. Identity Provider", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let idp = b.node("Auth / IdP Service", "Argon2id + Session", C3_W2, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            b.set_instances(idp, wrk);
+
+            b.edge(bot, rsk, "POST /login Flood", red, EdgeArrowStyle::OneWay);
+            b.edge(rsk, mfa, "Challenge", indigo, EdgeArrowStyle::OneWay);
+            b.edge(rsk, blk, "High Risk (429)", red, EdgeArrowStyle::OneWay);
+            b.edge(mfa, idp, "Verified User", emerald, EdgeArrowStyle::TwoWay);
+        }
+        ("sec-ddos-bot-defense", _) => {
+            let s1 = b.section("1. Volumetric Flood", X1, TOP_Y, W1, H2, red);
+            let fld = b.node("DDoS Botnet + Users", "L3/L4 SYN + L7 Flood", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Globe), red, s1);
+
+            let s2 = b.section("2. Anycast Scrubbing & WAF", X2, TOP_Y, W2, H2, amber);
+            let scb = b.node("Anycast Edge Scrub", "SYN Cookies + Geo/ASN", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Cdn), amber, s2);
+            let waf = b.node("L7 WAF + Rate Limit", "Token Bucket / Bot", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Firewall), indigo, s2);
+            let sink = b.node("Blackhole / Drop", "99% Flood Absorbed", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), red, s2);
+            b.set_instances(scb, pri);
+            b.set_instances(waf, ctl);
+
+            let s3 = b.section("3. Protected Origin", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let org = b.node("Origin Auto-Scale", "Clean Traffic Only", C3_W2, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            b.set_instances(org, wrk);
+
+            b.edge(fld, scb, "Mixed Traffic", red, EdgeArrowStyle::OneWay);
+            b.edge(scb, waf, "Scrubbed L7", indigo, EdgeArrowStyle::OneWay);
+            b.edge(scb, sink, "Drop L3/L4 Flood", red, EdgeArrowStyle::OneWay);
+            b.edge(waf, org, "Verified Requests", emerald, EdgeArrowStyle::TwoWay);
+        }
+        ("sec-lateral-movement", "short-lived-iam") => {
+            let s1 = b.section("1. Workload Identity", X1, TOP_Y, W1, H2, blue);
+            let wk = b.node("App Workload", "Zero Static Keys", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
+
+            let s2 = b.section("2. Ephemeral Token & Vault", X2, TOP_Y, W2, H2, purple);
+            let oidc = b.node("OIDC / STS Broker", "15-min Short Token", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::LoadBalancer), purple, s2);
+            let vlt = b.node("Secrets Manager", "Dynamic DB Lease", C2B, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), amber, s2);
+            let aud = b.node("SIEM & Auto-Revoke", "Detect Anomaly -> Kill", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), red, s2);
+            b.set_instances(oidc, pri);
+            b.set_instances(vlt, ctl);
+
+            let s3 = b.section("3. Scoped Data Tier", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let db = b.node("Production DB", "Scoped Role + TTL", C3_W2, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s3);
+            b.set_instances(db, wrk);
+
+            b.edge(wk, oidc, "Attest Identity", blue, EdgeArrowStyle::TwoWay);
+            b.edge(oidc, vlt, "Issue Lease", amber, EdgeArrowStyle::TwoWay);
+            b.edge(oidc, aud, "Audit Trail", red, EdgeArrowStyle::OneWay);
+            b.edge(vlt, db, "Temp Creds (15m)", emerald, EdgeArrowStyle::TwoWay);
+        }
+        ("sec-lateral-movement", _) => {
+            let s1 = b.section("1. Compromised Edge", X1, TOP_Y, W1, H2, red);
+            let bad = b.node("Compromised Edge Pod", "East-West Pivot Attempt", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), red, s1);
+
+            let s2 = b.section("2. Zero-Trust Mesh Policy", X2, TOP_Y, W2, H2, purple);
+            let msh = b.node("SPIFFE mTLS Mesh", "Deny-by-Default Policy", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Firewall), purple, s2);
+            let fal = b.node("Runtime Sensor", "Falco / eBPF Alert", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), amber, s2);
+            let alw = b.node("Allowed Path Only", "Strict L7 RBAC", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::LoadBalancer), emerald, s2);
+            b.set_instances(msh, pri);
+            b.set_instances(fal, ctl);
+
+            let s3 = b.section("3. Protected Core & SOC", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let core = b.node("Payment / Vault Core", "Unreachable (Contained)", C3_W2, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s3);
+            let siem = b.node("SOC / SIEM", "Isolate Pod Auto-Action", C3_W2, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), red, s3);
+            b.set_instances(core, wrk);
+
+            b.edge(bad, msh, "Lateral Scan", red, EdgeArrowStyle::OneWay);
+            b.edge(msh, alw, "mTLS Verified", emerald, EdgeArrowStyle::OneWay);
+            b.edge(msh, fal, "Policy Denied!", amber, EdgeArrowStyle::OneWay);
+            b.edge(alw, core, "Least Privilege", emerald, EdgeArrowStyle::TwoWay);
+            b.edge(fal, siem, "Alert + Quarantine", red, EdgeArrowStyle::OneWay);
+        }
+        ("sec-supply-chain-ci", _) => {
+            let s1 = b.section("1. Verified Source", X1, TOP_Y, W1, H2, blue);
+            let git = b.node("Signed Git Commit", "GPG + 2-Person Review", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::User), blue, s1);
+
+            let s2 = b.section("2. Ephemeral SLSA Build", X2, TOP_Y, W2, H2, indigo);
+            let ci = b.node("Isolated CI Runner", "SAST + Lockfile + SBOM", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), indigo, s2);
+            let sgn = b.node("Cosign + Registry", "Sign Image Digest", C2B, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s2);
+            let scn = b.node("CVE / Secret Scanner", "Fail Build on High CVE", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Firewall), red, s2);
+            b.set_instances(ci, pri);
+            b.set_instances(sgn, ctl);
+
+            let s3 = b.section("3. Cluster Admission Gate", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let adm = b.node("Kyverno / OPA Gate", "Verify Cosign Signature", C3_W2, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Firewall), emerald, s3);
+            b.set_instances(adm, wrk);
+
+            b.edge(git, ci, "Signed PR", blue, EdgeArrowStyle::OneWay);
+            b.edge(ci, sgn, "Attest + Sign", emerald, EdgeArrowStyle::OneWay);
+            b.edge(ci, scn, "Scan Deps/Secrets", red, EdgeArrowStyle::OneWay);
+            b.edge(sgn, adm, "Deploy Verified", emerald, EdgeArrowStyle::OneWay);
         }
         // --- High-Scale System Design ---
         ("sysdesign-high-scale", "social-feed") => {
