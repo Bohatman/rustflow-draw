@@ -458,6 +458,7 @@ pub fn parse_shape_kind(name: &str) -> ShapeKind {
         "imagenode" | "image" => ShapeKind::ImageNode,
         "sketchpad" | "sketch" | "drawpad" => ShapeKind::SketchPad,
         "foldertree" | "folder" => ShapeKind::FolderTree,
+        "ertable" | "table" | "entity" => ShapeKind::ErTable,
         "timeline" | "roadmap" => ShapeKind::Timeline,
         "gantt" | "ganttchart" => ShapeKind::GanttChart,
         "chart" | "graph" | "chartgraph" | "barchart" | "linechart" | "piechart" => ShapeKind::ChartGraph,

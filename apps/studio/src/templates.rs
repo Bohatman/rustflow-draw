@@ -699,25 +699,31 @@ pub const TEMPLATES: &[DiagramTemplate] = &[
     },
     DiagramTemplate {
         id: "db-schema-modeling",
-        short_name: "Schema Modeling",
-        name: "Schema Modeling (3NF ERD vs Star Schema)",
+        short_name: "Schema & Indexes",
+        name: "Database Schema, PK/FK & Indexes (ERD)",
         vendor: "Database Design",
         category: TemplateCategory::Patterns,
         icon: SymbolIcon::Storage,
         accent_rgb: [14, 165, 233],
-        summary: "Compare normalized 3NF transactional schemas (PK/FK integrity) against denormalized Star Schemas for BI.",
+        summary: "Full SQL ER tables with PK, FK, UQ, B-Tree, Partial, and GIN JSONB indexes.",
         variants: &[
             TemplateVariant {
                 id: "erd-3nf",
                 short_label: "3NF OLTP ERD",
-                label: "Normalized 3NF E-Commerce Schema (PK / FK)",
-                architecture_note: "Eliminates write anomalies across users, orders, order_items, and products using foreign-key constraints.",
+                label: "Normalized 3NF E-Commerce ERD (PK / FK / UQ / IDX)",
+                architecture_note: "Full ER tables for users, orders, order_items, and products with PK, FK, UQ, and composite indexes.",
+            },
+            TemplateVariant {
+                id: "indexing-btree-gin",
+                short_label: "Indexes (B-Tree/GIN)",
+                label: "Database Indexing Strategy (B-Tree, Covering, Partial, GIN)",
+                architecture_note: "Shows primary key clustering, composite covering indexes, partial active-row indexes, and JSONB GIN indexes.",
             },
             TemplateVariant {
                 id: "star-schema",
                 short_label: "Star Schema",
                 label: "Analytics Star Schema (Dimensions -> Fact)",
-                architecture_note: "Surrounds a central fact_sales table with dim_customer and dim_product for ultra-fast BI joins.",
+                architecture_note: "Surrounds a central fact_sales ER table with dim_customer and dim_product for ultra-fast BI joins.",
             },
         ],
     },
@@ -2176,42 +2182,210 @@ pub fn instantiate_template(
             b.edge(pgb, db, "30 Write Conns", emerald, EdgeArrowStyle::TwoWay);
             b.edge(pgb, rep, "20 Read Conns", indigo, EdgeArrowStyle::TwoWay);
         }
-        ("db-schema-modeling", "star-schema") => {
-            let s1 = b.section("1. Dimension Tables", X1, TOP_Y, W1, H2, blue);
-            let dc = b.node("dim_customer", "PK customer_id, tier", C1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::User), blue, s1);
-            let dp = b.node("dim_product", "PK product_id, sku", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Storage), indigo, s1);
+        ("db-schema-modeling", "indexing-btree-gin") => {
+            const EW: f32 = 250.0;
+            const SW: f32 = EW + PAD_X * 2.0;
+            const SX1: f32 = 40.0;
+            const SX2: f32 = SX1 + SW + SEC_GAP;
+            const SX3: f32 = SX2 + SW + SEC_GAP;
+            const SH: f32 = 340.0;
+            let s1 = b.section("1. Core Table (Heap)", SX1, TOP_Y, SW, SH, blue);
+            let tbl = b.node(
+                "orders",
+                "PK | id | bigint | NOT NULL\nFK | tenant_id | uuid | NOT NULL\nUQ | order_no | varchar(32) | NOT NULL\nIDX | status | varchar(16) | WHERE open\nGIN | payload | jsonb | tags/meta\n- | total_cents | bigint | >= 0\nIDX | created_at | timestamptz | DESC",
+                SX1 + PAD_X,
+                TOP_Y + 75.0,
+                EW,
+                190.0,
+                ShapeKind::ErTable,
+                None,
+                blue,
+                s1,
+            );
+            b.set_instances(tbl, pri);
 
-            let s2 = b.section("2. Central Fact Table", X2, TOP_Y, W1, H2, amber);
-            let fct = b.node("fact_sales", "FK cust, prod, amount", C2A, RM2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), amber, s2);
+            let s2 = b.section("2. B-Tree & Partial Indexes", SX2, TOP_Y, SW, SH, emerald);
+            let btree = b.node(
+                "idx_orders_tenant_created",
+                "BTREE | (tenant_id, created_at DESC)\nIDX | INCLUDE (total_cents) | Covering\n- | Index-Only Scan | 0 Heap Fetches",
+                SX2 + PAD_X,
+                TOP_Y + 52.0,
+                EW,
+                112.0,
+                ShapeKind::ErTable,
+                None,
+                emerald,
+                s2,
+            );
+            let partial = b.node(
+                "idx_orders_open_partial",
+                "IDX | (tenant_id, status) | Partial\nCHK | WHERE status = 'open' | 5% Rows\n- | Tiny Index Footprint | Fast Queue",
+                SX2 + PAD_X,
+                TOP_Y + 194.0,
+                EW,
+                112.0,
+                ShapeKind::ErTable,
+                None,
+                amber,
+                s2,
+            );
+            b.set_instances(btree, ctl);
+
+            let s3 = b.section("3. JSONB & Full-Text GIN", SX3, TOP_Y, SW, SH, indigo);
+            let gin = b.node(
+                "idx_orders_payload_gin",
+                "GIN | payload jsonb_path_ops | Inverted\nIDX | @> containment | O(log N)\n- | Fast Nested Key Lookup | Async",
+                SX3 + PAD_X,
+                TOP_Y + 114.0,
+                EW,
+                112.0,
+                ShapeKind::ErTable,
+                None,
+                indigo,
+                s3,
+            );
+            b.set_instances(gin, wrk);
+
+            b.edge(tbl, btree, "Covering B-Tree", emerald, EdgeArrowStyle::OneWay);
+            b.edge(tbl, partial, "Partial Filter", amber, EdgeArrowStyle::OneWay);
+            b.edge(btree, gin, "Combined Plan", indigo, EdgeArrowStyle::OneWay);
+        }
+        ("db-schema-modeling", "star-schema") => {
+            const EW: f32 = 248.0;
+            const SW: f32 = EW + PAD_X * 2.0;
+            const SX1: f32 = 40.0;
+            const SX2: f32 = SX1 + SW + SEC_GAP;
+            const SX3: f32 = SX2 + SW + SEC_GAP;
+            const SH: f32 = 356.0;
+            let s1 = b.section("1. Dimension Tables", SX1, TOP_Y, SW, SH, blue);
+            let dc = b.node(
+                "dim_customer",
+                "PK | customer_sk | bigint | Surrogate\nUQ | customer_id | uuid | Natural\nIDX | tier | varchar(16) |\n- | country_code | char(2) |",
+                SX1 + PAD_X,
+                TOP_Y + 52.0,
+                EW,
+                126.0,
+                ShapeKind::ErTable,
+                None,
+                blue,
+                s1,
+            );
+            let dp = b.node(
+                "dim_product",
+                "PK | product_sk | bigint | Surrogate\nUQ | sku | varchar(32) |\nIDX | category | varchar(48) |\n- | unit_cost | decimal(10,2) |",
+                SX1 + PAD_X,
+                TOP_Y + 202.0,
+                EW,
+                126.0,
+                ShapeKind::ErTable,
+                None,
+                indigo,
+                s1,
+            );
+
+            let s2 = b.section("2. Central Fact Table", SX2, TOP_Y, SW, SH, amber);
+            let fct = b.node(
+                "fact_sales",
+                "PK | sale_id | bigint |\nFK | customer_sk | bigint | -> dim_cust\nFK | product_sk | bigint | -> dim_prod\nIDX | date_key | int | Partition\n- | qty | int |\n- | net_amount | decimal(12,2) |",
+                SX2 + PAD_X,
+                TOP_Y + 94.0,
+                EW,
+                168.0,
+                ShapeKind::ErTable,
+                None,
+                amber,
+                s2,
+            );
             b.set_instances(fct, pri);
 
-            let s3 = b.section("3. BI & Reporting", X3_AFTER_W1, TOP_Y, W1, H2, emerald);
-            let bi = b.node("BI Dashboards", "Fast Star Joins", C3_W1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), emerald, s3);
+            let s3 = b.section("3. BI & Reporting", SX3, TOP_Y, W1, SH, emerald);
+            let bi = b.node("BI Dashboards", "Fast Star Joins", SX3 + PAD_X, TOP_Y + 134.0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), emerald, s3);
             b.set_instances(bi, ctl);
 
-            b.edge(dc, fct, "1 : N", blue, EdgeArrowStyle::OneWay);
-            b.edge(dp, fct, "1 : N", indigo, EdgeArrowStyle::OneWay);
+            b.edge(dc, fct, "1 : N (FK)", blue, EdgeArrowStyle::OneWay);
+            b.edge(dp, fct, "1 : N (FK)", indigo, EdgeArrowStyle::OneWay);
             b.edge(fct, bi, "GROUP BY / Rollup", emerald, EdgeArrowStyle::OneWay);
         }
         ("db-schema-modeling", _) => {
-            let s1 = b.section("1. Core Entities", X1, TOP_Y, W1, H2, blue);
-            let usr = b.node("users", "PK user_id, email (UQ)", C1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::User), blue, s1);
-            let prd = b.node("products", "PK product_id, price", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Storage), indigo, s1);
+            const EW: f32 = 248.0;
+            const SW: f32 = EW + PAD_X * 2.0;
+            const SX1: f32 = 40.0;
+            const SX2: f32 = SX1 + SW + SEC_GAP;
+            const SX3: f32 = SX2 + SW + SEC_GAP;
+            const SH: f32 = 380.0;
+            let s1 = b.section("1. Core Entities", SX1, TOP_Y, SW, SH, blue);
+            let usr = b.node(
+                "users",
+                "PK | id | uuid | NOT NULL\nUQ | email | varchar(255) | NOT NULL\nIDX | created_at | timestamptz | DESC\n- | full_name | varchar(120) |",
+                SX1 + PAD_X,
+                TOP_Y + 52.0,
+                EW,
+                132.0,
+                ShapeKind::ErTable,
+                None,
+                blue,
+                s1,
+            );
+            let prd = b.node(
+                "products",
+                "PK | id | uuid | NOT NULL\nUQ | sku | varchar(48) | NOT NULL\nIDX | category_id | int |\n- | price_cents | bigint | >= 0",
+                SX1 + PAD_X,
+                TOP_Y + 216.0,
+                EW,
+                132.0,
+                ShapeKind::ErTable,
+                None,
+                indigo,
+                s1,
+            );
 
-            let s2 = b.section("2. Transactional Tables", X2, TOP_Y, W1, H2, emerald);
-            let ord = b.node("orders", "PK order_id, FK user_id", C2A, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s2);
-            let itm = b.node("order_items", "FK order_id, product_id", C2A, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), amber, s2);
+            let s2 = b.section("2. Transactional Tables", SX2, TOP_Y, SW, SH, emerald);
+            let ord = b.node(
+                "orders",
+                "PK | id | uuid | NOT NULL\nFK | user_id | uuid | -> users.id\nIDX | (user_id, created_at) | B-Tree\n- | status | varchar(24) | 'paid'\n- | total_cents | bigint |",
+                SX2 + PAD_X,
+                TOP_Y + 52.0,
+                EW,
+                148.0,
+                ShapeKind::ErTable,
+                None,
+                emerald,
+                s2,
+            );
+            let itm = b.node(
+                "order_items",
+                "PK | id | bigint | Identity\nFK | order_id | uuid | -> orders.id\nFK | product_id | uuid | -> products.id\nUQ | (order_id, product_id) |\n- | qty | int | > 0",
+                SX2 + PAD_X,
+                TOP_Y + 216.0,
+                EW,
+                148.0,
+                ShapeKind::ErTable,
+                None,
+                amber,
+                s2,
+            );
             b.set_instances(ord, pri);
             b.set_instances(itm, ctl);
 
-            let s3 = b.section("3. Integrity & Indexes", X3_AFTER_W1, TOP_Y, W1, H2, slate);
-            let idx = b.node("B-Tree Indexes", "(user_id, created_at)", C3_W1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), slate, s3);
-            b.set_instances(idx, wrk);
+            let s3 = b.section("3. Payments & Audit", SX3, TOP_Y, SW, SH, slate);
+            let pay = b.node(
+                "payments",
+                "PK | id | uuid | NOT NULL\nFK | order_id | uuid | -> orders.id\nUQ | psp_tx_id | varchar(64) |\nIDX | paid_at | timestamptz | DESC\n- | amount_cents | bigint |",
+                SX3 + PAD_X,
+                TOP_Y + 52.0,
+                EW,
+                148.0,
+                ShapeKind::ErTable,
+                None,
+                slate,
+                s3,
+            );
+            b.set_instances(pay, wrk);
 
             b.edge(usr, ord, "1 : N (FK)", blue, EdgeArrowStyle::OneWay);
             b.edge(ord, itm, "1 : N (FK)", emerald, EdgeArrowStyle::OneWay);
             b.edge(prd, itm, "1 : N (FK)", indigo, EdgeArrowStyle::OneWay);
-            b.edge(ord, idx, "Covering Index", slate, EdgeArrowStyle::OneWay);
+            b.edge(ord, pay, "1 : 1 (FK)", slate, EdgeArrowStyle::OneWay);
         }
         // --- Data & Lakehouse ---
         ("lakehouse-medallion", "streaming-lakehouse") => {

@@ -83,6 +83,58 @@ pub struct SymbolLayer {
     pub stroke_width: f32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ErTableRow {
+    pub badge: String,
+    pub name: String,
+    pub col_type: String,
+    pub extra: String,
+}
+
+/// Parse pipe-delimited `ErTable` column/index rows from `node.body`:
+/// `PK | id | uuid | NOT NULL`
+/// `FK | user_id | uuid | -> users.id`
+/// `UQ | email | varchar(255) | NOT NULL`
+/// `IDX | created_at | timestamptz | DESC`
+/// `- | status | varchar(32) | 'active'`
+pub fn parse_er_table_rows(body: &str) -> Vec<ErTableRow> {
+    let mut rows = Vec::new();
+    for raw in body.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = line.split('|').map(|s| s.trim()).collect();
+        match parts.len() {
+            1 => rows.push(ErTableRow {
+                badge: String::new(),
+                name: parts[0].to_string(),
+                col_type: String::new(),
+                extra: String::new(),
+            }),
+            2 => rows.push(ErTableRow {
+                badge: String::new(),
+                name: parts[0].to_string(),
+                col_type: parts[1].to_string(),
+                extra: String::new(),
+            }),
+            3 => rows.push(ErTableRow {
+                badge: parts[0].to_ascii_uppercase(),
+                name: parts[1].to_string(),
+                col_type: parts[2].to_string(),
+                extra: String::new(),
+            }),
+            _ => rows.push(ErTableRow {
+                badge: parts[0].to_ascii_uppercase(),
+                name: parts[1].to_string(),
+                col_type: parts[2].to_string(),
+                extra: parts[3..].join(" | "),
+            }),
+        }
+    }
+    rows
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FolderTreeItem {
     pub label: String,
@@ -604,6 +656,7 @@ pub enum ShapeKind {
     ImageNode,
     SketchPad,
     FolderTree,
+    ErTable,
     Collapsible,
     Subprocess,
     Delay,
@@ -1111,6 +1164,8 @@ impl Node {
                 FolderTreeItem { label: "canvas.rs".into(), depth: 1, is_folder: false, expanded: false },
                 FolderTreeItem { label: "Cargo.toml".into(), depth: 0, is_folder: false, expanded: false },
             ];
+        } else if matches!(shape, ShapeKind::ErTable) {
+            node.body = "PK | id | uuid | NOT NULL\nUQ | email | varchar(255) | NOT NULL\nFK | org_id | uuid | -> orgs.id\nIDX | created_at | timestamptz | DESC\n- | status | varchar(32) | 'active'".to_string();
         } else if matches!(shape, ShapeKind::TextBox) {
             node.style.fill = ColorRgba::new(1.0, 1.0, 1.0, 0.0);
             node.style.border_style = BorderStyle::None;

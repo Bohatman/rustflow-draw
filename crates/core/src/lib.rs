@@ -24,7 +24,8 @@ pub use plugin::{
 pub use scene::{
     BorderStyle, ChartDataPoint, ChartKind, ColorRgba, DiagramScenario, Edge, EdgeAnchor,
     EdgeAnimation, EdgeArrowStyle, EdgeId, EdgeKind, EdgeLabelPlacement, EdgeLabelStyle,
-    FlowDispatchMode, FlowUnit, FolderTreeItem, GroupId, LayerRow, Node, NodeFlowRule,
+    ErTableRow, FlowDispatchMode, FlowUnit, FolderTreeItem, GroupId, LayerRow, Node, NodeFlowRule,
+    parse_er_table_rows,
     NodeHitEffect, NodeId, NodeStatusEffect, NodeStyle, NodeTextPosition, PageId, PenStyle, Port,
     PortDensity, PortDirection, PortId, PortSide, QuickConnectDirection, ScenarioEdgeDelta,
     ScenarioNodeDelta, ScenarioScope, SceneGraph, ShapeKind, SketchStroke, StoryStep, SymbolIcon,

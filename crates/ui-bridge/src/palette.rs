@@ -380,6 +380,7 @@ impl PaletteCatalog {
             shape_item("network.shield", "Zero-Trust", StencilCategory::Network, ShapeKind::Shield, 120.0, 100.0, &["auth", "oauth", "shield", "jwt"]),
 
             // UML
+            shape_item("uml.er_table", "ER Table (PK/FK/IDX)", StencilCategory::Uml, ShapeKind::ErTable, 240.0, 156.0, &["erd", "er", "table", "database", "db", "sql", "pk", "fk", "index", "idx", "unique", "schema", "column", "field"]),
             shape_item("uml.class", "UML Class", StencilCategory::Uml, ShapeKind::ReactFlowCard, 180.0, 110.0, &["uml", "class", "object"]),
             shape_item("uml.interface", "Interface", StencilCategory::Uml, ShapeKind::Interface, 175.0, 90.0, &["uml", "interface", "trait"]),
             shape_item("uml.component", "Component", StencilCategory::Uml, ShapeKind::Component, 170.0, 86.0, &["uml", "component", "module"]),

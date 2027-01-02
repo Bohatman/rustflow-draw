@@ -2621,6 +2621,53 @@ fn render_text_tab(app: &mut BohatDrawApp, ui: &mut egui::Ui) {
                     }
                 }
             }
+            if matches!(node.shape, ShapeKind::ErTable) {
+                ui.separator();
+                ui.label(RichText::new("Table Fields & Indexes").strong());
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                    for (btn, line) in [
+                        ("+ PK", "PK | id | uuid | NOT NULL"),
+                        ("+ FK", "FK | parent_id | uuid | -> ref.id"),
+                        ("+ UQ", "UQ | code | varchar(64) | NOT NULL"),
+                        ("+ IDX", "IDX | created_at | timestamptz | DESC"),
+                        ("+ GIN", "GIN | metadata | jsonb |"),
+                        ("+ Col", "- | name | text |"),
+                    ] {
+                        if ui.small_button(btn).clicked() {
+                            if !node.body.is_empty() && !node.body.ends_with('\n') {
+                                node.body.push('\n');
+                            }
+                            node.body.push_str(line);
+                            let row_count = node.body.lines().filter(|l| !l.trim().is_empty()).count();
+                            let needed_h = 34.0 + row_count as f32 * 21.0 + 8.0;
+                            if node.bounds.height < needed_h {
+                                node.bounds.height = needed_h;
+                            }
+                            changed = true;
+                        }
+                    }
+                });
+                ui.label(
+                    RichText::new("Format: BADGE | field | type | constraint  (PK, FK, UQ, IDX, GIN, -)")
+                        .size(10.0)
+                        .color(Color32::from_rgb(100, 116, 139)),
+                );
+                let resp = ui.add(
+                    egui::TextEdit::multiline(&mut node.body)
+                        .desired_rows(6)
+                        .desired_width(f32::INFINITY)
+                        .font(egui::TextStyle::Monospace),
+                );
+                if resp.changed() {
+                    let row_count = node.body.lines().filter(|l| !l.trim().is_empty()).count();
+                    let needed_h = 34.0 + row_count as f32 * 21.0 + 8.0;
+                    if node.bounds.height < needed_h {
+                        node.bounds.height = needed_h;
+                    }
+                    changed = true;
+                }
+            }
             if matches!(node.shape, ShapeKind::FolderTree) {
                 ui.separator();
                 ui.horizontal(|ui| {

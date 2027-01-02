@@ -1015,6 +1015,7 @@ impl HeadlessFramebuffer {
                     | ShapeKind::Firewall
                     | ShapeKind::Queue
                     | ShapeKind::FolderTree
+                | ShapeKind::ErTable
                     | ShapeKind::Collapsible
                     | ShapeKind::ImageNode
                     | ShapeKind::SketchPad
@@ -1116,6 +1117,44 @@ impl HeadlessFramebuffer {
                     let fpx = (12.5 * vp.zoom).clamp(10.0, 48.0);
                     let header_title = self.truncate_text_to_width(&node.title, fpx, (w - 20.0).max(24.0));
                     self.draw_text_aa(tl.x + 10.0, tl.y + hh * 0.5, &header_title, fpx, hdr_tc, false);
+                }
+                ShapeKind::ErTable => {
+                    let hh = (28.0 * vp.zoom).clamp(18.0, 56.0);
+                    let hdr_fill = [stroke[0], stroke[1], stroke[2], 235];
+                    self.fill_rect_aa(
+                        tl.x as i32 + bw,
+                        tl.y as i32 + bw,
+                        br.x as i32 - bw,
+                        (tl.y + hh) as i32,
+                        hdr_fill,
+                    );
+                    let hdr_tc = ensure_contrast_against([255, 255, 255, 255], hdr_fill);
+                    let body_tc = ensure_contrast_against(text_col, alpha_blend_over(fill, canvas_bg));
+                    let fpx = (12.5 * vp.zoom).clamp(10.0, 44.0);
+                    let header_title = self.truncate_text_to_width(&node.title, fpx, (w - 16.0).max(24.0));
+                    self.draw_text_aa(tl.x + 9.0, tl.y + hh * 0.5, &header_title, fpx, hdr_tc, false);
+                    let rows = rustflow_core::parse_er_table_rows(&node.body);
+                    let row_h = (21.0 * vp.zoom).clamp(14.0, 46.0);
+                    let mut y = tl.y + hh + 3.0;
+                    for row in rows {
+                        if y + row_h * 0.7 > br.y - 2.0 {
+                            break;
+                        }
+                        let prefix = if row.badge.is_empty() || row.badge == "-" {
+                            "  ".to_string()
+                        } else {
+                            format!("[{}] ", row.badge)
+                        };
+                        let label = if row.col_type.is_empty() {
+                            format!("{prefix}{}", row.name)
+                        } else {
+                            format!("{prefix}{} : {}", row.name, row.col_type)
+                        };
+                        let item_px = (10.5 * vp.zoom).clamp(9.0, 38.0);
+                        let trimmed = self.truncate_text_to_width(&label, item_px, (w - 16.0).max(24.0));
+                        self.draw_text_aa(tl.x + 8.0, y + row_h * 0.5, &trimmed, item_px, body_tc, false);
+                        y += row_h;
+                    }
                 }
                 ShapeKind::FolderTree => {
                     let hh = (24.0 * vp.zoom).clamp(16.0, 52.0);
@@ -1544,6 +1583,7 @@ impl HeadlessFramebuffer {
             node.shape,
             ShapeKind::Section
                 | ShapeKind::FolderTree
+                | ShapeKind::ErTable
                 | ShapeKind::Collapsible
                 | ShapeKind::ImageNode
                 | ShapeKind::SketchPad

@@ -619,6 +619,25 @@ pub fn draw_stencil_preview(painter: &Painter, rect: Rect, shape: &ShapeKind) {
                 painter.line_segment([Pos2::new(r.min.x + ind, y), Pos2::new(r.max.x - 4.0, y)], stroke);
             }
         }
+        ShapeKind::ErTable => {
+            painter.rect_filled(r, 2.0, fill);
+            painter.rect_filled(
+                Rect::from_min_size(r.min, Vec2::new(r.width(), 6.0)),
+                2.0,
+                Color32::from_rgb(30, 64, 175),
+            );
+            painter.rect_stroke(r, 2.0, stroke, egui::StrokeKind::Inside);
+            let badge_cols = [
+                Color32::from_rgb(217, 119, 6),  // PK gold
+                Color32::from_rgb(79, 70, 229),  // FK indigo
+                Color32::from_rgb(13, 148, 136), // IDX teal
+            ];
+            for (i, bc) in badge_cols.iter().enumerate() {
+                let y = r.min.y + 9.2 + i as f32 * 4.2;
+                painter.circle_filled(Pos2::new(r.min.x + 4.2, y), 1.6, *bc);
+                painter.line_segment([Pos2::new(r.min.x + 7.5, y), Pos2::new(r.max.x - 3.5, y)], stroke);
+            }
+        }
         ShapeKind::Collapsible => {
             painter.rect_filled(r, 2.0, fill);
             painter.rect_filled(Rect::from_min_size(r.min, Vec2::new(r.width(), 7.0)), 2.0, Color32::from_rgb(220, 226, 238));

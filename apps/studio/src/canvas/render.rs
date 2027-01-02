@@ -547,6 +547,7 @@ pub(super) fn draw_node(
                 | ShapeKind::Firewall
                 | ShapeKind::Queue
                 | ShapeKind::FolderTree
+            | ShapeKind::ErTable
                 | ShapeKind::Collapsible
                 | ShapeKind::ImageNode
                 | ShapeKind::SketchPad
@@ -1272,6 +1273,173 @@ pub(super) fn draw_node(
                     );
                     if item.is_folder && !item.expanded {
                         hidden_depth = Some(item.depth);
+                    }
+                    y += row_h;
+                }
+            }
+        }
+        ShapeKind::ErTable => {
+            let is_dark = matches!(app.theme_mode, rustflow_core::ThemeMode::Dark);
+            let card_bg = if fill.a() > 20 {
+                fill
+            } else if is_dark {
+                Color32::from_rgb(24, 30, 44)
+            } else {
+                Color32::WHITE
+            };
+            let cr = corner.clamp(4.0, 12.0);
+            painter.rect_filled(srect, CornerRadius::same(cr as u8), card_bg);
+            let zoom = app.bridge.viewport.zoom;
+            let header_h = (28.0 * zoom).clamp(6.0, 96.0);
+            let hdr_col = Color32::from_rgba_unmultiplied(
+                raw_stroke_col.r(),
+                raw_stroke_col.g(),
+                raw_stroke_col.b(),
+                (235.0 * opacity).round() as u8,
+            );
+            let header_rect = EguiRect::from_min_size(srect.min, Vec2::new(srect.width(), header_h));
+            painter.rect_filled(
+                header_rect,
+                CornerRadius {
+                    nw: cr as u8,
+                    ne: cr as u8,
+                    sw: 0,
+                    se: 0,
+                },
+                hdr_col,
+            );
+            draw_rect_border(painter, srect, cr, stroke, node.style.border_style, dash_offset);
+
+            let pad_x = (9.0 * zoom).clamp(2.0, 18.0);
+            let title_sz = (12.5 * zoom).clamp(2.5, 42.0);
+            let editing_this = app.editing_node == Some(node.id) && !app.editing_focus_body;
+            if title_sz >= 3.0 && !editing_this {
+                let hdr_lum = 0.299 * hdr_col.r() as f32 + 0.587 * hdr_col.g() as f32 + 0.114 * hdr_col.b() as f32;
+                let hdr_txt_col = if hdr_lum > 165.0 {
+                    Color32::from_rgb(15, 23, 42)
+                } else {
+                    Color32::WHITE
+                };
+                painter.text(
+                    Pos2::new(srect.min.x + pad_x, srect.min.y + header_h * 0.5),
+                    Align2::LEFT_CENTER,
+                    &node.title,
+                    FontId::proportional(title_sz),
+                    hdr_txt_col,
+                );
+            }
+
+            let rows = rustflow_core::parse_er_table_rows(&node.body);
+            let row_h = (21.0 * zoom).clamp(4.0, 64.0);
+            let font_sz = (10.8 * zoom).clamp(2.5, 32.0);
+            let badge_sz = (8.5 * zoom).clamp(2.5, 24.0);
+            let mut y = srect.min.y + header_h + (2.0 * zoom).clamp(1.0, 6.0);
+            let divider_col = if is_dark {
+                Color32::from_rgba_unmultiplied(148, 163, 184, 38)
+            } else {
+                Color32::from_rgba_unmultiplied(15, 23, 42, 24)
+            };
+            let zebra_col = if is_dark {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 10)
+            } else {
+                Color32::from_rgba_unmultiplied(15, 23, 42, 8)
+            };
+            let name_col = if is_dark {
+                Color32::from_rgb(226, 232, 240)
+            } else {
+                to_color32(node.text_style.color)
+            };
+            let type_col = if is_dark {
+                Color32::from_rgb(148, 163, 184)
+            } else {
+                Color32::from_rgb(71, 85, 105)
+            };
+
+            if font_sz >= 3.0 {
+                let clipped = painter.with_clip_rect(srect.shrink(1.5));
+                for (r_idx, row) in rows.iter().enumerate() {
+                    if y + row_h * 0.7 > srect.max.y - 2.0 {
+                        break;
+                    }
+                    let row_rect = EguiRect::from_min_size(
+                        Pos2::new(srect.min.x + 1.0, y),
+                        Vec2::new((srect.width() - 2.0).max(4.0), row_h),
+                    );
+                    if r_idx % 2 == 1 {
+                        clipped.rect_filled(row_rect, 0.0, zebra_col);
+                    }
+                    if r_idx > 0 {
+                        clipped.line_segment(
+                            [Pos2::new(row_rect.min.x, y), Pos2::new(row_rect.max.x, y)],
+                            Stroke::new(0.75_f32, divider_col),
+                        );
+                    }
+
+                    let badge_w = (30.0 * zoom).clamp(10.0, 56.0);
+                    let badge_h = (13.5 * zoom).clamp(4.0, 26.0);
+                    let bx = srect.min.x + pad_x;
+                    let cy = y + row_h * 0.5;
+                    let b_str = row.badge.as_str();
+                    let badge_fill = match b_str {
+                        "PK" => Some(Color32::from_rgb(217, 119, 6)),
+                        "FK" => Some(Color32::from_rgb(79, 70, 229)),
+                        "UQ" | "UNI" | "UNIQUE" => Some(Color32::from_rgb(147, 51, 234)),
+                        "IDX" | "INDEX" | "GIN" | "BTREE" => Some(Color32::from_rgb(13, 148, 136)),
+                        "NN" | "CHK" => Some(Color32::from_rgb(100, 116, 139)),
+                        _ => None,
+                    };
+                    if let Some(bf) = badge_fill {
+                        let brect = EguiRect::from_center_size(
+                            Pos2::new(bx + badge_w * 0.5, cy),
+                            Vec2::new(badge_w, badge_h),
+                        );
+                        clipped.rect_filled(brect, (3.0 * zoom).clamp(1.5, 5.0), bf);
+                        if badge_sz >= 4.0 {
+                            let short_b = match b_str {
+                                "UNIQUE" => "UQ",
+                                "INDEX" => "IDX",
+                                other => other,
+                            };
+                            clipped.text(
+                                brect.center(),
+                                Align2::CENTER_CENTER,
+                                short_b,
+                                FontId::proportional(badge_sz),
+                                Color32::WHITE,
+                            );
+                        }
+                    } else {
+                        clipped.circle_filled(
+                            Pos2::new(bx + badge_w * 0.5, cy),
+                            (2.2 * zoom).clamp(1.0, 4.0),
+                            type_col,
+                        );
+                    }
+
+                    let name_x = bx + badge_w + (6.0 * zoom).clamp(2.0, 12.0);
+                    clipped.text(
+                        Pos2::new(name_x, cy),
+                        Align2::LEFT_CENTER,
+                        &row.name,
+                        FontId::proportional(font_sz),
+                        name_col,
+                    );
+
+                    let right_text = if !row.col_type.is_empty() && !row.extra.is_empty() && srect.width() > 210.0 * zoom {
+                        format!("{} {}", row.col_type, row.extra)
+                    } else if !row.col_type.is_empty() {
+                        row.col_type.clone()
+                    } else {
+                        row.extra.clone()
+                    };
+                    if !right_text.is_empty() {
+                        clipped.text(
+                            Pos2::new(srect.max.x - pad_x, cy),
+                            Align2::RIGHT_CENTER,
+                            right_text,
+                            FontId::proportional((font_sz * 0.90).max(2.5)),
+                            type_col,
+                        );
                     }
                     y += row_h;
                 }
@@ -2213,6 +2381,7 @@ pub(super) fn draw_node(
         node.shape,
         ShapeKind::Section
             | ShapeKind::FolderTree
+            | ShapeKind::ErTable
             | ShapeKind::Collapsible
             | ShapeKind::ImageNode
             | ShapeKind::SketchPad
@@ -3753,7 +3922,7 @@ pub(super) fn node_title_screen_pos(srect: EguiRect, node: &Node, zoom: f32) -> 
                 Pos2::new(srect.center().x, srect.max.y - (8.0 * zoom).clamp(1.5, 24.0))
             } else if matches!(
                 node.shape,
-                ShapeKind::Section | ShapeKind::FolderTree | ShapeKind::Collapsible
+                ShapeKind::Section | ShapeKind::FolderTree | ShapeKind::ErTable | ShapeKind::Collapsible
             ) {
                 Pos2::new(srect.center().x, srect.min.y + (12.0 * zoom).clamp(2.5, 36.0))
             } else {
