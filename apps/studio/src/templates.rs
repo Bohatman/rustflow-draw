@@ -37,6 +37,11 @@ pub fn template_config_labels(template_id: &str) -> (&'static str, &'static str,
         "pattern-outbox-cdc" => ("App Nodes", "DB / Debezium", "Consumers"),
         "pattern-strangler" => ("Modern Svcs", "New DB", "Legacy Nodes"),
         "pattern-circuit-breaker" => ("API Gateways", "Core Services", "Fallbacks"),
+        "backend-timeout-retry" => ("Gateways", "Services", "Downstreams"),
+        "backend-rate-limiting" => ("Edge Proxies", "Limiters", "Workers"),
+        "backend-bulkhead-isolation" => ("Pool A (Core)", "Pool B (Aux)", "Downstreams"),
+        "backend-idempotency" => ("API Nodes", "Lock / Store", "Ledgers"),
+        "backend-caching-patterns" => ("App Nodes", "Cache Nodes", "DB Replicas"),
         "lakehouse-medallion" => ("Spark Jobs", "Lake Tables", "BI / ML"),
         "modern-data-stack" => ("Connectors", "Warehouse", "BI Dashboards"),
         "multi-region-dr" => ("Region A Pods", "Global DB", "Region B Pods"),
@@ -493,6 +498,126 @@ pub const TEMPLATES: &[DiagramTemplate] = &[
                 short_label: "CB + RL + DLQ",
                 label: "Rate Limiter -> Circuit Breaker -> Fallback/DLQ",
                 architecture_note: "Trips circuit on failures to serve cached fallback or route failed messages to a DLQ.",
+            },
+        ],
+    },
+    DiagramTemplate {
+        id: "backend-timeout-retry",
+        short_name: "Timeout & Retry",
+        name: "Timeout, Retry & Deadline Propagation",
+        vendor: "Backend Concept",
+        category: TemplateCategory::Patterns,
+        icon: SymbolIcon::Monitor,
+        accent_rgb: [234, 88, 12],
+        summary: "Prevent hung threads and retry storms using deadline budgets, exponential backoff + jitter, or hedged requests.",
+        variants: &[
+            TemplateVariant {
+                id: "timeout-budget",
+                short_label: "Deadline Budget",
+                label: "Timeout Budget + Exponential Backoff & Jitter",
+                architecture_note: "Propagates remaining deadline (2000ms -> 1500ms -> 500ms) across hops; retries with backoff+jitter or returns fast fallback.",
+            },
+            TemplateVariant {
+                id: "hedged-requests",
+                short_label: "Hedged Calls",
+                label: "Hedged Requests (Tail Latency Mitigation)",
+                architecture_note: "Fires a secondary replica request after p95 delay (80ms); first response wins and cancels the slower in-flight call.",
+            },
+        ],
+    },
+    DiagramTemplate {
+        id: "backend-rate-limiting",
+        short_name: "Rate Limiting",
+        name: "Rate Limiting & Load Shedding",
+        vendor: "Backend Concept",
+        category: TemplateCategory::Patterns,
+        icon: SymbolIcon::Firewall,
+        accent_rgb: [220, 38, 38],
+        summary: "Absorb traffic spikes gracefully with distributed Token Buckets or AIMD adaptive concurrency load shedding.",
+        variants: &[
+            TemplateVariant {
+                id: "token-bucket",
+                short_label: "Token Bucket",
+                label: "Distributed Token Bucket (Redis + 429 Shed)",
+                architecture_note: "Checks per-tenant burst & refill quota in Redis; passes allowed traffic and sheds excess with HTTP 429 + Retry-After.",
+            },
+            TemplateVariant {
+                id: "adaptive-concurrency",
+                short_label: "Load Shedding",
+                label: "Adaptive Concurrency & Priority Load Shedding",
+                architecture_note: "Dynamically adjusts in-flight limit via latency gradient; prioritizes critical checkout over low-priority background calls.",
+            },
+        ],
+    },
+    DiagramTemplate {
+        id: "backend-bulkhead-isolation",
+        short_name: "Bulkhead",
+        name: "Bulkhead & Blast-Radius Isolation",
+        vendor: "Backend Concept",
+        category: TemplateCategory::Patterns,
+        icon: SymbolIcon::LoadBalancer,
+        accent_rgb: [79, 70, 229],
+        summary: "Isolate resource pools or tenant cells so one slow dependency cannot exhaust threads for the entire service.",
+        variants: &[
+            TemplateVariant {
+                id: "thread-pool-bulkhead",
+                short_label: "Pool Isolation",
+                label: "Isolated Thread / Connection Pool Bulkheads",
+                architecture_note: "Splits Payments (20 threads) and Recommendations (10 threads) so a slow Recs service never starves Payments.",
+            },
+            TemplateVariant {
+                id: "cell-architecture",
+                short_label: "Cell-Based",
+                label: "Cell-Based Architecture (Tenant Blast Radius)",
+                architecture_note: "Routes tenants via consistent hash to independent self-contained cells (App + Cache + DB) capping outage blast radius.",
+            },
+        ],
+    },
+    DiagramTemplate {
+        id: "backend-idempotency",
+        short_name: "Idempotency",
+        name: "Idempotency & Distributed Locking",
+        vendor: "Backend Concept",
+        category: TemplateCategory::Patterns,
+        icon: SymbolIcon::Storage,
+        accent_rgb: [16, 185, 129],
+        summary: "Make network retries safe from duplicate writes or double charges using Idempotency Keys or Fencing Tokens.",
+        variants: &[
+            TemplateVariant {
+                id: "idempotency-key",
+                short_label: "Idempotency Key",
+                label: "Idempotency-Key + Atomic Result Cache",
+                architecture_note: "Client sends UUID Idempotency-Key on retries; server deduplicates via lock + stored result so payment executes exactly once.",
+            },
+            TemplateVariant {
+                id: "distributed-lock",
+                short_label: "Fencing Token",
+                label: "Distributed Lock + Monotonic Fencing Token",
+                architecture_note: "Lock service issues incrementing fencing tokens; storage rejects stale writes from GC-paused workers with older tokens.",
+            },
+        ],
+    },
+    DiagramTemplate {
+        id: "backend-caching-patterns",
+        short_name: "Cache Stampede",
+        name: "Caching Patterns & Stampede Protection",
+        vendor: "Backend Concept",
+        category: TemplateCategory::Patterns,
+        icon: SymbolIcon::Redis,
+        accent_rgb: [14, 165, 233],
+        summary: "Prevent thundering-herd DB collapses on cache expiry with Singleflight coalescing or Write-Behind batching.",
+        variants: &[
+            TemplateVariant {
+                id: "cache-aside-singleflight",
+                short_label: "Singleflight",
+                label: "Cache-Aside + Singleflight Coalescing",
+                architecture_note: "Coalesces 1,000 concurrent misses for the same hot key into 1 DB query, repopulates Redis, and fans out the result.",
+            },
+            TemplateVariant {
+                id: "write-through-behind",
+                short_label: "Write-Behind",
+                label: "Write-Through vs Async Write-Behind Queue",
+                architecture_note: "Writes hit Redis immediately for sub-ms latency while a background queue batches durable flushes into the primary DB.",
             },
         ],
     },
@@ -1637,6 +1762,205 @@ pub fn instantiate_template(
             b.edge(rl, cb, "Allowed Req", red, EdgeArrowStyle::OneWay);
             b.edge(cb, core, "Healthy Call", emerald, EdgeArrowStyle::TwoWay);
             b.edge(cb, dlq, "Open Circuit", red, EdgeArrowStyle::OneWay);
+        }
+        // --- Backend Engineering Concepts ---
+        ("backend-timeout-retry", "hedged-requests") => {
+            let s1 = b.section("1. Latency-Sensitive Client", X1, TOP_Y, W1, H2, blue);
+            let cli = b.node("Client / Caller", "p99 SLA: 150ms", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::User), blue, s1);
+
+            let s2 = b.section("2. Hedging Coordinator", X2, TOP_Y, W1, H2, amber);
+            let hdg = b.node("Hedging Proxy", "Trigger after 80ms", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::LoadBalancer), amber, s2);
+            b.set_instances(hdg, pri);
+
+            let s3 = b.section("3. Replica Race (First Wins)", X3_AFTER_W1, TOP_Y, W1, H2, emerald);
+            let rep1 = b.node("Primary Replica", "Slow Tail (420ms)", C3_W1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), red, s3);
+            let rep2 = b.node("Hedge Replica", "Fast Reply (35ms)", C3_W1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            b.set_instances(rep1, ctl);
+            b.set_instances(rep2, wrk);
+
+            b.edge(cli, hdg, "Req (t=0ms)", blue, EdgeArrowStyle::TwoWay);
+            b.edge(hdg, rep1, "1st Try (Cancel)", red, EdgeArrowStyle::OneWay);
+            b.edge(hdg, rep2, "Hedge t=80ms (Win)", emerald, EdgeArrowStyle::TwoWay);
+        }
+        ("backend-timeout-retry", _) => {
+            let s1 = b.section("1. Request Budget", X1, TOP_Y, W1, H2, blue);
+            let cli = b.node("Client App", "Total Budget: 2000ms", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::User), blue, s1);
+
+            let s2 = b.section("2. Deadline Propagation & Retry", X2, TOP_Y, W2, H2, amber);
+            let gw = b.node("API Gateway", "Deadline: 1800ms", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsApiGateway), indigo, s2);
+            let rty = b.node("Retry + Jitter", "3x Exp Backoff (500ms)", C2B, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), amber, s2);
+            let fb = b.node("Timeout Fallback", "504 / Stale Cache", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Redis), red, s2);
+            b.set_instances(gw, pri);
+            b.set_instances(rty, ctl);
+
+            let s3 = b.section("3. Downstream Dependency", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let ds = b.node("Payment / DB", "Connect 100ms / Read 400ms", C3_W2, RM2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s3);
+            b.set_instances(ds, wrk);
+
+            b.edge(cli, gw, "Budget 2000ms", blue, EdgeArrowStyle::TwoWay);
+            b.edge(gw, rty, "Rem 1800ms", indigo, EdgeArrowStyle::TwoWay);
+            b.edge(rty, ds, "Attempt + Jitter", amber, EdgeArrowStyle::TwoWay);
+            b.edge(rty, fb, "Deadline Exceeded", red, EdgeArrowStyle::OneWay);
+        }
+        ("backend-rate-limiting", "adaptive-concurrency") => {
+            let s1 = b.section("1. Mixed Traffic", X1, TOP_Y, W1, H2, blue);
+            let hi = b.node("Checkout Traffic", "Priority: CRITICAL", C1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::User), emerald, s1);
+            let lo = b.node("Analytics / Bots", "Priority: LOW", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Globe), slate, s1);
+
+            let s2 = b.section("2. AIMD Adaptive Limiter", X2, TOP_Y, W1, H2, amber);
+            let lim = b.node("Concurrency Guard", "Dynamic In-Flight Cap", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Firewall), amber, s2);
+            b.set_instances(lim, pri);
+
+            let s3 = b.section("3. Protected Fleet & Shed", X3_AFTER_W1, TOP_Y, W1, H2, emerald);
+            let wrk_n = b.node("Backend Workers", "Healthy p99 < 60ms", C3_W1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            let shed = b.node("Load Shedder", "HTTP 503 + Retry-After", C3_W1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), red, s3);
+            b.set_instances(wrk_n, ctl);
+            b.set_instances(shed, wrk);
+
+            b.edge(hi, lim, "High Priority", emerald, EdgeArrowStyle::OneWay);
+            b.edge(lo, lim, "Low Priority", slate, EdgeArrowStyle::OneWay);
+            b.edge(lim, wrk_n, "Admitted", emerald, EdgeArrowStyle::TwoWay);
+            b.edge(lim, shed, "Shed Excess", red, EdgeArrowStyle::OneWay);
+        }
+        ("backend-rate-limiting", _) => {
+            let s1 = b.section("1. API Consumers", X1, TOP_Y, W1, H2, blue);
+            let cli = b.node("Clients / Tenants", "Burst Spike 5k RPS", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::User), blue, s1);
+
+            let s2 = b.section("2. Distributed Token Bucket", X2, TOP_Y, W2, H2, red);
+            let gw = b.node("Edge Rate Limiter", "Check Quota / Key", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Firewall), red, s2);
+            let rds = b.node("Redis Counters", "Atomic Lua Script", C2B, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Redis), amber, s2);
+            let rej = b.node("429 Rejected", "Retry-After Header", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), red, s2);
+            b.set_instances(gw, pri);
+            b.set_instances(rds, ctl);
+
+            let s3 = b.section("3. Protected API Pool", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let api = b.node("Core API Service", "Steady 1k RPS", C3_W2, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s3);
+            b.set_instances(api, wrk);
+
+            b.edge(cli, gw, "Incoming RPS", blue, EdgeArrowStyle::OneWay);
+            b.edge(gw, rds, "Decr Token", amber, EdgeArrowStyle::TwoWay);
+            b.edge(gw, api, "Tokens > 0 (Pass)", emerald, EdgeArrowStyle::TwoWay);
+            b.edge(gw, rej, "Tokens == 0 (429)", red, EdgeArrowStyle::OneWay);
+        }
+        ("backend-bulkhead-isolation", "cell-architecture") => {
+            let s1 = b.section("1. Global Cell Router", X1, TOP_Y, W1, H2, blue);
+            let rtr = b.node("Cell Router", "Consistent Hash(Tenant)", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::LoadBalancer), blue, s1);
+
+            let s2 = b.section("2. Cell Compute (Isolated)", X2, TOP_Y, W1, H2, indigo);
+            let app_a = b.node("Cell A Services", "Tenants A-M (Healthy)", C2A, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s2);
+            let app_b = b.node("Cell B Services", "Tenants N-Z (Fault)", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), red, s2);
+            b.set_instances(app_a, pri);
+            b.set_instances(app_b, ctl);
+
+            let s3 = b.section("3. Cell Data Shards", X3_AFTER_W1, TOP_Y, W1, H2, emerald);
+            let db_a = b.node("Cell A Database", "Isolated Shard A", C3_W1, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s3);
+            let db_b = b.node("Cell B Database", "Isolated Shard B", C3_W1, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), amber, s3);
+            b.set_instances(db_a, wrk);
+
+            b.edge(rtr, app_a, "Tenants A-M", emerald, EdgeArrowStyle::TwoWay);
+            b.edge(rtr, app_b, "Tenants N-Z", red, EdgeArrowStyle::TwoWay);
+            b.edge(app_a, db_a, "Cell A SQL", emerald, EdgeArrowStyle::TwoWay);
+            b.edge(app_b, db_b, "Cell B SQL", amber, EdgeArrowStyle::TwoWay);
+        }
+        ("backend-bulkhead-isolation", _) => {
+            let s1 = b.section("1. Shared API Entry", X1, TOP_Y, W1, H2, blue);
+            let gw = b.node("API Gateway", "Route by Workload", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::AwsApiGateway), blue, s1);
+
+            let s2 = b.section("2. Isolated Resource Pools", X2, TOP_Y, W1, H2, indigo);
+            let pool_a = b.node("Payments Pool", "20 Threads (Healthy)", C2A, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s2);
+            let pool_b = b.node("Search / Recs Pool", "10 Threads (Full!)", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), red, s2);
+            b.set_instances(pool_a, pri);
+            b.set_instances(pool_b, ctl);
+
+            let s3 = b.section("3. Downstream Services", X3_AFTER_W1, TOP_Y, W1, H2, emerald);
+            let pay = b.node("Payment Service", "Fast 25ms", C3_W1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Storage), emerald, s3);
+            let rec = b.node("Slow Recs Engine", "Stalled 5000ms", C3_W1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), red, s3);
+            b.set_instances(pay, wrk);
+
+            b.edge(gw, pool_a, "/checkout", emerald, EdgeArrowStyle::TwoWay);
+            b.edge(gw, pool_b, "/recommend", red, EdgeArrowStyle::TwoWay);
+            b.edge(pool_a, pay, "Isolated OK", emerald, EdgeArrowStyle::TwoWay);
+            b.edge(pool_b, rec, "Saturated (Contained)", red, EdgeArrowStyle::OneWay);
+        }
+        ("backend-idempotency", "distributed-lock") => {
+            let s1 = b.section("1. Competing Workers", X1, TOP_Y, W1, H2, blue);
+            let w1 = b.node("Worker 1 (GC Pause)", "Stale Token #33", C1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), red, s1);
+            let w2 = b.node("Worker 2 (Active)", "Fresh Token #34", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s1);
+
+            let s2 = b.section("2. Lock & Fencing Guard", X2, TOP_Y, W1, H2, amber);
+            let lck = b.node("etcd / Redlock", "Lease + Monotonic #", C2A, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Redis), amber, s2);
+            let grd = b.node("Fencing Validator", "Check token > last", C2A, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Firewall), indigo, s2);
+            b.set_instances(lck, pri);
+            b.set_instances(grd, ctl);
+
+            let s3 = b.section("3. Fenced Storage Layer", X3_AFTER_W1, TOP_Y, W1, H2, emerald);
+            let rej = b.node("Stale Write Rejected", "Token #33 < #34", C3_W1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), red, s3);
+            let db = b.node("Storage Engine", "Commit Token #34", C3_W1, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s3);
+            b.set_instances(db, wrk);
+
+            b.edge(w1, lck, "Expired #33", red, EdgeArrowStyle::OneWay);
+            b.edge(w2, grd, "Write #34", emerald, EdgeArrowStyle::TwoWay);
+            b.edge(lck, grd, "Issue #34", amber, EdgeArrowStyle::OneWay);
+            b.edge(lck, rej, "Reject #33", red, EdgeArrowStyle::OneWay);
+            b.edge(grd, db, "Valid #34 (OK)", emerald, EdgeArrowStyle::TwoWay);
+        }
+        ("backend-idempotency", _) => {
+            let s1 = b.section("1. Retrying Client", X1, TOP_Y, W1, H2, blue);
+            let cli = b.node("Mobile / Web Client", "Idempotency-Key: uuid", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::User), blue, s1);
+
+            let s2 = b.section("2. Idempotent API & Dedupe Store", X2, TOP_Y, W2, H2, emerald);
+            let api = b.node("Payment API", "Check Key Before Exec", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), indigo, s2);
+            let st = b.node("Idempotency Store", "Key -> Locked / Result", C2B, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Redis), amber, s2);
+            let dup = b.node("Cached 200 OK", "Safe Replay (No Dup)", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), emerald, s2);
+            b.set_instances(api, pri);
+            b.set_instances(st, ctl);
+
+            let s3 = b.section("3. Exactly-Once Execution", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let psp = b.node("Ledger / PSP", "Charged Exactly Once", C3_W2, RM2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s3);
+            b.set_instances(psp, wrk);
+
+            b.edge(cli, api, "POST + Key (Retry)", blue, EdgeArrowStyle::TwoWay);
+            b.edge(api, st, "SETNX / Lookup", amber, EdgeArrowStyle::TwoWay);
+            b.edge(api, psp, "First Call Only", emerald, EdgeArrowStyle::TwoWay);
+            b.edge(st, dup, "Duplicate -> Replay", emerald, EdgeArrowStyle::OneWay);
+        }
+        ("backend-caching-patterns", "write-through-behind") => {
+            let s1 = b.section("1. Write-Heavy Service", X1, TOP_Y, W1, H2, blue);
+            let app = b.node("App Service", "High Write RPS", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
+            b.set_instances(app, pri);
+
+            let s2 = b.section("2. Cache & Async Buffer", X2, TOP_Y, W2, H2, amber);
+            let rds = b.node("Redis Cache", "Sub-ms Ack", C2A, RM2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Redis), red, s2);
+            let mq = b.node("Write-Behind Queue", "Coalesce & Batch", C2B, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Kafka), amber, s2);
+            b.set_instances(rds, ctl);
+
+            let s3 = b.section("3. Durable Primary DB", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let db = b.node("Primary Postgres", "Batched Bulk Upsert", C3_W2, RM2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s3);
+            b.set_instances(db, wrk);
+
+            b.edge(app, rds, "1. Write (0.8ms)", blue, EdgeArrowStyle::TwoWay);
+            b.edge(rds, mq, "2. Enqueue Dirty Key", amber, EdgeArrowStyle::OneWay);
+            b.edge(mq, db, "3. Async Batch Flush", emerald, EdgeArrowStyle::OneWay);
+        }
+        ("backend-caching-patterns", _) => {
+            let s1 = b.section("1. Hot-Key Expiry Spike", X1, TOP_Y, W1, H2, red);
+            let herd = b.node("1,000 Concurrent Reqs", "Same Expired Key", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::User), red, s1);
+
+            let s2 = b.section("2. Singleflight + Cache", X2, TOP_Y, W2, H2, indigo);
+            let sf = b.node("Singleflight Group", "Coalesce to 1 Flight", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::LoadBalancer), indigo, s2);
+            let rds = b.node("Redis Cache", "Hit / Repopulate TTL", C2B, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Redis), amber, s2);
+            let ldr = b.node("Single Loader", "1 In-Flight Fetch", C2B, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), emerald, s2);
+            b.set_instances(sf, pri);
+            b.set_instances(rds, ctl);
+
+            let s3 = b.section("3. Protected Database", X3_AFTER_W2, TOP_Y, W1, H2, emerald);
+            let db = b.node("Primary Database", "Only 1 Query (Safe!)", C3_W2, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s3);
+            b.set_instances(db, wrk);
+
+            b.edge(herd, sf, "1,000x Miss", red, EdgeArrowStyle::TwoWay);
+            b.edge(sf, rds, "Check / Set TTL", amber, EdgeArrowStyle::TwoWay);
+            b.edge(sf, ldr, "1x Leader", indigo, EdgeArrowStyle::TwoWay);
+            b.edge(ldr, db, "1x DB Query", emerald, EdgeArrowStyle::TwoWay);
         }
         // --- Data & Lakehouse ---
         ("lakehouse-medallion", "streaming-lakehouse") => {
