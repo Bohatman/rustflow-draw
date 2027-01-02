@@ -42,6 +42,10 @@ pub fn template_config_labels(template_id: &str) -> (&'static str, &'static str,
         "backend-bulkhead-isolation" => ("Pool A (Core)", "Pool B (Aux)", "Downstreams"),
         "backend-idempotency" => ("API Nodes", "Lock / Store", "Ledgers"),
         "backend-caching-patterns" => ("App Nodes", "Cache Nodes", "DB Replicas"),
+        "db-sharding-partitioning" => ("Routers", "Shards", "Replicas"),
+        "db-replication-ha" => ("Proxies", "Primaries", "Read Replicas"),
+        "db-connection-pooling" => ("App Pods", "Poolers", "DB Nodes"),
+        "db-schema-modeling" => ("Entities", "Core Tables", "Indexes / BI"),
         "lakehouse-medallion" => ("Spark Jobs", "Lake Tables", "BI / ML"),
         "modern-data-stack" => ("Connectors", "Warehouse", "BI Dashboards"),
         "multi-region-dr" => ("Region A Pods", "Global DB", "Region B Pods"),
@@ -618,6 +622,102 @@ pub const TEMPLATES: &[DiagramTemplate] = &[
                 short_label: "Write-Behind",
                 label: "Write-Through vs Async Write-Behind Queue",
                 architecture_note: "Writes hit Redis immediately for sub-ms latency while a background queue batches durable flushes into the primary DB.",
+            },
+        ],
+    },
+    DiagramTemplate {
+        id: "db-sharding-partitioning",
+        short_name: "DB Sharding",
+        name: "Database Sharding & Partitioning",
+        vendor: "Database Design",
+        category: TemplateCategory::Patterns,
+        icon: SymbolIcon::Storage,
+        accent_rgb: [79, 70, 229],
+        summary: "Scale write throughput and table sizes horizontally with consistent-hash sharding or time-range partitioning.",
+        variants: &[
+            TemplateVariant {
+                id: "hash-sharding",
+                short_label: "Hash Sharding",
+                label: "Consistent-Hash Horizontal Sharding",
+                architecture_note: "Shard router hashes tenant_id to route reads/writes across independent primary shards with linear write scaling.",
+            },
+            TemplateVariant {
+                id: "time-partitioning",
+                short_label: "Time Partitions",
+                label: "Hot / Warm / Cold Time-Range Partitioning",
+                architecture_note: "Keeps current month on fast NVMe partitions while aging older partitions to compressed archive storage.",
+            },
+        ],
+    },
+    DiagramTemplate {
+        id: "db-replication-ha",
+        short_name: "DB Replication",
+        name: "Database Replication & Read/Write Split",
+        vendor: "Database Design",
+        category: TemplateCategory::Patterns,
+        icon: SymbolIcon::Storage,
+        accent_rgb: [16, 185, 129],
+        summary: "Scale read traffic and guarantee high availability with Primary-Replica WAL streaming or Active-Active sync.",
+        variants: &[
+            TemplateVariant {
+                id: "primary-replicas",
+                short_label: "Read/Write Split",
+                label: "Primary + Async Read Replicas (WAL Streaming)",
+                architecture_note: "Routes mutations to Primary DB and scales heavy SELECT queries horizontally across streaming Read Replicas.",
+            },
+            TemplateVariant {
+                id: "multi-primary",
+                short_label: "Multi-Primary",
+                label: "Multi-Region Active-Active Replication",
+                architecture_note: "Regional primaries accept local low-latency writes and synchronize bi-directionally with conflict resolution.",
+            },
+        ],
+    },
+    DiagramTemplate {
+        id: "db-connection-pooling",
+        short_name: "DB Pooling",
+        name: "Connection Pooling & OLTP/OLAP Split",
+        vendor: "Database Design",
+        category: TemplateCategory::Patterns,
+        icon: SymbolIcon::LoadBalancer,
+        accent_rgb: [217, 119, 6],
+        summary: "Prevent database connection exhaustion with PgBouncer transaction pooling or isolate heavy analytics via CDC.",
+        variants: &[
+            TemplateVariant {
+                id: "pgbouncer-pool",
+                short_label: "PgBouncer Pool",
+                label: "Transaction Connection Pooling (PgBouncer)",
+                architecture_note: "Multiplexes hundreds of stateless app pods onto a tight pool of 50 backend DB connections.",
+            },
+            TemplateVariant {
+                id: "oltp-olap-split",
+                short_label: "OLTP -> OLAP",
+                label: "OLTP Row Store + CDC -> OLAP Columnar",
+                architecture_note: "Offloads heavy analytical aggregations from transactional Postgres to columnar ClickHouse via Debezium CDC.",
+            },
+        ],
+    },
+    DiagramTemplate {
+        id: "db-schema-modeling",
+        short_name: "Schema Modeling",
+        name: "Schema Modeling (3NF ERD vs Star Schema)",
+        vendor: "Database Design",
+        category: TemplateCategory::Patterns,
+        icon: SymbolIcon::Storage,
+        accent_rgb: [14, 165, 233],
+        summary: "Compare normalized 3NF transactional schemas (PK/FK integrity) against denormalized Star Schemas for BI.",
+        variants: &[
+            TemplateVariant {
+                id: "erd-3nf",
+                short_label: "3NF OLTP ERD",
+                label: "Normalized 3NF E-Commerce Schema (PK / FK)",
+                architecture_note: "Eliminates write anomalies across users, orders, order_items, and products using foreign-key constraints.",
+            },
+            TemplateVariant {
+                id: "star-schema",
+                short_label: "Star Schema",
+                label: "Analytics Star Schema (Dimensions -> Fact)",
+                architecture_note: "Surrounds a central fact_sales table with dim_customer and dim_product for ultra-fast BI joins.",
             },
         ],
     },
@@ -1961,6 +2061,157 @@ pub fn instantiate_template(
             b.edge(sf, rds, "Check / Set TTL", amber, EdgeArrowStyle::TwoWay);
             b.edge(sf, ldr, "1x Leader", indigo, EdgeArrowStyle::TwoWay);
             b.edge(ldr, db, "1x DB Query", emerald, EdgeArrowStyle::TwoWay);
+        }
+        // --- Database Design Templates ---
+        ("db-sharding-partitioning", "time-partitioning") => {
+            let s1 = b.section("1. High-Volume Ingest", X1, TOP_Y, W1, H2, blue);
+            let app = b.node("Event Writers", "Append-Only Logs", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
+
+            let s2 = b.section("2. Partitioned Parent Table", X2, TOP_Y, W1, H2, indigo);
+            let par = b.node("events (Parent)", "RANGE (created_at)", C2A, RM2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), indigo, s2);
+            b.set_instances(par, pri);
+
+            let s3 = b.section("3. Hot & Cold Partitions", X3_AFTER_W1, TOP_Y, W1, H2, emerald);
+            let hot = b.node("events_2027_01", "Hot NVMe + Indexes", C3_W1, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s3);
+            let cold = b.node("events_archive", "Cold S3 Parquet", C3_W1, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), amber, s3);
+            b.set_instances(hot, ctl);
+            b.set_instances(cold, wrk);
+
+            b.edge(app, par, "INSERT", blue, EdgeArrowStyle::OneWay);
+            b.edge(par, hot, "Current Month", emerald, EdgeArrowStyle::TwoWay);
+            b.edge(par, cold, "Detach > 90d", amber, EdgeArrowStyle::OneWay);
+        }
+        ("db-sharding-partitioning", _) => {
+            let s1 = b.section("1. Application Tier", X1, TOP_Y, W1, H2, blue);
+            let app = b.node("App Services", "tenant_id in Query", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
+
+            let s2 = b.section("2. Shard Router", X2, TOP_Y, W1, H2, indigo);
+            let rtr = b.node("Shard Proxy", "hash(tenant_id) % N", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::LoadBalancer), indigo, s2);
+            b.set_instances(rtr, pri);
+
+            let s3 = b.section("3. Horizontal DB Shards", X3_AFTER_W1, TOP_Y, W1, H2, emerald);
+            let sh0 = b.node("Shard 0 (Primary)", "Buckets 0..33%", C3_W1, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s3);
+            let sh1 = b.node("Shard 1 (Primary)", "Buckets 34..100%", C3_W1, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s3);
+            b.set_instances(sh0, ctl);
+            b.set_instances(sh1, wrk);
+
+            b.edge(app, rtr, "SQL + Shard Key", blue, EdgeArrowStyle::TwoWay);
+            b.edge(rtr, sh0, "Hash -> Shard 0", emerald, EdgeArrowStyle::TwoWay);
+            b.edge(rtr, sh1, "Hash -> Shard 1", emerald, EdgeArrowStyle::TwoWay);
+        }
+        ("db-replication-ha", "multi-primary") => {
+            let s1 = b.section("1. Regional Apps", X1, TOP_Y, W1, H2, blue);
+            let ap_a = b.node("US-East App", "Local Write 8ms", C1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
+            let ap_b = b.node("AP-South App", "Local Write 9ms", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), indigo, s1);
+
+            let s2 = b.section("2. Active-Active Primaries", X2, TOP_Y, W1, H2, emerald);
+            let db_a = b.node("Primary DB (US)", "RW + LWW Clock", C2A, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s2);
+            let db_b = b.node("Primary DB (AP)", "RW + LWW Clock", C2A, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s2);
+            b.set_instances(db_a, pri);
+            b.set_instances(db_b, ctl);
+
+            let s3 = b.section("3. Conflict Resolver", X3_AFTER_W1, TOP_Y, W1, H2, amber);
+            let crdt = b.node("Sync & Conflict Log", "CRDT / LWW Merge", C3_W1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Debezium), amber, s3);
+            b.set_instances(crdt, wrk);
+
+            b.edge(ap_a, db_a, "Local RW", blue, EdgeArrowStyle::TwoWay);
+            b.edge(ap_b, db_b, "Local RW", indigo, EdgeArrowStyle::TwoWay);
+            b.edge(db_a, db_b, "Bi-Dir Sync", emerald, EdgeArrowStyle::TwoWay);
+            b.edge(db_a, crdt, "Change Log", amber, EdgeArrowStyle::OneWay);
+            b.edge(db_b, crdt, "Change Log", amber, EdgeArrowStyle::OneWay);
+        }
+        ("db-replication-ha", _) => {
+            let s1 = b.section("1. Read/Write Router", X1, TOP_Y, W1, H2, blue);
+            let prx = b.node("DB Proxy / Router", "Split Writes vs Reads", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::LoadBalancer), blue, s1);
+            b.set_instances(prx, pri);
+
+            let s2 = b.section("2. Primary (Leader)", X2, TOP_Y, W1, H2, emerald);
+            let pri_db = b.node("Primary Postgres", "INSERT / UPDATE / WAL", C2A, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s2);
+            let stby = b.node("Sync Standby", "Hot Failover (RPO=0)", C2A, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), indigo, s2);
+            b.set_instances(pri_db, ctl);
+
+            let s3 = b.section("3. Read Replicas", X3_AFTER_W1, TOP_Y, W1, H2, amber);
+            let rep = b.node("Read Replicas", "SELECT Scale-Out", C3_W1, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), amber, s3);
+            let mon = b.node("Failover Manager", "Patroni / Health Check", C3_W1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), slate, s3);
+            b.set_instances(rep, wrk);
+
+            b.edge(prx, pri_db, "Writes (RW)", emerald, EdgeArrowStyle::TwoWay);
+            b.edge(pri_db, stby, "Sync WAL", indigo, EdgeArrowStyle::OneWay);
+            b.edge(pri_db, rep, "Async WAL Stream", amber, EdgeArrowStyle::OneWay);
+            b.edge(stby, mon, "Heartbeat", slate, EdgeArrowStyle::TwoWay);
+        }
+        ("db-connection-pooling", "oltp-olap-split") => {
+            let s1 = b.section("1. Transactional App", X1, TOP_Y, W1, H2, blue);
+            let app = b.node("Core App API", "Low-Latency OLTP", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
+            b.set_instances(app, pri);
+
+            let s2 = b.section("2. OLTP Primary + CDC", X2, TOP_Y, W2, H2, emerald);
+            let oltp = b.node("Postgres (OLTP)", "Row Store + B-Tree", C2A, RM2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s2);
+            let cdc = b.node("Debezium + Kafka", "WAL Change Stream", C2B, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Debezium), amber, s2);
+            b.set_instances(cdc, ctl);
+
+            let s3 = b.section("3. Analytical Store", X3_AFTER_W2, TOP_Y, W1, H2, indigo);
+            let olap = b.node("ClickHouse (OLAP)", "Columnar Aggregations", C3_W2, RM2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), indigo, s3);
+            b.set_instances(olap, wrk);
+
+            b.edge(app, oltp, "Point Queries", blue, EdgeArrowStyle::TwoWay);
+            b.edge(oltp, cdc, "Tail WAL", amber, EdgeArrowStyle::OneWay);
+            b.edge(cdc, olap, "Stream Inserts", indigo, EdgeArrowStyle::OneWay);
+        }
+        ("db-connection-pooling", _) => {
+            let s1 = b.section("1. Stateless App Fleet", X1, TOP_Y, W1, H2, blue);
+            let pods = b.node("500 App Pods", "5,000 Client Conns", C1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Microservice), blue, s1);
+            b.set_instances(pods, pri);
+
+            let s2 = b.section("2. Transaction Pooler", X2, TOP_Y, W1, H2, amber);
+            let pgb = b.node("PgBouncer Pool", "Multiplex -> 50 Conns", C2A, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::LoadBalancer), amber, s2);
+            b.set_instances(pgb, ctl);
+
+            let s3 = b.section("3. Protected Database", X3_AFTER_W1, TOP_Y, W1, H2, emerald);
+            let db = b.node("Postgres Primary", "50 Active Backend Slots", C3_W1, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s3);
+            let rep = b.node("Read Replica", "Pooled Read Slots", C3_W1, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), indigo, s3);
+            b.set_instances(db, wrk);
+
+            b.edge(pods, pgb, "5,000 Short Tx", blue, EdgeArrowStyle::TwoWay);
+            b.edge(pgb, db, "30 Write Conns", emerald, EdgeArrowStyle::TwoWay);
+            b.edge(pgb, rep, "20 Read Conns", indigo, EdgeArrowStyle::TwoWay);
+        }
+        ("db-schema-modeling", "star-schema") => {
+            let s1 = b.section("1. Dimension Tables", X1, TOP_Y, W1, H2, blue);
+            let dc = b.node("dim_customer", "PK customer_id, tier", C1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::User), blue, s1);
+            let dp = b.node("dim_product", "PK product_id, sku", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Storage), indigo, s1);
+
+            let s2 = b.section("2. Central Fact Table", X2, TOP_Y, W1, H2, amber);
+            let fct = b.node("fact_sales", "FK cust, prod, amount", C2A, RM2, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), amber, s2);
+            b.set_instances(fct, pri);
+
+            let s3 = b.section("3. BI & Reporting", X3_AFTER_W1, TOP_Y, W1, H2, emerald);
+            let bi = b.node("BI Dashboards", "Fast Star Joins", C3_W1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), emerald, s3);
+            b.set_instances(bi, ctl);
+
+            b.edge(dc, fct, "1 : N", blue, EdgeArrowStyle::OneWay);
+            b.edge(dp, fct, "1 : N", indigo, EdgeArrowStyle::OneWay);
+            b.edge(fct, bi, "GROUP BY / Rollup", emerald, EdgeArrowStyle::OneWay);
+        }
+        ("db-schema-modeling", _) => {
+            let s1 = b.section("1. Core Entities", X1, TOP_Y, W1, H2, blue);
+            let usr = b.node("users", "PK user_id, email (UQ)", C1, R0, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::User), blue, s1);
+            let prd = b.node("products", "PK product_id, price", C1, R1, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Storage), indigo, s1);
+
+            let s2 = b.section("2. Transactional Tables", X2, TOP_Y, W1, H2, emerald);
+            let ord = b.node("orders", "PK order_id, FK user_id", C2A, R0, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), emerald, s2);
+            let itm = b.node("order_items", "FK order_id, product_id", C2A, R1, NW, NH, ShapeKind::Cylinder, Some(SymbolIcon::Storage), amber, s2);
+            b.set_instances(ord, pri);
+            b.set_instances(itm, ctl);
+
+            let s3 = b.section("3. Integrity & Indexes", X3_AFTER_W1, TOP_Y, W1, H2, slate);
+            let idx = b.node("B-Tree Indexes", "(user_id, created_at)", C3_W1, RM2, NW, NH, ShapeKind::ReactFlowCard, Some(SymbolIcon::Monitor), slate, s3);
+            b.set_instances(idx, wrk);
+
+            b.edge(usr, ord, "1 : N (FK)", blue, EdgeArrowStyle::OneWay);
+            b.edge(ord, itm, "1 : N (FK)", emerald, EdgeArrowStyle::OneWay);
+            b.edge(prd, itm, "1 : N (FK)", indigo, EdgeArrowStyle::OneWay);
+            b.edge(ord, idx, "Covering Index", slate, EdgeArrowStyle::OneWay);
         }
         // --- Data & Lakehouse ---
         ("lakehouse-medallion", "streaming-lakehouse") => {
